@@ -6,6 +6,7 @@ import { BaseUnitCornerReadout } from "./components/BaseUnitCornerReadout";
 import { WaterFlowViewport } from "./components/WaterFlowViewport";
 import { VaultBackupModal } from "./components/VaultBackupModal";
 import { MissingVaultModal } from "./components/MissingVaultModal";
+import { CustomAnglePanel } from "./modules/custom-angles";
 import { getVaultStatus, VaultStatus } from "./utils/vaultBridge";
 import { DataDisplayCoordinator } from "./modules/data-display";
 
@@ -98,6 +99,9 @@ export const App: React.FC = () => {
 
       {/* Top-Right Live 1/8-Inch Square Base-Unit (x, y) Corner Readout */}
       <BaseUnitCornerReadout />
+
+      {/* Individual Custom Gann Angle Drawing Drawer (1*1 to 1*8) */}
+      <CustomAnglePanel />
 
       {/* Vault Backup, Export & Recovery Modal */}
       <VaultBackupModal

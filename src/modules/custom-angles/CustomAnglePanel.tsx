@@ -1,0 +1,521 @@
+import React, { useState } from "react";
+import { useGridState } from "../../store/useGridState";
+import {
+  ALL_ANGLE_RATIOS,
+  GANN_ANGLE_COLOR_MAP,
+  CustomAngleRatio,
+  AngleSnapMode,
+  CustomGannAngle,
+} from "./CustomAngleEngine";
+
+export const CustomAnglePanel: React.FC = () => {
+  const isAnglePanelOpen = useGridState((s) => s.isAnglePanelOpen);
+  const setAnglePanelOpen = useGridState((s) => s.setAnglePanelOpen);
+  const isAngleDrawMode = useGridState((s) => s.isAngleDrawMode);
+  const setAngleDrawMode = useGridState((s) => s.setAngleDrawMode);
+  const selectedAngleRatio = useGridState((s) => s.selectedAngleRatio);
+  const setSelectedAngleRatio = useGridState((s) => s.setSelectedAngleRatio);
+  const selectedAngleTrend = useGridState((s) => s.selectedAngleTrend);
+  const setSelectedAngleTrend = useGridState((s) => s.setSelectedAngleTrend);
+  const angleSnapMode = useGridState((s) => s.angleSnapMode);
+  const setAngleSnapMode = useGridState((s) => s.setAngleSnapMode);
+  const customAngles = useGridState((s) => s.customAngles);
+  const addCustomAngle = useGridState((s) => s.addCustomAngle);
+  const toggleCustomAngleVisibility = useGridState((s) => s.toggleCustomAngleVisibility);
+  const updateCustomAngleAnchor = useGridState((s) => s.updateCustomAngleAnchor);
+  const deleteCustomAngle = useGridState((s) => s.deleteCustomAngle);
+  const clearAllCustomAngles = useGridState((s) => s.clearAllCustomAngles);
+  const lowestSeed = useGridState((s) => s.lowestSeed);
+  const highestSeed = useGridState((s) => s.highestSeed);
+
+  const [editingId, setEditingId] = useState<string | null>(null);
+  const [editCol, setEditCol] = useState<string>("");
+  const [editPrice, setEditPrice] = useState<string>("");
+
+  if (!isAnglePanelOpen) return null;
+
+  const startEditing = (angle: CustomGannAngle) => {
+    setEditingId(angle.id);
+    setEditCol(String(angle.anchorCol));
+    setEditPrice(String(angle.anchorPrice));
+  };
+
+  const commitEdit = (id: string) => {
+    const parsedCol = parseFloat(editCol);
+    const parsedPrice = parseFloat(editPrice);
+    if (Number.isFinite(parsedCol) && Number.isFinite(parsedPrice)) {
+      updateCustomAngleAnchor(id, Math.max(0, parsedCol), Math.max(0, parsedPrice));
+    }
+    setEditingId(null);
+  };
+
+  const handleSelectRatio = (ratio: CustomAngleRatio) => {
+    setSelectedAngleRatio(ratio);
+    if (!isAngleDrawMode) {
+      setAngleDrawMode(true);
+    }
+  };
+
+  return (
+    <div
+      style={{
+        position: "fixed",
+        top: "54px",
+        left: "92px",
+        width: "272px",
+        maxHeight: "calc(100vh - 150px)",
+        display: "flex",
+        flexDirection: "column",
+        backgroundColor: "rgba(247, 246, 240, 0.96)",
+        border: "1px solid rgba(74, 120, 102, 0.45)",
+        borderRadius: "6px",
+        boxShadow: "0 4px 16px rgba(30, 42, 36, 0.14)",
+        fontFamily: "'Courier New', Courier, monospace",
+        color: "#2C2C2C",
+        zIndex: 85,
+        overflow: "hidden",
+      }}
+    >
+      {/* Header */}
+      <div
+        style={{
+          display: "flex",
+          alignItems: "center",
+          justifyContent: "space-between",
+          padding: "7px 10px",
+          backgroundColor: "rgba(74, 120, 102, 0.12)",
+          borderBottom: "1px solid rgba(74, 120, 102, 0.25)",
+        }}
+      >
+        <span style={{ fontSize: "11px", fontWeight: "bold", color: "#1E2A24" }}>
+          📐 Gann Angles (1*1 – 1*8)
+        </span>
+        <button
+          onClick={() => setAnglePanelOpen(false)}
+          style={{
+            background: "none",
+            border: "none",
+            cursor: "pointer",
+            fontSize: "13px",
+            fontWeight: "bold",
+            color: "#555",
+            padding: "0 4px",
+          }}
+          title="Close Angles Panel"
+        >
+          ✕
+        </button>
+      </div>
+
+      {/* Scrollable Body */}
+      <div style={{ padding: "8px 10px", overflowY: "auto", display: "flex", flexDirection: "column", gap: "8px" }}>
+        {/* Draw Mode Toggle */}
+        <button
+          onClick={() => setAngleDrawMode(!isAngleDrawMode)}
+          style={{
+            width: "100%",
+            padding: "6px 8px",
+            borderRadius: "4px",
+            border: isAngleDrawMode ? "1.5px solid #1B5E20" : "1px solid rgba(74, 120, 102, 0.45)",
+            backgroundColor: isAngleDrawMode ? "#E8F5E9" : "#FFFFFF",
+            color: isAngleDrawMode ? "#1B5E20" : "#2C2C2C",
+            fontFamily: "'Courier New', Courier, monospace",
+            fontSize: "11px",
+            fontWeight: "bold",
+            cursor: "pointer",
+          }}
+        >
+          {isAngleDrawMode
+            ? `● Drawing Active (${selectedAngleTrend === "BUY" ? "▲" : "▼"} 1*${selectedAngleRatio}) — Click Chart`
+            : "○ Enable Angle Draw Mode"}
+        </button>
+
+        {/* Trend Mode */}
+        <div style={{ display: "flex", gap: "4px" }}>
+          <button
+            onClick={() => setSelectedAngleTrend("BUY")}
+            style={{
+              flex: 1,
+              padding: "5px 6px",
+              fontSize: "10px",
+              fontWeight: "bold",
+              fontFamily: "'Courier New', Courier, monospace",
+              borderRadius: "4px",
+              cursor: "pointer",
+              border: selectedAngleTrend === "BUY" ? "1.5px solid #15803D" : "1px solid rgba(74,120,102,0.3)",
+              backgroundColor: selectedAngleTrend === "BUY" ? "#DCFCE7" : "#FFFFFF",
+              color: selectedAngleTrend === "BUY" ? "#166534" : "#444",
+            }}
+          >
+            ▲ Buy Trend
+          </button>
+          <button
+            onClick={() => setSelectedAngleTrend("SELL")}
+            style={{
+              flex: 1,
+              padding: "5px 6px",
+              fontSize: "10px",
+              fontWeight: "bold",
+              fontFamily: "'Courier New', Courier, monospace",
+              borderRadius: "4px",
+              cursor: "pointer",
+              border: selectedAngleTrend === "SELL" ? "1.5px solid #B91C1C" : "1px solid rgba(74,120,102,0.3)",
+              backgroundColor: selectedAngleTrend === "SELL" ? "#FEE2E2" : "#FFFFFF",
+              color: selectedAngleTrend === "SELL" ? "#991B1B" : "#444",
+            }}
+          >
+            ▼ Sell Trend
+          </button>
+        </div>
+
+        {/* Individual Angle Ratio Selector (1*1 to 1*8 with Permanent Fixed Colors) */}
+        <div>
+          <div style={{ fontSize: "9px", fontWeight: "bold", color: "#4A7866", marginBottom: "4px" }}>
+            SELECT SINGLE ANGLE (FIXED COLOR):
+          </div>
+          <div style={{ display: "grid", gridTemplateColumns: "repeat(4, 1fr)", gap: "4px" }}>
+            {ALL_ANGLE_RATIOS.map((r) => {
+              const info = GANN_ANGLE_COLOR_MAP[r];
+              const isSelected = selectedAngleRatio === r;
+              return (
+                <button
+                  key={r}
+                  onClick={() => handleSelectRatio(r)}
+                  title={`1*${r} — ${info.name} (${info.color})`}
+                  style={{
+                    display: "flex",
+                    alignItems: "center",
+                    justifyContent: "center",
+                    gap: "4px",
+                    padding: "4px 2px",
+                    borderRadius: "4px",
+                    cursor: "pointer",
+                    fontSize: "10px",
+                    fontWeight: "bold",
+                    fontFamily: "'Courier New', Courier, monospace",
+                    border: isSelected ? `2px solid ${info.color}` : "1px solid rgba(74, 120, 102, 0.3)",
+                    backgroundColor: isSelected ? `${info.color}18` : "#FFFFFF",
+                    color: isSelected ? info.color : "#333",
+                  }}
+                >
+                  <span
+                    style={{
+                      width: "7px",
+                      height: "7px",
+                      borderRadius: "50%",
+                      backgroundColor: info.color,
+                      display: "inline-block",
+                    }}
+                  />
+                  1*{r}
+                </button>
+              );
+            })}
+          </div>
+        </div>
+
+        {/* Anchor Snap Mode */}
+        <div>
+          <div style={{ fontSize: "9px", fontWeight: "bold", color: "#4A7866", marginBottom: "4px" }}>
+            ANCHOR SNAP MODE:
+          </div>
+          <div style={{ display: "flex", gap: "4px" }}>
+            {(
+              [
+                { id: "CANDLE_MAGNET", label: "🧲 Magnet", tip: "Weak Magnet (~20px): latches nearest candle HIGH/LOW; moves cleanly to Free outside 20px" },
+                { id: "GRID_1_8", label: "⊞ 1/8\" Grid", tip: "Snap to 1/8-inch K&E grid intersections" },
+                { id: "FREE", label: "✦ Free", tip: "Magnet Off: exact cursor (time, price) in Quadrant I" },
+              ] as { id: AngleSnapMode; label: string; tip: string }[]
+            ).map((opt) => (
+              <button
+                key={opt.id}
+                onClick={() => setAngleSnapMode(opt.id)}
+                title={opt.tip}
+                style={{
+                  flex: 1,
+                  padding: "4px 3px",
+                  fontSize: "9px",
+                  fontWeight: angleSnapMode === opt.id ? "bold" : "normal",
+                  fontFamily: "'Courier New', Courier, monospace",
+                  borderRadius: "4px",
+                  cursor: "pointer",
+                  border: angleSnapMode === opt.id ? "1.5px solid #2E7D32" : "1px solid rgba(74,120,102,0.3)",
+                  backgroundColor: angleSnapMode === opt.id ? "#E8F5E9" : "#FFFFFF",
+                  color: angleSnapMode === opt.id ? "#1B5E20" : "#444",
+                }}
+              >
+                {opt.label}
+              </button>
+            ))}
+          </div>
+          <div style={{ fontSize: "8.5px", color: "#5A6B62", marginTop: "3px" }}>
+            Hold <b>Ctrl</b> to bypass Magnet • <b>Esc</b> to exit Draw Mode
+          </div>
+        </div>
+
+        {/* Optional Quick-Place at Active Manual Seeds (Without Modifying Seeds) */}
+        {(lowestSeed || highestSeed) && (
+          <div style={{ display: "flex", gap: "4px" }}>
+            {lowestSeed && (
+              <button
+                onClick={() =>
+                  addCustomAngle({
+                    anchorCol: lowestSeed.gridCol,
+                    anchorPrice: lowestSeed.price,
+                    anchorDate: lowestSeed.date,
+                    latchType: "SEED_LOW",
+                  })
+                }
+                style={{
+                  flex: 1,
+                  padding: "4px 5px",
+                  fontSize: "9px",
+                  fontWeight: "bold",
+                  fontFamily: "'Courier New', Courier, monospace",
+                  borderRadius: "4px",
+                  border: "1px solid rgba(46, 125, 50, 0.45)",
+                  backgroundColor: "#F1F8E9",
+                  color: "#1B5E20",
+                  cursor: "pointer",
+                }}
+                title="Place selected angle at active Manual Lowest Seed (seed remains untouched)"
+              >
+                + At Low Seed
+              </button>
+            )}
+            {highestSeed && (
+              <button
+                onClick={() =>
+                  addCustomAngle({
+                    anchorCol: highestSeed.gridCol,
+                    anchorPrice: highestSeed.price,
+                    anchorDate: highestSeed.date,
+                    latchType: "SEED_HIGH",
+                  })
+                }
+                style={{
+                  flex: 1,
+                  padding: "4px 5px",
+                  fontSize: "9px",
+                  fontWeight: "bold",
+                  fontFamily: "'Courier New', Courier, monospace",
+                  borderRadius: "4px",
+                  border: "1px solid rgba(198, 40, 40, 0.45)",
+                  backgroundColor: "#FFEBEE",
+                  color: "#B71C1C",
+                  cursor: "pointer",
+                }}
+                title="Place selected angle at active Manual Highest Seed (seed remains untouched)"
+              >
+                + At High Seed
+              </button>
+            )}
+          </div>
+        )}
+
+        {/* Drawn Angles Individual Management List */}
+        <div style={{ borderTop: "1px solid rgba(74, 120, 102, 0.25)", paddingTop: "6px" }}>
+          <div
+            style={{
+              display: "flex",
+              alignItems: "center",
+              justifyContent: "space-between",
+              marginBottom: "5px",
+            }}
+          >
+            <span style={{ fontSize: "9.5px", fontWeight: "bold", color: "#1E2A24" }}>
+              DRAWN ANGLES ({customAngles.length})
+            </span>
+            {customAngles.length > 0 && (
+              <button
+                onClick={clearAllCustomAngles}
+                style={{
+                  background: "none",
+                  border: "none",
+                  fontSize: "9px",
+                  color: "#B91C1C",
+                  cursor: "pointer",
+                  fontFamily: "'Courier New', Courier, monospace",
+                  textDecoration: "underline",
+                }}
+              >
+                Clear All
+              </button>
+            )}
+          </div>
+
+          {customAngles.length === 0 ? (
+            <div style={{ fontSize: "9.5px", color: "#6B7C73", fontStyle: "italic", padding: "4px 0" }}>
+              No custom angles drawn yet. Enable Draw Mode and click any candle or open chart point.
+            </div>
+          ) : (
+            <div style={{ display: "flex", flexDirection: "column", gap: "5px" }}>
+              {customAngles.map((angle) => {
+                const isEditing = editingId === angle.id;
+                return (
+                  <div
+                    key={angle.id}
+                    style={{
+                      padding: "5px 6px",
+                      borderRadius: "4px",
+                      border: `1px solid ${angle.visible ? `${angle.color}55` : "rgba(0,0,0,0.12)"}`,
+                      borderLeft: `3.5px solid ${angle.color}`,
+                      backgroundColor: angle.visible ? "#FFFFFF" : "rgba(230,230,225,0.6)",
+                      opacity: angle.visible ? 1 : 0.65,
+                    }}
+                  >
+                    <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: "4px" }}>
+                      <div style={{ display: "flex", alignItems: "center", gap: "5px" }}>
+                        <span style={{ fontSize: "10.5px", fontWeight: "bold", color: angle.color }}>
+                          {angle.label}
+                        </span>
+                        <span
+                          style={{
+                            fontSize: "8px",
+                            padding: "1px 4px",
+                            borderRadius: "3px",
+                            backgroundColor: "rgba(74, 120, 102, 0.12)",
+                            color: "#2A4B3E",
+                            fontWeight: "bold",
+                          }}
+                        >
+                          {angle.latchType}
+                        </span>
+                      </div>
+                      <div style={{ display: "flex", alignItems: "center", gap: "3px" }}>
+                        <button
+                          onClick={() => toggleCustomAngleVisibility(angle.id)}
+                          title={angle.visible ? "Hide Angle" : "Show Angle"}
+                          style={{
+                            background: "none",
+                            border: "1px solid rgba(0,0,0,0.15)",
+                            borderRadius: "3px",
+                            padding: "1px 4px",
+                            fontSize: "9px",
+                            cursor: "pointer",
+                          }}
+                        >
+                          {angle.visible ? "👁" : "◌"}
+                        </button>
+                        <button
+                          onClick={() => (isEditing ? setEditingId(null) : startEditing(angle))}
+                          title="Edit Exact (Time, Price) Anchor"
+                          style={{
+                            background: "none",
+                            border: "1px solid rgba(0,0,0,0.15)",
+                            borderRadius: "3px",
+                            padding: "1px 4px",
+                            fontSize: "9px",
+                            cursor: "pointer",
+                          }}
+                        >
+                          ✎
+                        </button>
+                        <button
+                          onClick={() => deleteCustomAngle(angle.id)}
+                          title="Delete Angle"
+                          style={{
+                            background: "none",
+                            border: "1px solid rgba(185,28,28,0.25)",
+                            borderRadius: "3px",
+                            padding: "1px 4px",
+                            fontSize: "9px",
+                            color: "#B91C1C",
+                            cursor: "pointer",
+                          }}
+                        >
+                          ✕
+                        </button>
+                      </div>
+                    </div>
+
+                    {!isEditing ? (
+                      <div style={{ fontSize: "9px", color: "#4A5A52", marginTop: "2px" }}>
+                        {angle.anchorDate} (Col {angle.anchorCol}) • ₹{angle.anchorPrice.toLocaleString("en-IN")}
+                      </div>
+                    ) : (
+                      <div style={{ marginTop: "5px", display: "flex", flexDirection: "column", gap: "4px" }}>
+                        <div style={{ display: "flex", gap: "4px" }}>
+                          <label style={{ flex: 1, fontSize: "8.5px", color: "#444" }}>
+                            Col (Time ≥0):
+                            <input
+                              type="number"
+                              step="any"
+                              min={0}
+                              value={editCol}
+                              onChange={(e) => setEditCol(e.target.value)}
+                              onKeyDown={(e) => e.key === "Enter" && commitEdit(angle.id)}
+                              style={{
+                                width: "100%",
+                                fontSize: "9.5px",
+                                padding: "2px 4px",
+                                fontFamily: "'Courier New', Courier, monospace",
+                                border: "1px solid rgba(74,120,102,0.5)",
+                                borderRadius: "3px",
+                                boxSizing: "border-box",
+                              }}
+                            />
+                          </label>
+                          <label style={{ flex: 1, fontSize: "8.5px", color: "#444" }}>
+                            Price (₹ ≥0):
+                            <input
+                              type="number"
+                              step="any"
+                              min={0}
+                              value={editPrice}
+                              onChange={(e) => setEditPrice(e.target.value)}
+                              onKeyDown={(e) => e.key === "Enter" && commitEdit(angle.id)}
+                              style={{
+                                width: "100%",
+                                fontSize: "9.5px",
+                                padding: "2px 4px",
+                                fontFamily: "'Courier New', Courier, monospace",
+                                border: "1px solid rgba(74,120,102,0.5)",
+                                borderRadius: "3px",
+                                boxSizing: "border-box",
+                              }}
+                            />
+                          </label>
+                        </div>
+                        <div style={{ display: "flex", gap: "4px", justifyContent: "flex-end" }}>
+                          <button
+                            onClick={() => setEditingId(null)}
+                            style={{
+                              fontSize: "8.5px",
+                              padding: "2px 6px",
+                              borderRadius: "3px",
+                              border: "1px solid #ccc",
+                              backgroundColor: "#fff",
+                              cursor: "pointer",
+                            }}
+                          >
+                            Cancel
+                          </button>
+                          <button
+                            onClick={() => commitEdit(angle.id)}
+                            style={{
+                              fontSize: "8.5px",
+                              padding: "2px 7px",
+                              borderRadius: "3px",
+                              border: "1px solid #1B5E20",
+                              backgroundColor: "#E8F5E9",
+                              color: "#1B5E20",
+                              fontWeight: "bold",
+                              cursor: "pointer",
+                            }}
+                          >
+                            Apply
+                          </button>
+                        </div>
+                      </div>
+                    )}
+                  </div>
+                );
+              })}
+            </div>
+          )}
+        </div>
+      </div>
+    </div>
+  );
+};

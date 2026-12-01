@@ -59,6 +59,10 @@ export const DraftingToolbar: React.FC<DraftingToolbarProps> = ({
   const customScaleLocked = useGridState((s) => s.customScaleLocked);
   const scaleLockMode = useGridState((s) => s.scaleLockMode);
   const setCustomScale = useGridState((s) => s.setCustomScale);
+  const isAnglePanelOpen = useGridState((s) => s.isAnglePanelOpen);
+  const setAnglePanelOpen = useGridState((s) => s.setAnglePanelOpen);
+  const isAngleDrawMode = useGridState((s) => s.isAngleDrawMode);
+  const customAnglesCount = useGridState((s) => s.customAngles.length);
 
   const [isSeedModalOpen, setIsSeedModalOpen] = useState(false);
   const [lowestDateInput, setLowestDateInput] = useState("");
@@ -879,6 +883,21 @@ export const DraftingToolbar: React.FC<DraftingToolbarProps> = ({
           }
         >
           {autoFitY ? "✓ Auto-Fit Y" : "Auto-Fit Y"}
+        </button>
+
+        {/* Individual Custom Gann Angles (1*1 to 1*8) Drawer Toggle */}
+        <button
+          onClick={() => setAnglePanelOpen(!isAnglePanelOpen)}
+          style={{
+            ...buttonStyle,
+            backgroundColor: isAngleDrawMode ? "#FEE2E2" : isAnglePanelOpen ? "#E8F5E9" : "transparent",
+            borderColor: isAngleDrawMode ? "#DC2626" : isAnglePanelOpen ? "#2E7D32" : "rgba(74, 120, 102, 0.40)",
+            color: isAngleDrawMode ? "#991B1B" : isAnglePanelOpen ? "#1B5E20" : "#2C2C2C",
+            fontWeight: isAnglePanelOpen || isAngleDrawMode ? "bold" : "normal",
+          }}
+          title="Open Individual Custom Gann Angle Drawing Panel (1*1 to 1*8, Buy/Sell, Any-Candle High/Low Magnet & Free Point)"
+        >
+          📐 Angles{customAnglesCount > 0 ? ` (${customAnglesCount})` : ""}
         </button>
 
         {/* Customized Scale Input (Locks scale against unwanted auto-fit overwrites) */}

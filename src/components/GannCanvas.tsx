@@ -5,6 +5,13 @@ import { verifyKeEAspectRatio, auditCanvasBackingStore } from "../utils/ratioSen
 import { normalizeWheelEvent } from "../utils/wheelNormalizer";
 import { GridBridge } from "../core-bridge/GridBridge";
 import { DataDisplayCoordinator } from "../modules/data-display/DataDisplayCoordinator";
+import {
+  computeCustomAngleEndpoint,
+  resolveAngleAnchorPreview,
+  formatAngleLabel,
+  getAngleColor,
+  AngleAnchorPreview,
+} from "../modules/custom-angles";
 
 // Classic drafting room color palette for Keuffel & Esser 8x8 engineering vellum
 const DRAFTING_THEME: GridTheme = {
@@ -96,8 +103,16 @@ export const GannCanvas: React.FC<GannCanvasProps> = ({
   const setHighestSeed = useGridState((s) => s.setHighestSeed);
   const setActiveSeedTool = useGridState((s) => s.setActiveSeedTool);
   const setVaultSyncBadge = useGridState((s) => s.setVaultSyncBadge);
+  const customAngles = useGridState((s) => s.customAngles);
+  const isAngleDrawMode = useGridState((s) => s.isAngleDrawMode);
+  const setAngleDrawMode = useGridState((s) => s.setAngleDrawMode);
+  const selectedAngleRatio = useGridState((s) => s.selectedAngleRatio);
+  const selectedAngleTrend = useGridState((s) => s.selectedAngleTrend);
+  const angleSnapMode = useGridState((s) => s.angleSnapMode);
+  const addCustomAngle = useGridState((s) => s.addCustomAngle);
 
   const [hoveredSeedCandle, setHoveredSeedCandle] = useState<CandleData | null>(null);
+  const anglePreviewRef = useRef<AngleAnchorPreview | null>(null);
 
   const isDraggingRef = useRef(false);
   const dragStartRef = useRef({ x: 0, y: 0 });
@@ -803,6 +818,99 @@ export const GannCanvas: React.FC<GannCanvasProps> = ({
       ctx.restore();
     }
 
+    // 5b. Individual Custom Gann Angles (1*1 to 1*8, Buy/Sell, Fixed Per-Angle Color Map)
+    if (customAngles.length > 0) {
+      ctx.save();
+      // Clip strictly to Quadrant I (+x >= 0, +y >= 0) inside main plotting area
+      const q1ClipLeft = Math.max(mainLeft, Math.round(pan.x));
+      const q1ClipBottom = Math.min(height, Math.round(pan.y));
+      const q1ClipW = Math.max(0, mainRight - q1ClipLeft);
+      const q1ClipH = Math.max(0, q1ClipBottom);
+      if (q1ClipW > 0 && q1ClipH > 0) {
+        ctx.beginPath();
+        ctx.rect(q1ClipLeft, 0, q1ClipW, q1ClipH);
+        ctx.clip();
+
+        for (const angle of customAngles) {
+          if (!angle.visible) continue;
+
+          const startScreen = worldToScreen(
+            angle.anchorCol * baseUnit,
+            priceToWorldY(angle.anchorPrice)
+          );
+          const endpoint = computeCustomAngleEndpoint(
+            angle.anchorCol,
+            angle.anchorPrice,
+            angle.ratio,
+            angle.trend,
+            safePricePerUnit
+          );
+          const endScreen = worldToScreen(
+            endpoint.endCol * baseUnit,
+            priceToWorldY(endpoint.endPrice)
+          );
+
+          // Ray stroke in permanent fixed per-angle color
+          ctx.strokeStyle = angle.color;
+          ctx.lineWidth = 1.8;
+          ctx.setLineDash([]);
+          ctx.beginPath();
+          ctx.moveTo(startScreen.x, startScreen.y);
+          ctx.lineTo(endScreen.x, endScreen.y);
+          ctx.stroke();
+
+          // Anchor point marker
+          ctx.fillStyle = "#FFFFFF";
+          ctx.strokeStyle = angle.color;
+          ctx.lineWidth = 2;
+          ctx.beginPath();
+          ctx.arc(startScreen.x, startScreen.y, 4, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.stroke();
+
+          // Baseline termination marker when Sell Trend hits ₹0 cleanly
+          if (endpoint.hitsZeroBaseline) {
+            ctx.fillStyle = angle.color;
+            ctx.beginPath();
+            ctx.arc(endScreen.x, endScreen.y, 3, 0, Math.PI * 2);
+            ctx.fill();
+          }
+
+          // Direction & Ratio Pill Label (e.g., "▲ 1*1" or "▼ 1*2")
+          const dx = endScreen.x - startScreen.x;
+          const dy = endScreen.y - startScreen.y;
+          const len = Math.hypot(dx, dy);
+          if (len > 20) {
+            const labelDist = Math.min(110, len * 0.5);
+            const lx = startScreen.x + (dx / len) * labelDist;
+            const ly = startScreen.y + (dy / len) * labelDist;
+
+            ctx.font = "bold 9.5px 'Courier New', Courier, monospace";
+            const txtW = ctx.measureText(angle.label).width;
+            const boxW = txtW + 8;
+            const boxH = 14;
+            const bx = lx - boxW / 2;
+            const by = ly - boxH / 2;
+
+            ctx.fillStyle = "rgba(247, 246, 240, 0.94)";
+            ctx.strokeStyle = angle.color;
+            ctx.lineWidth = 1;
+            ctx.beginPath();
+            if (ctx.roundRect) ctx.roundRect(bx, by, boxW, boxH, 3);
+            else ctx.rect(bx, by, boxW, boxH);
+            ctx.fill();
+            ctx.stroke();
+
+            ctx.fillStyle = angle.color;
+            ctx.textAlign = "center";
+            ctx.textBaseline = "middle";
+            ctx.fillText(angle.label, lx, ly + 0.5);
+          }
+        }
+      }
+      ctx.restore();
+    }
+
     // 6. Modular Overlay Extensions (Decoupled Plugin Architecture)
     const overlays = GridBridge.getOverlays();
     if (overlays.size > 0) {
@@ -829,6 +937,7 @@ export const GannCanvas: React.FC<GannCanvasProps> = ({
     showBottomAxis,
     candles,
     swingPoints,
+    customAngles,
     basePrice,
     pricePerUnit,
     priceCeiling,
@@ -1156,8 +1265,11 @@ export const GannCanvas: React.FC<GannCanvasProps> = ({
       prevDirtyRectsRef.current = null;
     }
 
-    // 1. Erase previous microscopic dirty rectangles (if any)
-    if (prevDirtyRectsRef.current && prevDirtyRectsRef.current.length > 0) {
+    // 1. Erase previous microscopic dirty rectangles (if any) or full clear during Angle Draw Mode
+    if (isAngleDrawMode) {
+      ctx.clearRect(0, 0, width, height);
+      prevDirtyRectsRef.current = null;
+    } else if (prevDirtyRectsRef.current && prevDirtyRectsRef.current.length > 0) {
       for (const r of prevDirtyRectsRef.current) {
         ctx.clearRect(r.x, r.y, r.w, r.h);
       }
@@ -1165,6 +1277,117 @@ export const GannCanvas: React.FC<GannCanvasProps> = ({
     }
 
     const newDirtyRects: DirtyRect[] = [];
+
+    // 1b. Live Custom Gann Angle Snap Preview & Ghost Ray (when Angle Draw Mode is active)
+    if (isHovered && isAngleDrawMode && anglePreviewRef.current) {
+      const preview = anglePreviewRef.current;
+      const angleColor = getAngleColor(selectedAngleRatio);
+      const angleLabel = formatAngleLabel(selectedAngleTrend, selectedAngleRatio);
+
+      const leftRulerWidth = showLeftAxis ? 84 : 0;
+      const rightRulerWidth = showRightAxis ? 88 : 0;
+      const q1ClipLeft = Math.max(Math.round(leftRulerWidth), Math.round(pan.x));
+      const q1ClipBottom = Math.min(height, Math.round(pan.y));
+      const q1ClipW = Math.max(0, Math.round(width - rightRulerWidth) - q1ClipLeft);
+
+      // Ghost Ray Preview clipped strictly to Quadrant I
+      if (q1ClipW > 0 && q1ClipBottom > 0) {
+        ctx.save();
+        ctx.beginPath();
+        ctx.rect(q1ClipLeft, 0, q1ClipW, q1ClipBottom);
+        ctx.clip();
+
+        const ghostEnd = computeCustomAngleEndpoint(
+          preview.gridCol,
+          preview.price,
+          selectedAngleRatio,
+          selectedAngleTrend,
+          safePricePerUnit
+        );
+        const ghostEndScreen = worldToScreen(
+          ghostEnd.endCol * baseUnit,
+          priceToWorldY(ghostEnd.endPrice)
+        );
+
+        ctx.strokeStyle = angleColor;
+        ctx.globalAlpha = 0.72;
+        ctx.lineWidth = 1.8;
+        ctx.setLineDash([6, 4]);
+        ctx.beginPath();
+        ctx.moveTo(preview.screenX, preview.screenY);
+        ctx.lineTo(ghostEndScreen.x, ghostEndScreen.y);
+        ctx.stroke();
+
+        // Target Highlight Ring (on latched HIGH/LOW wick) or Precision Reticle (FREE/GRID)
+        ctx.setLineDash([]);
+        ctx.globalAlpha = 1.0;
+        if (preview.latchType === "HIGH" || preview.latchType === "LOW") {
+          ctx.strokeStyle = angleColor;
+          ctx.lineWidth = 2.0;
+          ctx.beginPath();
+          ctx.arc(preview.screenX, preview.screenY, 7, 0, Math.PI * 2);
+          ctx.stroke();
+
+          ctx.setLineDash([3, 2]);
+          ctx.lineWidth = 1.2;
+          ctx.beginPath();
+          ctx.arc(preview.screenX, preview.screenY, 12, 0, Math.PI * 2);
+          ctx.stroke();
+          ctx.setLineDash([]);
+
+          ctx.fillStyle = angleColor;
+          ctx.beginPath();
+          ctx.arc(preview.screenX, preview.screenY, 2.5, 0, Math.PI * 2);
+          ctx.fill();
+        } else {
+          ctx.strokeStyle = angleColor;
+          ctx.lineWidth = 1.4;
+          const arm = 10;
+          ctx.beginPath();
+          ctx.moveTo(preview.screenX - arm, preview.screenY);
+          ctx.lineTo(preview.screenX + arm, preview.screenY);
+          ctx.moveTo(preview.screenX, preview.screenY - arm);
+          ctx.lineTo(preview.screenX, preview.screenY + arm);
+          ctx.stroke();
+
+          ctx.fillStyle = "#FFFFFF";
+          ctx.beginPath();
+          ctx.arc(preview.screenX, preview.screenY, 3.5, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.stroke();
+        }
+
+        ctx.restore();
+      }
+
+      // Compact Coordinate & Latch Preview Badge
+      ctx.save();
+      const previewText = `${angleLabel} | ${preview.dateLabel} | \u20B9${preview.price.toLocaleString("en-IN")} | ${preview.latchType}`;
+      ctx.font = "bold 9.5px 'Courier New', Courier, monospace";
+      const txtW = ctx.measureText(previewText).width;
+      const bW = txtW + 12;
+      const bH = 18;
+      let bX = preview.screenX + 14;
+      let bY = preview.screenY - 24;
+      if (bX + bW > width - 95) bX = preview.screenX - bW - 14;
+      if (bY < 38) bY = preview.screenY + 14;
+
+      ctx.fillStyle = "rgba(247, 246, 240, 0.96)";
+      ctx.strokeStyle = angleColor;
+      ctx.lineWidth = 1.3;
+      ctx.beginPath();
+      if (ctx.roundRect) ctx.roundRect(bX, bY, bW, bH, 4);
+      else ctx.rect(bX, bY, bW, bH);
+      ctx.fill();
+      ctx.stroke();
+
+      ctx.fillStyle = angleColor;
+      ctx.textAlign = "left";
+      ctx.textBaseline = "middle";
+      ctx.fillText(previewText, bX + 6, bY + bH / 2);
+      ctx.restore();
+      return;
+    }
 
     // If crosshair is inactive or cursor is outside, exit cleanly
     if (!isHovered || !showCrosshair) {
@@ -1333,6 +1556,10 @@ export const GannCanvas: React.FC<GannCanvasProps> = ({
     showBottomAxis,
     showLeftAxis,
     showRightAxis,
+    isAngleDrawMode,
+    selectedAngleRatio,
+    selectedAngleTrend,
+    priceToWorldY,
     worldToScreen,
   ]);
 
@@ -1536,6 +1763,13 @@ export const GannCanvas: React.FC<GannCanvasProps> = ({
 
       const stepDistance = e.shiftKey ? majorUnit : majorUnit / 2;
       switch (e.key) {
+        case "Escape":
+          if (isAngleDrawMode) {
+            e.preventDefault();
+            setAngleDrawMode(false);
+            anglePreviewRef.current = null;
+          }
+          break;
         case "ArrowUp":
           e.preventDefault();
           panBy(0, stepDistance);
@@ -1569,7 +1803,7 @@ export const GannCanvas: React.FC<GannCanvasProps> = ({
     return () => {
       window.removeEventListener("keydown", handleKeyDown);
     };
-  }, [panBy, panHorizontal, autoFitY, majorUnit]);
+  }, [panBy, panHorizontal, autoFitY, majorUnit, isAngleDrawMode, setAngleDrawMode]);
 
   /**
    * WHEEL & TRACKPAD INPUT NORMALIZER
@@ -1617,6 +1851,42 @@ export const GannCanvas: React.FC<GannCanvasProps> = ({
    * Captures interactions strictly on the outer master container to bypass canvas Z-index depth.
    */
   const handleMouseDown = (e: React.MouseEvent<HTMLDivElement>) => {
+    // 0. Individual Custom Gann Angle Click-to-Place Capture (Never overwrites manual seeds)
+    if (isAngleDrawMode && e.button === 0) {
+      const container = containerRef.current;
+      if (!container) return;
+      const rect = container.getBoundingClientRect();
+      const screenX = e.clientX - rect.left;
+      const screenY = e.clientY - rect.top;
+
+      const preview = resolveAngleAnchorPreview({
+        screenX,
+        screenY,
+        ctrlKey: e.ctrlKey,
+        snapMode: angleSnapMode,
+        candles,
+        baseUnit,
+        pricePerUnit: safePricePerUnit,
+        screenToWorld,
+        worldToScreen,
+        priceToWorldY,
+      });
+
+      addCustomAngle({
+        anchorCol: preview.gridCol,
+        anchorPrice: preview.price,
+        anchorDate: preview.dateLabel,
+        latchType: preview.latchType,
+      });
+
+      setVaultSyncBadge({
+        visible: true,
+        text: `📐 Placed ${formatAngleLabel(selectedAngleTrend, selectedAngleRatio)} @ ${preview.dateLabel} (₹${preview.price.toLocaleString("en-IN")} · ${preview.latchType})`,
+        timestamp: Date.now(),
+      });
+      return;
+    }
+
     // 1. Manual Seed Click-to-Pick Capture
     if (activeSeedTool !== "NONE") {
       const container = containerRef.current;
@@ -1699,6 +1969,24 @@ export const GannCanvas: React.FC<GannCanvasProps> = ({
     const screenY = e.clientY - rect.top;
 
     updateCursor(screenX, screenY);
+
+    // Live Weak Magnet / Free Anchor Preview when Angle Draw Mode is active
+    if (isAngleDrawMode) {
+      anglePreviewRef.current = resolveAngleAnchorPreview({
+        screenX,
+        screenY,
+        ctrlKey: e.ctrlKey,
+        snapMode: angleSnapMode,
+        candles,
+        baseUnit,
+        pricePerUnit: safePricePerUnit,
+        screenToWorld,
+        worldToScreen,
+        priceToWorldY,
+      });
+    } else if (anglePreviewRef.current !== null) {
+      anglePreviewRef.current = null;
+    }
 
     // Live inspect nearest candle during manual seed selection
     if (activeSeedTool !== "NONE") {

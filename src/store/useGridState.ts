@@ -2,6 +2,15 @@ import { create } from "zustand";
 import { Point2D, GridCoord, SwingPoint, CandleData, ChartDisplayMode, ManualSeedPoint } from "../types/gann";
 import { identifyCandlestickPatterns } from "../utils/candlestickPatterns";
 import { verifyKeEAspectRatio, SentinelAuditResult } from "../utils/ratioSentinel";
+import {
+  CustomGannAngle,
+  CustomAngleRatio,
+  CustomAngleTrend,
+  AngleSnapMode,
+  AngleLatchType,
+  formatAngleLabel,
+  getAngleColor,
+} from "../modules/custom-angles";
 
 // Hysteresis Cache Reset: Purge any persisted grid-state-storage from localStorage on reload
 if (typeof window !== "undefined") {
@@ -203,7 +212,32 @@ export interface GridState {
     timestamp: number;
   };
 
+  // Individual Custom Gann Angle Drawing State (1*1 to 1*8, Buy/Sell, Fixed Color Map)
+  customAngles: CustomGannAngle[];
+  isAnglePanelOpen: boolean;
+  isAngleDrawMode: boolean;
+  selectedAngleRatio: CustomAngleRatio;
+  selectedAngleTrend: CustomAngleTrend;
+  angleSnapMode: AngleSnapMode;
+
   // Actions
+  setAnglePanelOpen: (open: boolean) => void;
+  setAngleDrawMode: (active: boolean) => void;
+  setSelectedAngleRatio: (ratio: CustomAngleRatio) => void;
+  setSelectedAngleTrend: (trend: CustomAngleTrend) => void;
+  setAngleSnapMode: (mode: AngleSnapMode) => void;
+  addCustomAngle: (anchor: {
+    anchorCol: number;
+    anchorPrice: number;
+    anchorDate: string;
+    latchType: AngleLatchType;
+    ratio?: CustomAngleRatio;
+    trend?: CustomAngleTrend;
+  }) => void;
+  toggleCustomAngleVisibility: (id: string) => void;
+  updateCustomAngleAnchor: (id: string, anchorCol: number, anchorPrice: number, anchorDate?: string) => void;
+  deleteCustomAngle: (id: string) => void;
+  clearAllCustomAngles: () => void;
   setVaultSyncBadge: (badge: { visible: boolean; text: string; timestamp: number }) => void;
   setCustomScale: (scale: number) => void;
   setVibrationRay: (ray: GridState["vibrationRay"]) => void;
@@ -340,6 +374,74 @@ export const useGridState = create<GridState>((set, get) => ({
   vaultSyncBadge: { visible: false, text: "", timestamp: 0 },
   setVaultSyncBadge: (badge) => set({ vaultSyncBadge: badge }),
 
+  // Individual Custom Gann Angle Drawing State & Actions (Never overwrites manual seeds)
+  customAngles: [],
+  isAnglePanelOpen: false,
+  isAngleDrawMode: false,
+  selectedAngleRatio: 1,
+  selectedAngleTrend: "BUY",
+  angleSnapMode: "CANDLE_MAGNET",
+
+  setAnglePanelOpen: (open) => set({ isAnglePanelOpen: open }),
+  setAngleDrawMode: (active) =>
+    set((s) => ({
+      isAngleDrawMode: active,
+      activeSeedTool: active ? "NONE" : s.activeSeedTool,
+    })),
+  setSelectedAngleRatio: (ratio) => set({ selectedAngleRatio: ratio }),
+  setSelectedAngleTrend: (trend) => set({ selectedAngleTrend: trend }),
+  setAngleSnapMode: (mode) => set({ angleSnapMode: mode }),
+
+  addCustomAngle: (anchor) => {
+    const state = get();
+    const ratio = anchor.ratio ?? state.selectedAngleRatio;
+    const trend = anchor.trend ?? state.selectedAngleTrend;
+    const safeCol = Math.max(0, Math.round(anchor.anchorCol * 100) / 100);
+    const safePrice = Math.max(0, Math.round(anchor.anchorPrice * 100) / 100);
+    const newAngle: CustomGannAngle = {
+      id: `angle-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+      ratio,
+      trend,
+      color: getAngleColor(ratio),
+      label: formatAngleLabel(trend, ratio),
+      anchorCol: safeCol,
+      anchorPrice: safePrice,
+      anchorDate: anchor.anchorDate || `T+${safeCol.toFixed(1)}`,
+      latchType: anchor.latchType,
+      visible: true,
+    };
+    set({ customAngles: [...state.customAngles, newAngle] });
+  },
+
+  toggleCustomAngleVisibility: (id) =>
+    set((s) => ({
+      customAngles: s.customAngles.map((a) =>
+        a.id === id ? { ...a, visible: !a.visible } : a
+      ),
+    })),
+
+  updateCustomAngleAnchor: (id, anchorCol, anchorPrice, anchorDate) =>
+    set((s) => ({
+      customAngles: s.customAngles.map((a) => {
+        if (a.id !== id) return a;
+        const safeCol = Math.max(0, Math.round(anchorCol * 100) / 100);
+        const safePrice = Math.max(0, Math.round(anchorPrice * 100) / 100);
+        return {
+          ...a,
+          anchorCol: safeCol,
+          anchorPrice: safePrice,
+          anchorDate: anchorDate !== undefined ? anchorDate : `T+${safeCol.toFixed(1)}`,
+        };
+      }),
+    })),
+
+  deleteCustomAngle: (id) =>
+    set((s) => ({
+      customAngles: s.customAngles.filter((a) => a.id !== id),
+    })),
+
+  clearAllCustomAngles: () => set({ customAngles: [] }),
+
   setCustomScale: (scale: number) => {
     if (!Number.isFinite(scale) || scale <= 0) return;
     const clampedScale = Math.min(10000, Math.max(0.01, Math.round(scale * 100) / 100));
@@ -414,7 +516,11 @@ export const useGridState = create<GridState>((set, get) => ({
 
   setLowestSeed: (seed) => set({ lowestSeed: seed }),
   setHighestSeed: (seed) => set({ highestSeed: seed }),
-  setActiveSeedTool: (tool) => set({ activeSeedTool: tool }),
+  setActiveSeedTool: (tool) =>
+    set((s) => ({
+      activeSeedTool: tool,
+      isAngleDrawMode: tool !== "NONE" ? false : s.isAngleDrawMode,
+    })),
   clearManualSeeds: () => set({ lowestSeed: null, highestSeed: null, activeSeedTool: "NONE" }),
 
   setPan: (pan) => {
