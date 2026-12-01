@@ -1,16 +1,28 @@
 import { CandleData } from "../../types/gann";
 
-export type CustomAngleRatio = 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8;
+export type SteepAngleKey = "8*1" | "7*1" | "6*1" | "5*1" | "4*1" | "3*1" | "2*1";
+export type BalanceAngleKey = "1*1";
+export type SlowAngleKey = "1*2" | "1*3" | "1*4" | "1*5" | "1*6" | "1*7" | "1*8";
+export type PresetAngleKey = SteepAngleKey | BalanceAngleKey | SlowAngleKey;
+
 export type CustomAngleTrend = "BUY" | "SELL";
 export type AngleSnapMode = "CANDLE_MAGNET" | "GRID_1_8" | "FREE";
 export type AngleLatchType = "HIGH" | "LOW" | "FREE" | "GRID" | "SEED_LOW" | "SEED_HIGH";
 
+export interface AngleRatioSpec {
+  key: string;       // e.g. "2*1", "1*1", "1*4", or custom "3*2"
+  priceMult: number; // P (> 0)
+  timeMult: number;  // T (> 0)
+}
+
 export interface CustomGannAngle {
   id: string;
-  ratio: CustomAngleRatio;
+  ratioKey: string;       // e.g. "2*1", "1*1", "1*8", or custom "3*2"
+  priceMult: number;      // P
+  timeMult: number;       // T
   trend: CustomAngleTrend;
   color: string;
-  label: string;          // e.g. "▲ 1*1" or "▼ 1*2"
+  label: string;          // e.g. "▲ 2*1", "▼ 4*1", "▲ 1*1"
   anchorCol: number;      // >= 0
   anchorPrice: number;    // >= 0
   anchorDate: string;     // Date string or column reference
@@ -29,41 +41,86 @@ export interface AngleAnchorPreview {
 }
 
 /**
- * Permanent fixed per-angle color map across both Buy and Sell trends.
+ * Permanent fixed 15-color palette across both Buy and Sell trends.
  */
-export const GANN_ANGLE_COLOR_MAP: Record<CustomAngleRatio, { color: string; name: string }> = {
-  1: { color: "#DC2626", name: "Crimson Red" },
-  2: { color: "#2563EB", name: "Royal Blue" },
-  3: { color: "#059669", name: "Emerald Green" },
-  4: { color: "#D97706", name: "Burnt Amber" },
-  5: { color: "#7C3AED", name: "Royal Purple" },
-  6: { color: "#0891B2", name: "Deep Teal" },
-  7: { color: "#DB2777", name: "Magenta Rose" },
-  8: { color: "#334155", name: "Dark Slate" },
+export const GANN_ANGLE_COLOR_MAP: Record<PresetAngleKey, { color: string; name: string; priceMult: number; timeMult: number }> = {
+  // Steep Angles (above 1*1)
+  "8*1": { color: "#9F1239", name: "Deep Rose",      priceMult: 8, timeMult: 1 },
+  "7*1": { color: "#A21CAF", name: "Fuchsia",        priceMult: 7, timeMult: 1 },
+  "6*1": { color: "#4F46E5", name: "Indigo",         priceMult: 6, timeMult: 1 },
+  "5*1": { color: "#0F766E", name: "Dark Teal",      priceMult: 5, timeMult: 1 },
+  "4*1": { color: "#16A34A", name: "Vibrant Green",  priceMult: 4, timeMult: 1 },
+  "3*1": { color: "#0284C7", name: "Sky Blue",       priceMult: 3, timeMult: 1 },
+  "2*1": { color: "#EA580C", name: "Bright Orange",  priceMult: 2, timeMult: 1 },
+  // Balance Angle
+  "1*1": { color: "#DC2626", name: "Crimson Red",    priceMult: 1, timeMult: 1 },
+  // Slow Angles (below 1*1)
+  "1*2": { color: "#2563EB", name: "Royal Blue",     priceMult: 1, timeMult: 2 },
+  "1*3": { color: "#059669", name: "Emerald Green",  priceMult: 1, timeMult: 3 },
+  "1*4": { color: "#D97706", name: "Burnt Amber",    priceMult: 1, timeMult: 4 },
+  "1*5": { color: "#7C3AED", name: "Royal Purple",   priceMult: 1, timeMult: 5 },
+  "1*6": { color: "#0891B2", name: "Deep Teal",      priceMult: 1, timeMult: 6 },
+  "1*7": { color: "#DB2777", name: "Magenta Rose",   priceMult: 1, timeMult: 7 },
+  "1*8": { color: "#334155", name: "Dark Slate",     priceMult: 1, timeMult: 8 },
 };
 
-export const ALL_ANGLE_RATIOS: CustomAngleRatio[] = [1, 2, 3, 4, 5, 6, 7, 8];
+export const STEEP_ANGLE_KEYS: SteepAngleKey[] = ["8*1", "7*1", "6*1", "5*1", "4*1", "3*1", "2*1"];
+export const BALANCE_ANGLE_KEYS: BalanceAngleKey[] = ["1*1"];
+export const SLOW_ANGLE_KEYS: SlowAngleKey[] = ["1*2", "1*3", "1*4", "1*5", "1*6", "1*7", "1*8"];
+export const ALL_PRESET_ANGLE_KEYS: PresetAngleKey[] = [
+  ...STEEP_ANGLE_KEYS,
+  ...BALANCE_ANGLE_KEYS,
+  ...SLOW_ANGLE_KEYS,
+];
 
+export const CUSTOM_RATIO_FALLBACK_COLOR = "#6D28D9"; // Deep Violet for arbitrary custom P*T ratios
 export const WEAK_MAGNET_RADIUS_PX = 20;
 
-export function formatAngleLabel(trend: CustomAngleTrend, ratio: CustomAngleRatio): string {
-  return `${trend === "BUY" ? "▲" : "▼"} 1*${ratio}`;
+export function makeRatioKey(priceMult: number, timeMult: number): string {
+  const p = Math.round(priceMult * 100) / 100;
+  const t = Math.round(timeMult * 100) / 100;
+  return `${p}*${t}`;
 }
 
-export function getAngleColor(ratio: CustomAngleRatio): string {
-  return GANN_ANGLE_COLOR_MAP[ratio].color;
+export function formatAngleLabel(trend: CustomAngleTrend, ratioKey: string): string {
+  return `${trend === "BUY" ? "▲" : "▼"} ${ratioKey}`;
+}
+
+export function getAngleColor(ratioKey: string): string {
+  if (ratioKey in GANN_ANGLE_COLOR_MAP) {
+    return GANN_ANGLE_COLOR_MAP[ratioKey as PresetAngleKey].color;
+  }
+  return CUSTOM_RATIO_FALLBACK_COLOR;
+}
+
+export function parseRatioSpec(ratioKey: string): AngleRatioSpec {
+  if (ratioKey in GANN_ANGLE_COLOR_MAP) {
+    const preset = GANN_ANGLE_COLOR_MAP[ratioKey as PresetAngleKey];
+    return { key: ratioKey, priceMult: preset.priceMult, timeMult: preset.timeMult };
+  }
+  const parts = ratioKey.split(/[x*:/]/i).map((s) => parseFloat(s.trim()));
+  if (parts.length === 2 && Number.isFinite(parts[0]) && parts[0] > 0 && Number.isFinite(parts[1]) && parts[1] > 0) {
+    return {
+      key: makeRatioKey(parts[0], parts[1]),
+      priceMult: parts[0],
+      timeMult: parts[1],
+    };
+  }
+  return { key: "1*1", priceMult: 1, timeMult: 1 };
 }
 
 /**
- * Computes the projected endpoint (in gridCol and price) for a custom Gann angle ray
- * starting strictly in Quadrant I (anchorCol >= 0, anchorPrice >= 0):
- *  - BUY Trend:  P(k) = P0 + (scale / N) * k
- *  - SELL Trend: P(k) = P0 - (scale / N) * k, clamped cleanly at ₹0 on the baseline.
+ * Unified slope formula for all 15 Gann angles (8*1..2*1, 1*1, 1*2..1*8) and custom P*T ratios:
+ *  - Anchor (T0, P0) strictly in Quadrant I (anchorCol >= 0, anchorPrice >= 0)
+ *  - Active scale S = pricePerUnit (₹/sq)
+ *  - BUY Trend  (▲): P0 + ((P / T) * S) * k
+ *  - SELL Trend (▼): P0 - ((P / T) * S) * k, clamped cleanly at ₹0 on the 0 baseline.
  */
 export function computeCustomAngleEndpoint(
   anchorCol: number,
   anchorPrice: number,
-  ratio: CustomAngleRatio,
+  priceMult: number,
+  timeMult: number,
   trend: CustomAngleTrend,
   pricePerUnit: number,
   maxForwardCols: number = 4000
@@ -71,12 +128,16 @@ export function computeCustomAngleEndpoint(
   const safeAnchorCol = Math.max(0, anchorCol);
   const safeAnchorPrice = Math.max(0, anchorPrice);
   const safeScale = Number.isFinite(pricePerUnit) && pricePerUnit > 0 ? pricePerUnit : 25.0;
-  const slopePerCol = safeScale / ratio;
+  const safeP = Number.isFinite(priceMult) && priceMult > 0 ? priceMult : 1;
+  const safeT = Number.isFinite(timeMult) && timeMult > 0 ? timeMult : 1;
+  const slopePerCol = (safeP / safeT) * safeScale;
 
   if (trend === "BUY") {
+    // Cap forward span for very steep rays so raster coordinates stay well within finite canvas bounds
+    const safeCols = Math.min(maxForwardCols, Math.max(200, Math.round(4000 / Math.max(1, safeP / safeT))));
     return {
-      endCol: safeAnchorCol + maxForwardCols,
-      endPrice: safeAnchorPrice + slopePerCol * maxForwardCols,
+      endCol: safeAnchorCol + safeCols,
+      endPrice: safeAnchorPrice + slopePerCol * safeCols,
       hitsZeroBaseline: false,
     };
   }

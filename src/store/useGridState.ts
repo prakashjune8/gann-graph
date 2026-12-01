@@ -4,12 +4,12 @@ import { identifyCandlestickPatterns } from "../utils/candlestickPatterns";
 import { verifyKeEAspectRatio, SentinelAuditResult } from "../utils/ratioSentinel";
 import {
   CustomGannAngle,
-  CustomAngleRatio,
   CustomAngleTrend,
   AngleSnapMode,
   AngleLatchType,
   formatAngleLabel,
   getAngleColor,
+  parseRatioSpec,
 } from "../modules/custom-angles";
 
 // Hysteresis Cache Reset: Purge any persisted grid-state-storage from localStorage on reload
@@ -212,18 +212,18 @@ export interface GridState {
     timestamp: number;
   };
 
-  // Individual Custom Gann Angle Drawing State (1*1 to 1*8, Buy/Sell, Fixed Color Map)
+  // Individual Custom Gann Angle Drawing State (Full 15 Angles: 8*1..2*1, 1*1, 1*2..1*8 + Custom P*T)
   customAngles: CustomGannAngle[];
   isAnglePanelOpen: boolean;
   isAngleDrawMode: boolean;
-  selectedAngleRatio: CustomAngleRatio;
+  selectedAngleKey: string; // e.g. "8*1", "2*1", "1*1", "1*8", or custom "3*2"
   selectedAngleTrend: CustomAngleTrend;
   angleSnapMode: AngleSnapMode;
 
   // Actions
   setAnglePanelOpen: (open: boolean) => void;
   setAngleDrawMode: (active: boolean) => void;
-  setSelectedAngleRatio: (ratio: CustomAngleRatio) => void;
+  setSelectedAngleKey: (ratioKey: string) => void;
   setSelectedAngleTrend: (trend: CustomAngleTrend) => void;
   setAngleSnapMode: (mode: AngleSnapMode) => void;
   addCustomAngle: (anchor: {
@@ -231,7 +231,7 @@ export interface GridState {
     anchorPrice: number;
     anchorDate: string;
     latchType: AngleLatchType;
-    ratio?: CustomAngleRatio;
+    ratioKey?: string;
     trend?: CustomAngleTrend;
   }) => void;
   toggleCustomAngleVisibility: (id: string) => void;
@@ -378,7 +378,7 @@ export const useGridState = create<GridState>((set, get) => ({
   customAngles: [],
   isAnglePanelOpen: false,
   isAngleDrawMode: false,
-  selectedAngleRatio: 1,
+  selectedAngleKey: "1*1",
   selectedAngleTrend: "BUY",
   angleSnapMode: "CANDLE_MAGNET",
 
@@ -388,22 +388,27 @@ export const useGridState = create<GridState>((set, get) => ({
       isAngleDrawMode: active,
       activeSeedTool: active ? "NONE" : s.activeSeedTool,
     })),
-  setSelectedAngleRatio: (ratio) => set({ selectedAngleRatio: ratio }),
+  setSelectedAngleKey: (ratioKey) => {
+    const spec = parseRatioSpec(ratioKey);
+    set({ selectedAngleKey: spec.key });
+  },
   setSelectedAngleTrend: (trend) => set({ selectedAngleTrend: trend }),
   setAngleSnapMode: (mode) => set({ angleSnapMode: mode }),
 
   addCustomAngle: (anchor) => {
     const state = get();
-    const ratio = anchor.ratio ?? state.selectedAngleRatio;
+    const spec = parseRatioSpec(anchor.ratioKey ?? state.selectedAngleKey);
     const trend = anchor.trend ?? state.selectedAngleTrend;
     const safeCol = Math.max(0, Math.round(anchor.anchorCol * 100) / 100);
     const safePrice = Math.max(0, Math.round(anchor.anchorPrice * 100) / 100);
     const newAngle: CustomGannAngle = {
       id: `angle-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
-      ratio,
+      ratioKey: spec.key,
+      priceMult: spec.priceMult,
+      timeMult: spec.timeMult,
       trend,
-      color: getAngleColor(ratio),
-      label: formatAngleLabel(trend, ratio),
+      color: getAngleColor(spec.key),
+      label: formatAngleLabel(trend, spec.key),
       anchorCol: safeCol,
       anchorPrice: safePrice,
       anchorDate: anchor.anchorDate || `T+${safeCol.toFixed(1)}`,

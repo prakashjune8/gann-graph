@@ -1,11 +1,14 @@
 import React, { useState } from "react";
 import { useGridState } from "../../store/useGridState";
 import {
-  ALL_ANGLE_RATIOS,
+  STEEP_ANGLE_KEYS,
+  BALANCE_ANGLE_KEYS,
+  SLOW_ANGLE_KEYS,
   GANN_ANGLE_COLOR_MAP,
-  CustomAngleRatio,
+  PresetAngleKey,
   AngleSnapMode,
   CustomGannAngle,
+  makeRatioKey,
 } from "./CustomAngleEngine";
 
 export const CustomAnglePanel: React.FC = () => {
@@ -13,8 +16,8 @@ export const CustomAnglePanel: React.FC = () => {
   const setAnglePanelOpen = useGridState((s) => s.setAnglePanelOpen);
   const isAngleDrawMode = useGridState((s) => s.isAngleDrawMode);
   const setAngleDrawMode = useGridState((s) => s.setAngleDrawMode);
-  const selectedAngleRatio = useGridState((s) => s.selectedAngleRatio);
-  const setSelectedAngleRatio = useGridState((s) => s.setSelectedAngleRatio);
+  const selectedAngleKey = useGridState((s) => s.selectedAngleKey);
+  const setSelectedAngleKey = useGridState((s) => s.setSelectedAngleKey);
   const selectedAngleTrend = useGridState((s) => s.selectedAngleTrend);
   const setSelectedAngleTrend = useGridState((s) => s.setSelectedAngleTrend);
   const angleSnapMode = useGridState((s) => s.angleSnapMode);
@@ -31,6 +34,9 @@ export const CustomAnglePanel: React.FC = () => {
   const [editingId, setEditingId] = useState<string | null>(null);
   const [editCol, setEditCol] = useState<string>("");
   const [editPrice, setEditPrice] = useState<string>("");
+
+  const [customP, setCustomP] = useState<string>("");
+  const [customT, setCustomT] = useState<string>("");
 
   if (!isAnglePanelOpen) return null;
 
@@ -49,11 +55,64 @@ export const CustomAnglePanel: React.FC = () => {
     setEditingId(null);
   };
 
-  const handleSelectRatio = (ratio: CustomAngleRatio) => {
-    setSelectedAngleRatio(ratio);
+  const handleSelectPreset = (key: PresetAngleKey) => {
+    setSelectedAngleKey(key);
     if (!isAngleDrawMode) {
       setAngleDrawMode(true);
     }
+  };
+
+  const handleApplyCustomRatio = () => {
+    const p = parseFloat(customP);
+    const t = parseFloat(customT);
+    if (Number.isFinite(p) && p > 0 && Number.isFinite(t) && t > 0) {
+      const key = makeRatioKey(p, t);
+      setSelectedAngleKey(key);
+      if (!isAngleDrawMode) {
+        setAngleDrawMode(true);
+      }
+      setCustomP("");
+      setCustomT("");
+    }
+  };
+
+  const renderPresetButton = (key: PresetAngleKey) => {
+    const info = GANN_ANGLE_COLOR_MAP[key];
+    const isSelected = selectedAngleKey === key;
+    return (
+      <button
+        key={key}
+        onClick={() => handleSelectPreset(key)}
+        title={`${key} — ${info.name} (${info.color})`}
+        style={{
+          display: "flex",
+          alignItems: "center",
+          justifyContent: "center",
+          gap: "3px",
+          padding: "4px 2px",
+          borderRadius: "4px",
+          cursor: "pointer",
+          fontSize: "10px",
+          fontWeight: "bold",
+          fontFamily: "'Courier New', Courier, monospace",
+          border: isSelected ? `2px solid ${info.color}` : "1px solid rgba(74, 120, 102, 0.3)",
+          backgroundColor: isSelected ? `${info.color}18` : "#FFFFFF",
+          color: isSelected ? info.color : "#333",
+        }}
+      >
+        <span
+          style={{
+            width: "7px",
+            height: "7px",
+            borderRadius: "50%",
+            backgroundColor: info.color,
+            display: "inline-block",
+            flexShrink: 0,
+          }}
+        />
+        {key}
+      </button>
+    );
   };
 
   return (
@@ -62,7 +121,7 @@ export const CustomAnglePanel: React.FC = () => {
         position: "fixed",
         top: "54px",
         left: "92px",
-        width: "272px",
+        width: "286px",
         maxHeight: "calc(100vh - 150px)",
         display: "flex",
         flexDirection: "column",
@@ -88,7 +147,7 @@ export const CustomAnglePanel: React.FC = () => {
         }}
       >
         <span style={{ fontSize: "11px", fontWeight: "bold", color: "#1E2A24" }}>
-          📐 Gann Angles (1*1 – 1*8)
+          📐 Gann Angles (8*1 – 1*8)
         </span>
         <button
           onClick={() => setAnglePanelOpen(false)}
@@ -120,13 +179,13 @@ export const CustomAnglePanel: React.FC = () => {
             backgroundColor: isAngleDrawMode ? "#E8F5E9" : "#FFFFFF",
             color: isAngleDrawMode ? "#1B5E20" : "#2C2C2C",
             fontFamily: "'Courier New', Courier, monospace",
-            fontSize: "11px",
+            fontSize: "10.5px",
             fontWeight: "bold",
             cursor: "pointer",
           }}
         >
           {isAngleDrawMode
-            ? `● Drawing Active (${selectedAngleTrend === "BUY" ? "▲" : "▼"} 1*${selectedAngleRatio}) — Click Chart`
+            ? `● Drawing Active (${selectedAngleTrend === "BUY" ? "▲" : "▼"} ${selectedAngleKey}) — Click Chart`
             : "○ Enable Angle Draw Mode"}
         </button>
 
@@ -168,55 +227,109 @@ export const CustomAnglePanel: React.FC = () => {
           </button>
         </div>
 
-        {/* Individual Angle Ratio Selector (1*1 to 1*8 with Permanent Fixed Colors) */}
+        {/* Group 1: STEEP Angles (8*1 to 2*1) */}
         <div>
-          <div style={{ fontSize: "9px", fontWeight: "bold", color: "#4A7866", marginBottom: "4px" }}>
-            SELECT SINGLE ANGLE (FIXED COLOR):
+          <div style={{ fontSize: "8.5px", fontWeight: "bold", color: "#9F1239", marginBottom: "3px" }}>
+            STEEP ANGLES (ABOVE 1*1):
           </div>
           <div style={{ display: "grid", gridTemplateColumns: "repeat(4, 1fr)", gap: "4px" }}>
-            {ALL_ANGLE_RATIOS.map((r) => {
-              const info = GANN_ANGLE_COLOR_MAP[r];
-              const isSelected = selectedAngleRatio === r;
-              return (
-                <button
-                  key={r}
-                  onClick={() => handleSelectRatio(r)}
-                  title={`1*${r} — ${info.name} (${info.color})`}
-                  style={{
-                    display: "flex",
-                    alignItems: "center",
-                    justifyContent: "center",
-                    gap: "4px",
-                    padding: "4px 2px",
-                    borderRadius: "4px",
-                    cursor: "pointer",
-                    fontSize: "10px",
-                    fontWeight: "bold",
-                    fontFamily: "'Courier New', Courier, monospace",
-                    border: isSelected ? `2px solid ${info.color}` : "1px solid rgba(74, 120, 102, 0.3)",
-                    backgroundColor: isSelected ? `${info.color}18` : "#FFFFFF",
-                    color: isSelected ? info.color : "#333",
-                  }}
-                >
-                  <span
-                    style={{
-                      width: "7px",
-                      height: "7px",
-                      borderRadius: "50%",
-                      backgroundColor: info.color,
-                      display: "inline-block",
-                    }}
-                  />
-                  1*{r}
-                </button>
-              );
-            })}
+            {STEEP_ANGLE_KEYS.map(renderPresetButton)}
           </div>
+        </div>
+
+        {/* Group 2: BALANCE Angle (1*1) */}
+        <div>
+          <div style={{ fontSize: "8.5px", fontWeight: "bold", color: "#DC2626", marginBottom: "3px" }}>
+            BALANCE LINE (45°):
+          </div>
+          <div style={{ display: "grid", gridTemplateColumns: "1fr", gap: "4px" }}>
+            {BALANCE_ANGLE_KEYS.map(renderPresetButton)}
+          </div>
+        </div>
+
+        {/* Group 3: SLOW Angles (1*2 to 1*8) */}
+        <div>
+          <div style={{ fontSize: "8.5px", fontWeight: "bold", color: "#2563EB", marginBottom: "3px" }}>
+            SLOW ANGLES (BELOW 1*1):
+          </div>
+          <div style={{ display: "grid", gridTemplateColumns: "repeat(4, 1fr)", gap: "4px" }}>
+            {SLOW_ANGLE_KEYS.map(renderPresetButton)}
+          </div>
+        </div>
+
+        {/* Optional Custom P*T Ratio Input */}
+        <div
+          style={{
+            display: "flex",
+            alignItems: "center",
+            gap: "4px",
+            padding: "4px 6px",
+            backgroundColor: "rgba(74, 120, 102, 0.07)",
+            borderRadius: "4px",
+            border: "1px solid rgba(74, 120, 102, 0.22)",
+          }}
+        >
+          <span style={{ fontSize: "8.5px", fontWeight: "bold", color: "#4A7866", whiteSpace: "nowrap" }}>
+            P*T:
+          </span>
+          <input
+            type="number"
+            step="any"
+            min={0.01}
+            placeholder="P"
+            value={customP}
+            onChange={(e) => setCustomP(e.target.value)}
+            onKeyDown={(e) => e.key === "Enter" && handleApplyCustomRatio()}
+            style={{
+              width: "48px",
+              fontSize: "9.5px",
+              padding: "2px 4px",
+              fontFamily: "'Courier New', Courier, monospace",
+              border: "1px solid rgba(74,120,102,0.45)",
+              borderRadius: "3px",
+            }}
+          />
+          <span style={{ fontSize: "10px", fontWeight: "bold", color: "#4A7866" }}>*</span>
+          <input
+            type="number"
+            step="any"
+            min={0.01}
+            placeholder="T"
+            value={customT}
+            onChange={(e) => setCustomT(e.target.value)}
+            onKeyDown={(e) => e.key === "Enter" && handleApplyCustomRatio()}
+            style={{
+              width: "48px",
+              fontSize: "9.5px",
+              padding: "2px 4px",
+              fontFamily: "'Courier New', Courier, monospace",
+              border: "1px solid rgba(74,120,102,0.45)",
+              borderRadius: "3px",
+            }}
+          />
+          <button
+            onClick={handleApplyCustomRatio}
+            style={{
+              marginLeft: "auto",
+              padding: "2px 7px",
+              fontSize: "9px",
+              fontWeight: "bold",
+              fontFamily: "'Courier New', Courier, monospace",
+              borderRadius: "3px",
+              border: "1px solid #4A7866",
+              backgroundColor: "#FFFFFF",
+              color: "#1E2A24",
+              cursor: "pointer",
+            }}
+            title="Apply custom Price*Time ratio (e.g., 3*2 or 2*3)"
+          >
+            Set
+          </button>
         </div>
 
         {/* Anchor Snap Mode */}
         <div>
-          <div style={{ fontSize: "9px", fontWeight: "bold", color: "#4A7866", marginBottom: "4px" }}>
+          <div style={{ fontSize: "8.5px", fontWeight: "bold", color: "#4A7866", marginBottom: "3px" }}>
             ANCHOR SNAP MODE:
           </div>
           <div style={{ display: "flex", gap: "4px" }}>
@@ -346,7 +459,7 @@ export const CustomAnglePanel: React.FC = () => {
 
           {customAngles.length === 0 ? (
             <div style={{ fontSize: "9.5px", color: "#6B7C73", fontStyle: "italic", padding: "4px 0" }}>
-              No custom angles drawn yet. Enable Draw Mode and click any candle or open chart point.
+              No custom angles drawn yet. Pick any angle (8*1–1*8) and click any candle or open chart point.
             </div>
           ) : (
             <div style={{ display: "flex", flexDirection: "column", gap: "5px" }}>

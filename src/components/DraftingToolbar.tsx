@@ -895,7 +895,7 @@ export const DraftingToolbar: React.FC<DraftingToolbarProps> = ({
             color: isAngleDrawMode ? "#991B1B" : isAnglePanelOpen ? "#1B5E20" : "#2C2C2C",
             fontWeight: isAnglePanelOpen || isAngleDrawMode ? "bold" : "normal",
           }}
-          title="Open Individual Custom Gann Angle Drawing Panel (1*1 to 1*8, Buy/Sell, Any-Candle High/Low Magnet & Free Point)"
+          title="Open Individual Custom Gann Angle Drawing Panel (All 15 Angles: 8*1..2*1 Steep, 1*1 Balance, 1*2..1*8 Slow + Custom P*T)"
         >
           📐 Angles{customAnglesCount > 0 ? ` (${customAnglesCount})` : ""}
         </button>

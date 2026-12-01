@@ -10,6 +10,7 @@ import {
   resolveAngleAnchorPreview,
   formatAngleLabel,
   getAngleColor,
+  parseRatioSpec,
   AngleAnchorPreview,
 } from "../modules/custom-angles";
 
@@ -106,7 +107,7 @@ export const GannCanvas: React.FC<GannCanvasProps> = ({
   const customAngles = useGridState((s) => s.customAngles);
   const isAngleDrawMode = useGridState((s) => s.isAngleDrawMode);
   const setAngleDrawMode = useGridState((s) => s.setAngleDrawMode);
-  const selectedAngleRatio = useGridState((s) => s.selectedAngleRatio);
+  const selectedAngleKey = useGridState((s) => s.selectedAngleKey);
   const selectedAngleTrend = useGridState((s) => s.selectedAngleTrend);
   const angleSnapMode = useGridState((s) => s.angleSnapMode);
   const addCustomAngle = useGridState((s) => s.addCustomAngle);
@@ -818,17 +819,18 @@ export const GannCanvas: React.FC<GannCanvasProps> = ({
       ctx.restore();
     }
 
-    // 5b. Individual Custom Gann Angles (1*1 to 1*8, Buy/Sell, Fixed Per-Angle Color Map)
+    // 5b. Individual Custom Gann Angles (Full 15 Angles: 8*1..2*1, 1*1, 1*2..1*8 + Custom P*T)
     if (customAngles.length > 0) {
       ctx.save();
-      // Clip strictly to Quadrant I (+x >= 0, +y >= 0) inside main plotting area
+      // Clip strictly to Quadrant I (+x >= 0, +y >= 0) and cleanly at the chart viewport top
+      const topRulerClip = showTopAxis ? 30 : 0;
       const q1ClipLeft = Math.max(mainLeft, Math.round(pan.x));
       const q1ClipBottom = Math.min(height, Math.round(pan.y));
       const q1ClipW = Math.max(0, mainRight - q1ClipLeft);
-      const q1ClipH = Math.max(0, q1ClipBottom);
+      const q1ClipH = Math.max(0, q1ClipBottom - topRulerClip);
       if (q1ClipW > 0 && q1ClipH > 0) {
         ctx.beginPath();
-        ctx.rect(q1ClipLeft, 0, q1ClipW, q1ClipH);
+        ctx.rect(q1ClipLeft, topRulerClip, q1ClipW, q1ClipH);
         ctx.clip();
 
         for (const angle of customAngles) {
@@ -841,7 +843,8 @@ export const GannCanvas: React.FC<GannCanvasProps> = ({
           const endpoint = computeCustomAngleEndpoint(
             angle.anchorCol,
             angle.anchorPrice,
-            angle.ratio,
+            angle.priceMult,
+            angle.timeMult,
             angle.trend,
             safePricePerUnit
           );
@@ -876,12 +879,17 @@ export const GannCanvas: React.FC<GannCanvasProps> = ({
             ctx.fill();
           }
 
-          // Direction & Ratio Pill Label (e.g., "▲ 1*1" or "▼ 1*2")
+          // Direction & Ratio Pill Label (e.g., "▲ 2*1", "▼ 4*1", "▲ 1*1")
           const dx = endScreen.x - startScreen.x;
           const dy = endScreen.y - startScreen.y;
           const len = Math.hypot(dx, dy);
           if (len > 20) {
-            const labelDist = Math.min(110, len * 0.5);
+            // Keep label neatly inside visible vertical viewport even for very steep 8*1 rays
+            let labelDist = Math.min(110, len * 0.5);
+            if (dy < -1 && startScreen.y > topRulerClip + 20) {
+              const maxDistToTop = ((startScreen.y - (topRulerClip + 18)) * len) / Math.abs(dy);
+              labelDist = Math.min(labelDist, Math.max(24, maxDistToTop * 0.85));
+            }
             const lx = startScreen.x + (dx / len) * labelDist;
             const ly = startScreen.y + (dy / len) * labelDist;
 
@@ -1281,26 +1289,30 @@ export const GannCanvas: React.FC<GannCanvasProps> = ({
     // 1b. Live Custom Gann Angle Snap Preview & Ghost Ray (when Angle Draw Mode is active)
     if (isHovered && isAngleDrawMode && anglePreviewRef.current) {
       const preview = anglePreviewRef.current;
-      const angleColor = getAngleColor(selectedAngleRatio);
-      const angleLabel = formatAngleLabel(selectedAngleTrend, selectedAngleRatio);
+      const spec = parseRatioSpec(selectedAngleKey);
+      const angleColor = getAngleColor(spec.key);
+      const angleLabel = formatAngleLabel(selectedAngleTrend, spec.key);
 
       const leftRulerWidth = showLeftAxis ? 84 : 0;
       const rightRulerWidth = showRightAxis ? 88 : 0;
+      const topRulerClip = showTopAxis ? 30 : 0;
       const q1ClipLeft = Math.max(Math.round(leftRulerWidth), Math.round(pan.x));
       const q1ClipBottom = Math.min(height, Math.round(pan.y));
       const q1ClipW = Math.max(0, Math.round(width - rightRulerWidth) - q1ClipLeft);
+      const q1ClipH = Math.max(0, q1ClipBottom - topRulerClip);
 
-      // Ghost Ray Preview clipped strictly to Quadrant I
-      if (q1ClipW > 0 && q1ClipBottom > 0) {
+      // Ghost Ray Preview clipped strictly to Quadrant I and viewport top
+      if (q1ClipW > 0 && q1ClipH > 0) {
         ctx.save();
         ctx.beginPath();
-        ctx.rect(q1ClipLeft, 0, q1ClipW, q1ClipBottom);
+        ctx.rect(q1ClipLeft, topRulerClip, q1ClipW, q1ClipH);
         ctx.clip();
 
         const ghostEnd = computeCustomAngleEndpoint(
           preview.gridCol,
           preview.price,
-          selectedAngleRatio,
+          spec.priceMult,
+          spec.timeMult,
           selectedAngleTrend,
           safePricePerUnit
         );
@@ -1557,7 +1569,7 @@ export const GannCanvas: React.FC<GannCanvasProps> = ({
     showLeftAxis,
     showRightAxis,
     isAngleDrawMode,
-    selectedAngleRatio,
+    selectedAngleKey,
     selectedAngleTrend,
     priceToWorldY,
     worldToScreen,
@@ -1881,7 +1893,7 @@ export const GannCanvas: React.FC<GannCanvasProps> = ({
 
       setVaultSyncBadge({
         visible: true,
-        text: `📐 Placed ${formatAngleLabel(selectedAngleTrend, selectedAngleRatio)} @ ${preview.dateLabel} (₹${preview.price.toLocaleString("en-IN")} · ${preview.latchType})`,
+        text: `📐 Placed ${formatAngleLabel(selectedAngleTrend, selectedAngleKey)} @ ${preview.dateLabel} (₹${preview.price.toLocaleString("en-IN")} · ${preview.latchType})`,
         timestamp: Date.now(),
       });
       return;

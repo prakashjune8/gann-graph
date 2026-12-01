@@ -1,9 +1,15 @@
 export {
   GANN_ANGLE_COLOR_MAP,
-  ALL_ANGLE_RATIOS,
+  STEEP_ANGLE_KEYS,
+  BALANCE_ANGLE_KEYS,
+  SLOW_ANGLE_KEYS,
+  ALL_PRESET_ANGLE_KEYS,
+  CUSTOM_RATIO_FALLBACK_COLOR,
   WEAK_MAGNET_RADIUS_PX,
+  makeRatioKey,
   formatAngleLabel,
   getAngleColor,
+  parseRatioSpec,
   computeCustomAngleEndpoint,
   resolveAngleAnchorPreview,
 } from "./CustomAngleEngine";
@@ -11,7 +17,11 @@ export {
 export { CustomAnglePanel } from "./CustomAnglePanel";
 
 export type {
-  CustomAngleRatio,
+  SteepAngleKey,
+  BalanceAngleKey,
+  SlowAngleKey,
+  PresetAngleKey,
+  AngleRatioSpec,
   CustomAngleTrend,
   AngleSnapMode,
   AngleLatchType,
