@@ -584,13 +584,22 @@ export const useGridState = create<GridState>((set, get) => ({
         const updates: Partial<GridState> = { pricePerUnit: newScale };
 
         if (maintainCenterPrice !== undefined && Number.isFinite(maintainCenterPrice)) {
+          const { showLeftAxis, showTopAxis, showBottomAxis } = get();
           const zoomVal = typeof zoom === "number" ? zoom : ((zoom as any).y ?? 1.0);
           const safeDivisor = Math.max(0.0001, newScale);
           const newWorldY = (maintainCenterPrice / safeDivisor) * baseUnit;
           const canvasH = screenHeight || (typeof window !== "undefined" ? window.innerHeight : 900);
-          const centerY = canvasH / 2;
-          const newPanY = Math.round(centerY + newWorldY * zoomVal);
-          updates.pan = { x: pan.x, y: newPanY };
+          const topOffset = showTopAxis ? 30 : 0;
+          const bottomOffset = showBottomAxis ? 32 : 0;
+          const plotCenterY = topOffset + Math.max(150, canvasH - topOffset - bottomOffset) / 2;
+          const rawPanY = Math.round(plotCenterY + newWorldY * zoomVal);
+          updates.pan = clampPanToQuadrant1(
+            { x: pan.x, y: rawPanY },
+            get().screenWidth,
+            canvasH,
+            showLeftAxis,
+            showBottomAxis
+          );
         }
 
         set(updates);
@@ -670,6 +679,8 @@ export const useGridState = create<GridState>((set, get) => ({
       baseUnit,
       screenWidth,
       screenHeight,
+      showLeftAxis,
+      showRightAxis,
       showTopAxis,
       showBottomAxis,
     } = get();
@@ -681,15 +692,20 @@ export const useGridState = create<GridState>((set, get) => ({
     const screenH = screenHeight || (typeof window !== "undefined" ? window.innerHeight : 900);
     const zoomVal = typeof zoom === "number" ? zoom : ((zoom as any).y ?? 1.0);
 
-    // 1. Calculate active horizontal column bounds from target pan.x & zoom
-    const leftWorldX = (0 - currentPanX) / zoomVal;
-    const rightWorldX = (screenW - currentPanX) / zoomVal;
+    const leftOffset = showLeftAxis ? 84 : 0;
+    const rightOffset = showRightAxis ? 88 : 0;
+    const topOffset = showTopAxis ? 30 : 0;
+    const bottomOffset = showBottomAxis ? 32 : 0;
+
+    // 1. Calculate active horizontal column bounds strictly within the visible plot area
+    const leftWorldX = (leftOffset - currentPanX) / zoomVal;
+    const rightWorldX = (screenW - rightOffset - currentPanX) / zoomVal;
     const minVisCol = Math.min(leftWorldX, rightWorldX) / baseUnit;
     const maxVisCol = Math.max(leftWorldX, rightWorldX) / baseUnit;
 
-    // 2. Fetch active visible candles (with a 2-column margin)
+    // 2. Fetch active visible candles (with a 1-column edge margin)
     let activeCandles = candles.filter(
-      (c) => c.gridCol >= minVisCol - 2 && c.gridCol <= maxVisCol + 2
+      (c) => c.gridCol >= minVisCol - 1 && c.gridCol <= maxVisCol + 1
     );
 
     // Fallback: If panning over a gap or no candles are directly in view, find nearest bars
@@ -710,34 +726,38 @@ export const useGridState = create<GridState>((set, get) => ({
       activeCandles = candles.slice(startIdx, endIdx);
     }
 
-    // 3. Compute localMinLow and localMaxHigh strictly from active candles
+    // 3. Compute localMinLow and localMaxHigh strictly from active candles (non-negative >= 0)
     let localMinLow = Infinity;
     let localMaxHigh = -Infinity;
     for (let i = 0; i < activeCandles.length; i++) {
       const c = activeCandles[i];
-      if (Number.isFinite(c.low) && c.low > 0 && c.low < localMinLow) localMinLow = c.low;
+      if (Number.isFinite(c.low) && c.low >= 0 && c.low < localMinLow) localMinLow = c.low;
       if (Number.isFinite(c.high) && c.high > 0 && c.high > localMaxHigh) localMaxHigh = c.high;
     }
 
     if (!Number.isFinite(localMinLow) || !Number.isFinite(localMaxHigh) || localMaxHigh <= 0) {
       if (overridePanX !== undefined) {
-        set({ pan: { x: currentPanX, y: pan.y } });
+        set({ pan: { x: Math.min(leftOffset, currentPanX), y: pan.y } });
       }
       return;
     }
+    localMinLow = Math.max(0, localMinLow);
 
-    // 4. Dynamic +10% Upper Ceiling Headroom & Non-negative Lower Floor
+    // 4. Preserve Dynamic +10% Upper Ceiling Headroom while framing candles symmetrically
     const localCeiling = Math.round(localMaxHigh * 1.10 * 100) / 100;
-    const priceSpan = Math.max(1, localCeiling - localMinLow);
 
-    // Available vertical canvas height (excluding rulers and padding)
-    const topOffset = showTopAxis ? 30 : 0;
-    const bottomOffset = showBottomAxis ? 32 : 0;
-    const availableH = Math.max(150, screenH - topOffset - bottomOffset - 40);
+    // Available vertical plot height between top and bottom rulers
+    const plotHeight = Math.max(150, screenH - topOffset - bottomOffset);
+    // Target ~65% vertical occupancy for the active candle band so ~17.5% breathing room sits above and below
+    const usableCandleH = plotHeight * 0.65;
+    const rawCandleSpan = Math.max(0, localMaxHigh - localMinLow);
+    const minCandleSpan = Math.max(1, localMaxHigh * 0.015);
+    const candleSpan = Math.max(rawCandleSpan, minCandleSpan);
 
-    // Number of base minor squares in available unzoomed pixel height
-    const numGridSquares = availableH / baseUnit;
-    const rawIdealScale = priceSpan / numGridSquares;
+    // Account for current zoom level so scale accurately fits candles on screen
+    const effectiveSquarePx = Math.max(1, baseUnit * zoomVal);
+    const numCandleSquares = usableCandleH / effectiveSquarePx;
+    const rawIdealScale = candleSpan / numCandleSquares;
 
     // Institutional Gann Harmonic Scale Ladders
     const harmonics = [
@@ -749,13 +769,16 @@ export const useGridState = create<GridState>((set, get) => ({
       1250, 1500, 2000, 2500, 3333, 3750, 5000, 10000,
     ];
 
-    let safeScale = harmonics[0];
-    let minDiff = Math.abs(rawIdealScale - harmonics[0]);
-    for (let i = 1; i < harmonics.length; i++) {
-      const diff = Math.abs(rawIdealScale - harmonics[i]);
-      if (diff < minDiff) {
-        minDiff = diff;
-        safeScale = harmonics[i];
+    // Prefer the closest harmonic that prevents candles from overfilling/clipping (> ~76% of plot height)
+    let safeScale = harmonics[harmonics.length - 1];
+    let minDiff = Infinity;
+    for (let i = 0; i < harmonics.length; i++) {
+      if (harmonics[i] >= rawIdealScale * 0.85) {
+        const diff = Math.abs(rawIdealScale - harmonics[i]);
+        if (diff < minDiff) {
+          minDiff = diff;
+          safeScale = harmonics[i];
+        }
       }
     }
     safeScale = Math.min(10000, Math.max(0.01, safeScale));
@@ -765,18 +788,18 @@ export const useGridState = create<GridState>((set, get) => ({
     const effectiveScale = isScaleLocked ? get().pricePerUnit : safeScale;
 
     // 5. Origin is locked permanently at (0, 0) with basePrice = 0
-    // Vertical centering: midpoint of [localCeiling, localMinLow] aligns with canvas vertical center
-    const centerPrice = (localCeiling + localMinLow) / 2;
-    const centerY = (screenH + topOffset - bottomOffset) / 2;
-    const centerWorldY = (centerPrice / effectiveScale) * baseUnit;
-    const rawTargetPanY = Math.round(centerY + centerWorldY * zoomVal);
-    // 20% vertical viewport cushion below 0 baseline:
-    const bottomCushion = Math.round(availableH * 0.20);
+    // Center the active candle midpoint [localMinLow, localMaxHigh] directly at plotCenterY
+    // so visible candles sit comfortably centered with balanced breathing room above and below
+    const candleMidPrice = (localMaxHigh + localMinLow) / 2;
+    const plotCenterY = topOffset + plotHeight / 2;
+    const centerWorldY = (candleMidPrice / effectiveScale) * baseUnit;
+    const rawTargetPanY = Math.round(plotCenterY + centerWorldY * zoomVal);
+
+    // Preserve 20% vertical viewport cushion below the 0 baseline
+    const bottomCushion = Math.round(plotHeight * 0.20);
     const minPanY = Math.round(screenH - bottomOffset - bottomCushion);
     const targetPanY = Math.max(minPanY, rawTargetPanY);
 
-    const { showLeftAxis } = get();
-    const leftOffset = showLeftAxis ? 84 : 0;
     const safePanX = Math.min(leftOffset, currentPanX);
 
     set({
