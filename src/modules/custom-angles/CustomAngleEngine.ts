@@ -75,6 +75,14 @@ export const ALL_PRESET_ANGLE_KEYS: PresetAngleKey[] = [
 
 export const CUSTOM_RATIO_FALLBACK_COLOR = "#6D28D9"; // Deep Violet for arbitrary custom P*T ratios
 export const WEAK_MAGNET_RADIUS_PX = 20;
+export const ANGLE_HIT_RADIUS_PX = 9;
+
+export interface AngleHitResult {
+  angle: CustomGannAngle;
+  dist: number;
+  projX: number;
+  projY: number;
+}
 
 export function makeRatioKey(priceMult: number, timeMult: number): string {
   const p = Math.round(priceMult * 100) / 100;
@@ -304,4 +312,88 @@ export function resolveAngleAnchorPreview(params: {
     screenX: clampedScreen.x,
     screenY: clampedScreen.y,
   };
+}
+
+/**
+ * Perpendicular pixel-distance hit-testing against all visible drawn custom Gann angles
+ * strictly inside Quadrant I (+x >= 0, +y >= 0). Returns the single closest ray within
+ * ANGLE_HIT_RADIUS_PX (~9 px), or null if cursor is over empty space.
+ */
+export function hitTestCustomAngles(params: {
+  screenX: number;
+  screenY: number;
+  customAngles: CustomGannAngle[];
+  baseUnit: number;
+  pricePerUnit: number;
+  q1Left: number;
+  q1Right: number;
+  q1Top: number;
+  q1Bottom: number;
+  worldToScreen: (wx: number, wy: number) => { x: number; y: number };
+  priceToWorldY: (price: number) => number;
+  hitRadiusPx?: number;
+}): AngleHitResult | null {
+  const {
+    screenX,
+    screenY,
+    customAngles,
+    baseUnit,
+    pricePerUnit,
+    q1Left,
+    q1Right,
+    q1Top,
+    q1Bottom,
+    worldToScreen,
+    priceToWorldY,
+    hitRadiusPx = ANGLE_HIT_RADIUS_PX,
+  } = params;
+
+  if (
+    customAngles.length === 0 ||
+    screenX < q1Left ||
+    screenX > q1Right ||
+    screenY < q1Top ||
+    screenY > q1Bottom
+  ) {
+    return null;
+  }
+
+  let best: AngleHitResult | null = null;
+
+  for (const angle of customAngles) {
+    if (!angle.visible) continue;
+
+    const startScreen = worldToScreen(
+      angle.anchorCol * baseUnit,
+      priceToWorldY(angle.anchorPrice)
+    );
+    const endpoint = computeCustomAngleEndpoint(
+      angle.anchorCol,
+      angle.anchorPrice,
+      angle.priceMult,
+      angle.timeMult,
+      angle.trend,
+      pricePerUnit
+    );
+    const endScreen = worldToScreen(
+      endpoint.endCol * baseUnit,
+      priceToWorldY(endpoint.endPrice)
+    );
+
+    const dx = endScreen.x - startScreen.x;
+    const dy = endScreen.y - startScreen.y;
+    const lenSq = dx * dx + dy * dy;
+    let t = lenSq > 0 ? ((screenX - startScreen.x) * dx + (screenY - startScreen.y) * dy) / lenSq : 0;
+    t = Math.max(0, Math.min(1, t));
+
+    const projX = startScreen.x + t * dx;
+    const projY = startScreen.y + t * dy;
+    const dist = Math.hypot(screenX - projX, screenY - projY);
+
+    if (dist <= hitRadiusPx && (!best || dist < best.dist)) {
+      best = { angle, dist, projX, projY };
+    }
+  }
+
+  return best;
 }

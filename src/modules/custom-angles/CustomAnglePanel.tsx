@@ -1,4 +1,4 @@
-import React, { useState } from "react";
+import React, { useState, useEffect, useRef } from "react";
 import { useGridState } from "../../store/useGridState";
 import {
   STEEP_ANGLE_KEYS,
@@ -23,6 +23,12 @@ export const CustomAnglePanel: React.FC = () => {
   const angleSnapMode = useGridState((s) => s.angleSnapMode);
   const setAngleSnapMode = useGridState((s) => s.setAngleSnapMode);
   const customAngles = useGridState((s) => s.customAngles);
+  const selectedAngleId = useGridState((s) => s.selectedAngleId);
+  const hoveredAngleId = useGridState((s) => s.hoveredAngleId);
+  const editingAngleId = useGridState((s) => s.editingAngleId);
+  const setSelectedAngleId = useGridState((s) => s.setSelectedAngleId);
+  const setHoveredAngleId = useGridState((s) => s.setHoveredAngleId);
+  const setEditingAngleId = useGridState((s) => s.setEditingAngleId);
   const addCustomAngle = useGridState((s) => s.addCustomAngle);
   const toggleCustomAngleVisibility = useGridState((s) => s.toggleCustomAngleVisibility);
   const updateCustomAngleAnchor = useGridState((s) => s.updateCustomAngleAnchor);
@@ -31,17 +37,39 @@ export const CustomAnglePanel: React.FC = () => {
   const lowestSeed = useGridState((s) => s.lowestSeed);
   const highestSeed = useGridState((s) => s.highestSeed);
 
-  const [editingId, setEditingId] = useState<string | null>(null);
   const [editCol, setEditCol] = useState<string>("");
   const [editPrice, setEditPrice] = useState<string>("");
 
   const [customP, setCustomP] = useState<string>("");
   const [customT, setCustomT] = useState<string>("");
+  const rowRefs = useRef<Record<string, HTMLDivElement | null>>({});
+
+  // Scroll matching row into view whenever an angle is selected on the canvas
+  useEffect(() => {
+    if (isAnglePanelOpen && selectedAngleId && rowRefs.current[selectedAngleId]) {
+      rowRefs.current[selectedAngleId]?.scrollIntoView({
+        behavior: "smooth",
+        block: "nearest",
+      });
+    }
+  }, [isAnglePanelOpen, selectedAngleId]);
+
+  // Populate inline editor fields when Edit is triggered from chart pill or context menu
+  useEffect(() => {
+    if (editingAngleId) {
+      const target = customAngles.find((a) => a.id === editingAngleId);
+      if (target) {
+        setEditCol(String(target.anchorCol));
+        setEditPrice(String(target.anchorPrice));
+      }
+    }
+  }, [editingAngleId, customAngles]);
 
   if (!isAnglePanelOpen) return null;
 
   const startEditing = (angle: CustomGannAngle) => {
-    setEditingId(angle.id);
+    setSelectedAngleId(angle.id);
+    setEditingAngleId(angle.id);
     setEditCol(String(angle.anchorCol));
     setEditPrice(String(angle.anchorPrice));
   };
@@ -52,7 +80,7 @@ export const CustomAnglePanel: React.FC = () => {
     if (Number.isFinite(parsedCol) && Number.isFinite(parsedPrice)) {
       updateCustomAngleAnchor(id, Math.max(0, parsedCol), Math.max(0, parsedPrice));
     }
-    setEditingId(null);
+    setEditingAngleId(null);
   };
 
   const handleSelectPreset = (key: PresetAngleKey) => {
@@ -464,17 +492,38 @@ export const CustomAnglePanel: React.FC = () => {
           ) : (
             <div style={{ display: "flex", flexDirection: "column", gap: "5px" }}>
               {customAngles.map((angle) => {
-                const isEditing = editingId === angle.id;
+                const isEditing = editingAngleId === angle.id;
+                const isSelected = selectedAngleId === angle.id;
+                const isHovered = hoveredAngleId === angle.id;
                 return (
                   <div
                     key={angle.id}
+                    ref={(el) => {
+                      rowRefs.current[angle.id] = el;
+                    }}
+                    onMouseEnter={() => setHoveredAngleId(angle.id)}
+                    onMouseLeave={() => setHoveredAngleId(null)}
+                    onClick={() => setSelectedAngleId(angle.id)}
                     style={{
                       padding: "5px 6px",
                       borderRadius: "4px",
-                      border: `1px solid ${angle.visible ? `${angle.color}55` : "rgba(0,0,0,0.12)"}`,
-                      borderLeft: `3.5px solid ${angle.color}`,
-                      backgroundColor: angle.visible ? "#FFFFFF" : "rgba(230,230,225,0.6)",
+                      border: isSelected
+                        ? `1.5px solid ${angle.color}`
+                        : isHovered
+                        ? `1px solid ${angle.color}AA`
+                        : `1px solid ${angle.visible ? `${angle.color}44` : "rgba(0,0,0,0.12)"}`,
+                      borderLeft: `${isSelected ? "4.5px" : "3.5px"} solid ${angle.color}`,
+                      backgroundColor: isSelected
+                        ? `${angle.color}16`
+                        : isHovered
+                        ? `${angle.color}0B`
+                        : angle.visible
+                        ? "#FFFFFF"
+                        : "rgba(230,230,225,0.6)",
+                      boxShadow: isSelected ? `0 0 0 1px ${angle.color}44` : "none",
                       opacity: angle.visible ? 1 : 0.65,
+                      cursor: "pointer",
+                      transition: "background-color 0.12s ease, border-color 0.12s ease",
                     }}
                   >
                     <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: "4px" }}>
@@ -497,7 +546,10 @@ export const CustomAnglePanel: React.FC = () => {
                       </div>
                       <div style={{ display: "flex", alignItems: "center", gap: "3px" }}>
                         <button
-                          onClick={() => toggleCustomAngleVisibility(angle.id)}
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            toggleCustomAngleVisibility(angle.id);
+                          }}
                           title={angle.visible ? "Hide Angle" : "Show Angle"}
                           style={{
                             background: "none",
@@ -511,7 +563,11 @@ export const CustomAnglePanel: React.FC = () => {
                           {angle.visible ? "👁" : "◌"}
                         </button>
                         <button
-                          onClick={() => (isEditing ? setEditingId(null) : startEditing(angle))}
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            if (isEditing) setEditingAngleId(null);
+                            else startEditing(angle);
+                          }}
                           title="Edit Exact (Time, Price) Anchor"
                           style={{
                             background: "none",
@@ -525,7 +581,10 @@ export const CustomAnglePanel: React.FC = () => {
                           ✎
                         </button>
                         <button
-                          onClick={() => deleteCustomAngle(angle.id)}
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            deleteCustomAngle(angle.id);
+                          }}
                           title="Delete Angle"
                           style={{
                             background: "none",
@@ -592,7 +651,10 @@ export const CustomAnglePanel: React.FC = () => {
                         </div>
                         <div style={{ display: "flex", gap: "4px", justifyContent: "flex-end" }}>
                           <button
-                            onClick={() => setEditingId(null)}
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              setEditingAngleId(null);
+                            }}
                             style={{
                               fontSize: "8.5px",
                               padding: "2px 6px",

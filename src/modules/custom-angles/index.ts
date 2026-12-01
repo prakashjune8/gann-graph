@@ -6,12 +6,14 @@ export {
   ALL_PRESET_ANGLE_KEYS,
   CUSTOM_RATIO_FALLBACK_COLOR,
   WEAK_MAGNET_RADIUS_PX,
+  ANGLE_HIT_RADIUS_PX,
   makeRatioKey,
   formatAngleLabel,
   getAngleColor,
   parseRatioSpec,
   computeCustomAngleEndpoint,
   resolveAngleAnchorPreview,
+  hitTestCustomAngles,
 } from "./CustomAngleEngine";
 
 export { CustomAnglePanel } from "./CustomAnglePanel";
@@ -27,4 +29,5 @@ export type {
   AngleLatchType,
   CustomGannAngle,
   AngleAnchorPreview,
+  AngleHitResult,
 } from "./CustomAngleEngine";

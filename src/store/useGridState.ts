@@ -214,6 +214,9 @@ export interface GridState {
 
   // Individual Custom Gann Angle Drawing State (Full 15 Angles: 8*1..2*1, 1*1, 1*2..1*8 + Custom P*T)
   customAngles: CustomGannAngle[];
+  selectedAngleId: string | null;
+  hoveredAngleId: string | null;
+  editingAngleId: string | null;
   isAnglePanelOpen: boolean;
   isAngleDrawMode: boolean;
   selectedAngleKey: string; // e.g. "8*1", "2*1", "1*1", "1*8", or custom "3*2"
@@ -221,6 +224,9 @@ export interface GridState {
   angleSnapMode: AngleSnapMode;
 
   // Actions
+  setSelectedAngleId: (id: string | null) => void;
+  setHoveredAngleId: (id: string | null) => void;
+  setEditingAngleId: (id: string | null) => void;
   setAnglePanelOpen: (open: boolean) => void;
   setAngleDrawMode: (active: boolean) => void;
   setSelectedAngleKey: (ratioKey: string) => void;
@@ -376,17 +382,24 @@ export const useGridState = create<GridState>((set, get) => ({
 
   // Individual Custom Gann Angle Drawing State & Actions (Never overwrites manual seeds)
   customAngles: [],
+  selectedAngleId: null,
+  hoveredAngleId: null,
+  editingAngleId: null,
   isAnglePanelOpen: false,
   isAngleDrawMode: false,
   selectedAngleKey: "1*1",
   selectedAngleTrend: "BUY",
   angleSnapMode: "CANDLE_MAGNET",
 
+  setSelectedAngleId: (id) => set({ selectedAngleId: id }),
+  setHoveredAngleId: (id) => set({ hoveredAngleId: id }),
+  setEditingAngleId: (id) => set({ editingAngleId: id }),
   setAnglePanelOpen: (open) => set({ isAnglePanelOpen: open }),
   setAngleDrawMode: (active) =>
     set((s) => ({
       isAngleDrawMode: active,
       activeSeedTool: active ? "NONE" : s.activeSeedTool,
+      hoveredAngleId: active ? null : s.hoveredAngleId,
     })),
   setSelectedAngleKey: (ratioKey) => {
     const spec = parseRatioSpec(ratioKey);
@@ -443,9 +456,18 @@ export const useGridState = create<GridState>((set, get) => ({
   deleteCustomAngle: (id) =>
     set((s) => ({
       customAngles: s.customAngles.filter((a) => a.id !== id),
+      selectedAngleId: s.selectedAngleId === id ? null : s.selectedAngleId,
+      hoveredAngleId: s.hoveredAngleId === id ? null : s.hoveredAngleId,
+      editingAngleId: s.editingAngleId === id ? null : s.editingAngleId,
     })),
 
-  clearAllCustomAngles: () => set({ customAngles: [] }),
+  clearAllCustomAngles: () =>
+    set({
+      customAngles: [],
+      selectedAngleId: null,
+      hoveredAngleId: null,
+      editingAngleId: null,
+    }),
 
   setCustomScale: (scale: number) => {
     if (!Number.isFinite(scale) || scale <= 0) return;

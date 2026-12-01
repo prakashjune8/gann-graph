@@ -8,10 +8,12 @@ import { DataDisplayCoordinator } from "../modules/data-display/DataDisplayCoord
 import {
   computeCustomAngleEndpoint,
   resolveAngleAnchorPreview,
+  hitTestCustomAngles,
   formatAngleLabel,
   getAngleColor,
   parseRatioSpec,
   AngleAnchorPreview,
+  CustomGannAngle,
 } from "../modules/custom-angles";
 
 // Classic drafting room color palette for Keuffel & Esser 8x8 engineering vellum
@@ -105,6 +107,14 @@ export const GannCanvas: React.FC<GannCanvasProps> = ({
   const setActiveSeedTool = useGridState((s) => s.setActiveSeedTool);
   const setVaultSyncBadge = useGridState((s) => s.setVaultSyncBadge);
   const customAngles = useGridState((s) => s.customAngles);
+  const selectedAngleId = useGridState((s) => s.selectedAngleId);
+  const hoveredAngleId = useGridState((s) => s.hoveredAngleId);
+  const setSelectedAngleId = useGridState((s) => s.setSelectedAngleId);
+  const setHoveredAngleId = useGridState((s) => s.setHoveredAngleId);
+  const setEditingAngleId = useGridState((s) => s.setEditingAngleId);
+  const setAnglePanelOpen = useGridState((s) => s.setAnglePanelOpen);
+  const toggleCustomAngleVisibility = useGridState((s) => s.toggleCustomAngleVisibility);
+  const deleteCustomAngle = useGridState((s) => s.deleteCustomAngle);
   const isAngleDrawMode = useGridState((s) => s.isAngleDrawMode);
   const setAngleDrawMode = useGridState((s) => s.setAngleDrawMode);
   const selectedAngleKey = useGridState((s) => s.selectedAngleKey);
@@ -113,7 +123,10 @@ export const GannCanvas: React.FC<GannCanvasProps> = ({
   const addCustomAngle = useGridState((s) => s.addCustomAngle);
 
   const [hoveredSeedCandle, setHoveredSeedCandle] = useState<CandleData | null>(null);
+  const [angleHoverTooltip, setAngleHoverTooltip] = useState<{ angle: CustomGannAngle; x: number; y: number } | null>(null);
+  const [angleContextMenu, setAngleContextMenu] = useState<{ angle: CustomGannAngle; x: number; y: number } | null>(null);
   const anglePreviewRef = useRef<AngleAnchorPreview | null>(null);
+  const mouseDownPosRef = useRef<{ x: number; y: number }>({ x: 0, y: 0 });
 
   const isDraggingRef = useRef(false);
   const dragStartRef = useRef({ x: 0, y: 0 });
@@ -853,21 +866,48 @@ export const GannCanvas: React.FC<GannCanvasProps> = ({
             priceToWorldY(endpoint.endPrice)
           );
 
+          const isSelected = angle.id === selectedAngleId;
+          const isHoveredRay = angle.id === hoveredAngleId;
+
+          // Subtle glow halo when hovered or selected on-graph
+          if (isSelected || isHoveredRay) {
+            ctx.save();
+            ctx.strokeStyle = angle.color;
+            ctx.globalAlpha = isSelected ? 0.28 : 0.18;
+            ctx.lineWidth = isSelected ? 7.5 : 5.5;
+            ctx.setLineDash([]);
+            ctx.beginPath();
+            ctx.moveTo(startScreen.x, startScreen.y);
+            ctx.lineTo(endScreen.x, endScreen.y);
+            ctx.stroke();
+            ctx.restore();
+          }
+
           // Ray stroke in permanent fixed per-angle color
           ctx.strokeStyle = angle.color;
-          ctx.lineWidth = 1.8;
+          ctx.lineWidth = isSelected ? 2.8 : isHoveredRay ? 2.4 : 1.8;
           ctx.setLineDash([]);
           ctx.beginPath();
           ctx.moveTo(startScreen.x, startScreen.y);
           ctx.lineTo(endScreen.x, endScreen.y);
           ctx.stroke();
 
-          // Anchor point marker
+          // Anchor point marker (prominent halo when selected)
+          if (isSelected) {
+            ctx.save();
+            ctx.strokeStyle = angle.color;
+            ctx.globalAlpha = 0.45;
+            ctx.lineWidth = 2;
+            ctx.beginPath();
+            ctx.arc(startScreen.x, startScreen.y, 9, 0, Math.PI * 2);
+            ctx.stroke();
+            ctx.restore();
+          }
           ctx.fillStyle = "#FFFFFF";
           ctx.strokeStyle = angle.color;
-          ctx.lineWidth = 2;
+          ctx.lineWidth = isSelected ? 2.6 : 2;
           ctx.beginPath();
-          ctx.arc(startScreen.x, startScreen.y, 4, 0, Math.PI * 2);
+          ctx.arc(startScreen.x, startScreen.y, isSelected ? 5.5 : isHoveredRay ? 4.8 : 4, 0, Math.PI * 2);
           ctx.fill();
           ctx.stroke();
 
@@ -942,10 +982,13 @@ export const GannCanvas: React.FC<GannCanvasProps> = ({
     showVolumeBars,
     showLeftAxis,
     showRightAxis,
+    showTopAxis,
     showBottomAxis,
     candles,
     swingPoints,
     customAngles,
+    selectedAngleId,
+    hoveredAngleId,
     basePrice,
     pricePerUnit,
     priceCeiling,
@@ -1775,11 +1818,23 @@ export const GannCanvas: React.FC<GannCanvasProps> = ({
 
       const stepDistance = e.shiftKey ? majorUnit : majorUnit / 2;
       switch (e.key) {
+        case "Delete":
+        case "Backspace":
+          if (selectedAngleId) {
+            e.preventDefault();
+            deleteCustomAngle(selectedAngleId);
+            setAngleContextMenu(null);
+          }
+          break;
         case "Escape":
           if (isAngleDrawMode) {
             e.preventDefault();
             setAngleDrawMode(false);
             anglePreviewRef.current = null;
+          } else if (selectedAngleId || angleContextMenu) {
+            e.preventDefault();
+            setSelectedAngleId(null);
+            setAngleContextMenu(null);
           }
           break;
         case "ArrowUp":
@@ -1815,7 +1870,7 @@ export const GannCanvas: React.FC<GannCanvasProps> = ({
     return () => {
       window.removeEventListener("keydown", handleKeyDown);
     };
-  }, [panBy, panHorizontal, autoFitY, majorUnit, isAngleDrawMode, setAngleDrawMode]);
+  }, [panBy, panHorizontal, autoFitY, majorUnit, isAngleDrawMode, setAngleDrawMode, selectedAngleId, deleteCustomAngle, setSelectedAngleId, angleContextMenu]);
 
   /**
    * WHEEL & TRACKPAD INPUT NORMALIZER
@@ -1863,6 +1918,11 @@ export const GannCanvas: React.FC<GannCanvasProps> = ({
    * Captures interactions strictly on the outer master container to bypass canvas Z-index depth.
    */
   const handleMouseDown = (e: React.MouseEvent<HTMLDivElement>) => {
+    mouseDownPosRef.current = { x: e.clientX, y: e.clientY };
+    if (angleContextMenu) {
+      setAngleContextMenu(null);
+    }
+
     // 0. Individual Custom Gann Angle Click-to-Place Capture (Never overwrites manual seeds)
     if (isAngleDrawMode && e.button === 0) {
       const container = containerRef.current;
@@ -1966,6 +2026,33 @@ export const GannCanvas: React.FC<GannCanvasProps> = ({
       return;
     }
 
+    if (e.button === 0 && !isAngleDrawMode && activeSeedTool === "NONE" && customAngles.length > 0) {
+      // 2. Single-Angle On-Graph Hit-Test Selection (within ~9px perpendicular distance)
+      const container = containerRef.current;
+      if (container) {
+        const rect = container.getBoundingClientRect();
+        const screenX = e.clientX - rect.left;
+        const screenY = e.clientY - rect.top;
+        const hit = hitTestCustomAngles({
+          screenX,
+          screenY,
+          customAngles,
+          baseUnit,
+          pricePerUnit: safePricePerUnit,
+          q1Left: Math.max(showLeftAxis ? 84 : 0, Math.round(pan.x)),
+          q1Right: Math.round(rect.width - (showRightAxis ? 88 : 0)),
+          q1Top: showTopAxis ? 30 : 0,
+          q1Bottom: Math.min(rect.height, Math.round(pan.y)),
+          worldToScreen,
+          priceToWorldY,
+        });
+        if (hit) {
+          setSelectedAngleId(hit.angle.id);
+          return;
+        }
+      }
+    }
+
     if (e.button === 0 || e.button === 1) {
       isDraggingRef.current = true;
       dragStartRef.current = { x: e.clientX, y: e.clientY };
@@ -1998,6 +2085,38 @@ export const GannCanvas: React.FC<GannCanvasProps> = ({
       });
     } else if (anglePreviewRef.current !== null) {
       anglePreviewRef.current = null;
+    }
+
+    // On-Graph Hover Hit-Testing for Drawn Custom Gann Angles (when not drawing, picking seed, or dragging)
+    if (!isAngleDrawMode && activeSeedTool === "NONE" && !isDraggingRef.current && customAngles.length > 0) {
+      const hit = hitTestCustomAngles({
+        screenX,
+        screenY,
+        customAngles,
+        baseUnit,
+        pricePerUnit: safePricePerUnit,
+        q1Left: Math.max(showLeftAxis ? 84 : 0, Math.round(pan.x)),
+        q1Right: Math.round(rect.width - (showRightAxis ? 88 : 0)),
+        q1Top: showTopAxis ? 30 : 0,
+        q1Bottom: Math.min(rect.height, Math.round(pan.y)),
+        worldToScreen,
+        priceToWorldY,
+      });
+      if (hit) {
+        if (hoveredAngleId !== hit.angle.id) {
+          setHoveredAngleId(hit.angle.id);
+        }
+        setAngleHoverTooltip({ angle: hit.angle, x: screenX, y: screenY });
+      } else {
+        if (hoveredAngleId !== null) {
+          setHoveredAngleId(null);
+        }
+        if (angleHoverTooltip !== null) {
+          setAngleHoverTooltip(null);
+        }
+      }
+    } else if (angleHoverTooltip !== null) {
+      setAngleHoverTooltip(null);
     }
 
     // Live inspect nearest candle during manual seed selection
@@ -2064,8 +2183,50 @@ export const GannCanvas: React.FC<GannCanvasProps> = ({
     }
   };
 
-  const handleMouseUp = () => {
+  const handleMouseUp = (e: React.MouseEvent<HTMLDivElement>) => {
+    const wasDragging = isDraggingRef.current;
     isDraggingRef.current = false;
+
+    // Clean click on empty canvas space (< 4px drag) clears selectedAngleId without interfering with panning
+    if (wasDragging && selectedAngleId && !isAngleDrawMode && activeSeedTool === "NONE") {
+      const moved = Math.hypot(
+        e.clientX - mouseDownPosRef.current.x,
+        e.clientY - mouseDownPosRef.current.y
+      );
+      if (moved < 4) {
+        setSelectedAngleId(null);
+      }
+    }
+  };
+
+  const handleContextMenu = (e: React.MouseEvent<HTMLDivElement>) => {
+    if (isAngleDrawMode || activeSeedTool !== "NONE" || customAngles.length === 0) return;
+    const container = containerRef.current;
+    if (!container) return;
+    const rect = container.getBoundingClientRect();
+    const screenX = e.clientX - rect.left;
+    const screenY = e.clientY - rect.top;
+
+    const hit = hitTestCustomAngles({
+      screenX,
+      screenY,
+      customAngles,
+      baseUnit,
+      pricePerUnit: safePricePerUnit,
+      q1Left: Math.max(showLeftAxis ? 84 : 0, Math.round(pan.x)),
+      q1Right: Math.round(rect.width - (showRightAxis ? 88 : 0)),
+      q1Top: showTopAxis ? 30 : 0,
+      q1Bottom: Math.min(rect.height, Math.round(pan.y)),
+      worldToScreen,
+      priceToWorldY,
+    });
+
+    if (hit) {
+      e.preventDefault();
+      setSelectedAngleId(hit.angle.id);
+      setAngleHoverTooltip(null);
+      setAngleContextMenu({ angle: hit.angle, x: screenX, y: screenY });
+    }
   };
 
   const handleMouseEnter = () => {
@@ -2077,9 +2238,15 @@ export const GannCanvas: React.FC<GannCanvasProps> = ({
   const handleMouseLeave = () => {
     isDraggingRef.current = false;
     setHovered(false);
+    setHoveredAngleId(null);
+    setAngleHoverTooltip(null);
     if (animFrameCrosshairRef.current) cancelAnimationFrame(animFrameCrosshairRef.current);
     animFrameCrosshairRef.current = requestAnimationFrame(renderCrosshair);
   };
+
+  const selectedAngleObj = selectedAngleId
+    ? customAngles.find((a) => a.id === selectedAngleId) || null
+    : null;
 
   return (
     <div
@@ -2090,13 +2257,14 @@ export const GannCanvas: React.FC<GannCanvasProps> = ({
       onMouseEnter={handleMouseEnter}
       onMouseLeave={handleMouseLeave}
       onDoubleClick={handleDoubleClick}
+      onContextMenu={handleContextMenu}
       style={{
         position: "relative",
         width: "100%",
         height: "100%",
         overflow: "hidden",
         backgroundColor: DRAFTING_THEME.paperBackground,
-        cursor: isDraggingRef.current ? "grabbing" : "crosshair",
+        cursor: isDraggingRef.current ? "grabbing" : angleHoverTooltip ? "pointer" : "crosshair",
         pointerEvents: "auto",
       }}
     >
@@ -2256,6 +2424,238 @@ export const GannCanvas: React.FC<GannCanvasProps> = ({
               </span>
             )}
           </div>
+        </div>
+      )}
+
+      {/* Compact On-Graph Hover Badge for Drawn Custom Gann Angles */}
+      {angleHoverTooltip && !angleContextMenu && (
+        <div
+          style={{
+            position: "absolute",
+            left: `${Math.min(Math.max(92, angleHoverTooltip.x + 14), viewportSize.width - 310)}px`,
+            top: `${Math.max(38, angleHoverTooltip.y - 28)}px`,
+            zIndex: 75,
+            pointerEvents: "none",
+            backgroundColor: "rgba(247, 246, 240, 0.96)",
+            border: `1.5px solid ${angleHoverTooltip.angle.color}`,
+            borderRadius: "4px",
+            padding: "3px 8px",
+            boxShadow: "0 2px 8px rgba(30, 42, 36, 0.14)",
+            fontFamily: "'Courier New', Courier, monospace",
+            fontSize: "10px",
+            fontWeight: "bold",
+            color: angleHoverTooltip.angle.color,
+            whiteSpace: "nowrap",
+          }}
+        >
+          {angleHoverTooltip.angle.label} | {angleHoverTooltip.angle.anchorDate} @ ₹
+          {angleHoverTooltip.angle.anchorPrice.toLocaleString("en-IN")} | Click to select
+        </div>
+      )}
+
+      {/* Floating Single-Angle Selection Pill on Chart (Delete / Hide / Edit) */}
+      {selectedAngleObj && (
+        <div
+          onMouseDown={(e) => e.stopPropagation()}
+          style={{
+            position: "fixed",
+            bottom: "94px",
+            left: "50%",
+            transform: "translateX(-50%)",
+            zIndex: 88,
+            display: "flex",
+            alignItems: "center",
+            gap: "8px",
+            padding: "5px 10px",
+            backgroundColor: "rgba(247, 246, 240, 0.97)",
+            border: `1.5px solid ${selectedAngleObj.color}`,
+            borderRadius: "20px",
+            boxShadow: "0 4px 14px rgba(30, 42, 36, 0.18)",
+            fontFamily: "'Courier New', Courier, monospace",
+            fontSize: "10.5px",
+            color: "#1E2A24",
+            whiteSpace: "nowrap",
+          }}
+        >
+          <span
+            style={{
+              width: "8px",
+              height: "8px",
+              borderRadius: "50%",
+              backgroundColor: selectedAngleObj.color,
+              display: "inline-block",
+            }}
+          />
+          <strong style={{ color: selectedAngleObj.color }}>{selectedAngleObj.label}</strong>
+          <span style={{ color: "#4A5A52", fontSize: "10px" }}>
+            {selectedAngleObj.anchorDate} @ ₹{selectedAngleObj.anchorPrice.toLocaleString("en-IN")}
+          </span>
+          <button
+            onClick={() => {
+              setAnglePanelOpen(true);
+              setEditingAngleId(selectedAngleObj.id);
+            }}
+            style={{
+              padding: "2px 7px",
+              fontSize: "9.5px",
+              fontWeight: "bold",
+              fontFamily: "'Courier New', Courier, monospace",
+              borderRadius: "4px",
+              border: "1px solid rgba(74, 120, 102, 0.45)",
+              backgroundColor: "#FFFFFF",
+              color: "#1E2A24",
+              cursor: "pointer",
+            }}
+            title="Edit exact (Time, Price) anchor coordinates"
+          >
+            ✎ Edit
+          </button>
+          <button
+            onClick={() => toggleCustomAngleVisibility(selectedAngleObj.id)}
+            style={{
+              padding: "2px 7px",
+              fontSize: "9.5px",
+              fontWeight: "bold",
+              fontFamily: "'Courier New', Courier, monospace",
+              borderRadius: "4px",
+              border: "1px solid rgba(74, 120, 102, 0.45)",
+              backgroundColor: "#FFFFFF",
+              color: "#1E2A24",
+              cursor: "pointer",
+            }}
+            title={selectedAngleObj.visible ? "Hide this angle" : "Show this angle"}
+          >
+            {selectedAngleObj.visible ? "👁 Hide" : "👁 Show"}
+          </button>
+          <button
+            onClick={() => deleteCustomAngle(selectedAngleObj.id)}
+            style={{
+              padding: "2px 8px",
+              fontSize: "9.5px",
+              fontWeight: "bold",
+              fontFamily: "'Courier New', Courier, monospace",
+              borderRadius: "4px",
+              border: "1px solid #DC2626",
+              backgroundColor: "#FEE2E2",
+              color: "#991B1B",
+              cursor: "pointer",
+            }}
+            title="Delete only this selected angle (or press Delete / Backspace)"
+          >
+            🗑 Delete
+          </button>
+          <button
+            onClick={() => setSelectedAngleId(null)}
+            style={{
+              background: "none",
+              border: "none",
+              cursor: "pointer",
+              fontSize: "11px",
+              fontWeight: "bold",
+              color: "#666",
+              padding: "0 2px",
+            }}
+            title="Deselect angle (Esc)"
+          >
+            ✕
+          </button>
+        </div>
+      )}
+
+      {/* Minimal Right-Click Context Menu on Drawn Ray */}
+      {angleContextMenu && (
+        <div
+          onMouseDown={(e) => e.stopPropagation()}
+          style={{
+            position: "absolute",
+            left: `${Math.min(angleContextMenu.x + 4, viewportSize.width - 170)}px`,
+            top: `${Math.min(angleContextMenu.y + 4, viewportSize.height - 130)}px`,
+            zIndex: 95,
+            minWidth: "152px",
+            backgroundColor: "rgba(247, 246, 240, 0.98)",
+            border: `1.5px solid ${angleContextMenu.angle.color}`,
+            borderRadius: "6px",
+            boxShadow: "0 4px 16px rgba(30, 42, 36, 0.22)",
+            fontFamily: "'Courier New', Courier, monospace",
+            overflow: "hidden",
+          }}
+        >
+          <div
+            style={{
+              padding: "5px 9px",
+              fontSize: "9.5px",
+              fontWeight: "bold",
+              color: angleContextMenu.angle.color,
+              backgroundColor: `${angleContextMenu.angle.color}14`,
+              borderBottom: "1px solid rgba(74, 120, 102, 0.2)",
+            }}
+          >
+            {angleContextMenu.angle.label} ({angleContextMenu.angle.anchorDate})
+          </div>
+          <button
+            onClick={() => {
+              setAnglePanelOpen(true);
+              setEditingAngleId(angleContextMenu.angle.id);
+              setAngleContextMenu(null);
+            }}
+            style={{
+              display: "block",
+              width: "100%",
+              textAlign: "left",
+              padding: "6px 10px",
+              background: "none",
+              border: "none",
+              fontSize: "10.5px",
+              fontFamily: "'Courier New', Courier, monospace",
+              color: "#1E2A24",
+              cursor: "pointer",
+            }}
+          >
+            ✎ Edit Anchor
+          </button>
+          <button
+            onClick={() => {
+              toggleCustomAngleVisibility(angleContextMenu.angle.id);
+              setAngleContextMenu(null);
+            }}
+            style={{
+              display: "block",
+              width: "100%",
+              textAlign: "left",
+              padding: "6px 10px",
+              background: "none",
+              border: "none",
+              borderTop: "1px solid rgba(74, 120, 102, 0.14)",
+              fontSize: "10.5px",
+              fontFamily: "'Courier New', Courier, monospace",
+              color: "#1E2A24",
+              cursor: "pointer",
+            }}
+          >
+            👁 Hide Angle
+          </button>
+          <button
+            onClick={() => {
+              deleteCustomAngle(angleContextMenu.angle.id);
+              setAngleContextMenu(null);
+            }}
+            style={{
+              display: "block",
+              width: "100%",
+              textAlign: "left",
+              padding: "6px 10px",
+              background: "none",
+              border: "none",
+              borderTop: "1px solid rgba(74, 120, 102, 0.14)",
+              fontSize: "10.5px",
+              fontWeight: "bold",
+              fontFamily: "'Courier New', Courier, monospace",
+              color: "#B91C1C",
+              cursor: "pointer",
+            }}
+          >
+            🗑 Delete Angle
+          </button>
         </div>
       )}
     </div>
