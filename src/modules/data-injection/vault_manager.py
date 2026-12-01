@@ -185,6 +185,7 @@ def check_vault_status(vault_root: Path = DEFAULT_VAULT_ROOT) -> Dict[str, Any]:
             "message": "Vault and database detected. DuckDB package not available for query.",
         }
 
+    conn = None
     try:
         conn = duckdb.connect(str(db_file), read_only=True)
         # Check table
@@ -199,7 +200,6 @@ def check_vault_status(vault_root: Path = DEFAULT_VAULT_ROOT) -> Dict[str, Any]:
                 earliest = str(row[1])[:10] if row[1] else "?"
                 latest = str(row[2])[:10] if row[2] else "?"
                 date_span = f"{earliest} to {latest}"
-        conn.close()
     except Exception as e:
         logger.warning(f"Error querying DuckDB at {db_file}: {e}")
         return {
@@ -216,6 +216,12 @@ def check_vault_status(vault_root: Path = DEFAULT_VAULT_ROOT) -> Dict[str, Any]:
             "lastBackupTime": last_backup_time,
             "message": f"Database file exists but could not be read: {e}",
         }
+    finally:
+        if conn is not None:
+            try:
+                conn.close()
+            except Exception:
+                pass
 
     status_str = "HEALTHY" if record_count > 0 else "EMPTY_DB"
     return {
@@ -674,6 +680,18 @@ def query_vault_candles(
             "message": "DuckDB driver not loaded in Python environment"
         }
 
+    # Hard bullion exclusion guard on direct candle queries
+    sym_upper = (symbol or "").upper()
+    if any(tok in sym_upper for tok in ("GOLD", "SILVER", "BULLION", "XAU", "XAG")):
+        return {
+            "success": False,
+            "symbol": symbol,
+            "candles": [],
+            "count": 0,
+            "message": f"Instrument '{symbol}' is excluded under strict bullion exclusion policy.",
+        }
+
+    conn = None
     try:
         conn = duckdb.connect(str(db_file), read_only=True)
         query = ["SELECT timestamp, open, high, low, close, volume FROM market_data WHERE symbol = ?"]
@@ -694,7 +712,6 @@ def query_vault_candles(
 
         sql = " ".join(query)
         rows = conn.execute(sql, params).fetchall()
-        conn.close()
 
         candles = []
         for r in rows:
@@ -732,6 +749,12 @@ def query_vault_candles(
             "totalCount": 0,
             "message": f"Query failed: {e}"
         }
+    finally:
+        if conn is not None:
+            try:
+                conn.close()
+            except Exception:
+                pass
 
 
 def list_vault_series(vault_root: Path = DEFAULT_VAULT_ROOT) -> Dict[str, Any]:
