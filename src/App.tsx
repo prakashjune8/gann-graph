@@ -14,6 +14,17 @@ export const App: React.FC = () => {
   const [showGannRay, setShowGannRay] = useState(true);
   const [isVaultModalOpen, setIsVaultModalOpen] = useState(false);
   const [missingVaultStatus, setMissingVaultStatus] = useState<VaultStatus | null>(null);
+  const [isZenMode, setIsZenMode] = useState(false);
+
+  // Exit Zen / Full-Canvas Focus Mode cleanly on Escape
+  useEffect(() => {
+    if (!isZenMode) return;
+    const handleEsc = (e: KeyboardEvent) => {
+      if (e.key === "Escape") setIsZenMode(false);
+    };
+    window.addEventListener("keydown", handleEsc);
+    return () => window.removeEventListener("keydown", handleEsc);
+  }, [isZenMode]);
 
   // Startup Check & Initial Vault Market Series Ingestion
   useEffect(() => {
@@ -79,23 +90,52 @@ export const App: React.FC = () => {
         backgroundColor: "#F7F6F0",
       }}
     >
-      {/* Top Floating Drafting Toolbar */}
-      <DraftingToolbar
-        showGannRay={showGannRay}
-        setShowGannRay={setShowGannRay}
-        onOpenVaultBackup={() => setIsVaultModalOpen(true)}
-      />
+      {/* Top Floating Drafting Toolbar (hidden in Zen Focus Mode for maximum chart space) */}
+      {!isZenMode && (
+        <DraftingToolbar
+          showGannRay={showGannRay}
+          setShowGannRay={setShowGannRay}
+          onOpenVaultBackup={() => setIsVaultModalOpen(true)}
+          onToggleZenMode={() => setIsZenMode(true)}
+        />
+      )}
+
+      {/* Minimal Floating Exit Zen Pill when Full-Canvas Focus Mode is Active */}
+      {isZenMode && (
+        <button
+          onClick={() => setIsZenMode(false)}
+          style={{
+            position: "fixed",
+            top: "36px",
+            left: "92px",
+            zIndex: 90,
+            padding: "4px 10px",
+            fontSize: "10px",
+            fontWeight: "bold",
+            fontFamily: "'Courier New', Courier, monospace",
+            backgroundColor: "rgba(247, 246, 240, 0.94)",
+            border: "1px solid #2E7D32",
+            borderRadius: "14px",
+            color: "#1B5E20",
+            cursor: "pointer",
+            boxShadow: "0 2px 8px rgba(30, 42, 36, 0.16)",
+          }}
+          title="Exit Zen Focus Mode (Esc)"
+        >
+          ⛶ Exit Zen (Esc)
+        </button>
+      )}
 
       {/* Primary High-Performance 1:1 Canvas Engine */}
       <GannCanvas
         showGannRay45={showGannRay}
       />
 
-      {/* Water-Flow Viewport Stream Indicator */}
-      <WaterFlowViewport />
+      {/* Water-Flow Viewport Stream Indicator (hidden in Zen Focus Mode) */}
+      {!isZenMode && <WaterFlowViewport />}
 
-      {/* Bottom Floating Live Coordinate HUD */}
-      <CoordinateOverlay />
+      {/* Bottom Floating Live Coordinate HUD (hidden in Zen Focus Mode) */}
+      {!isZenMode && <CoordinateOverlay />}
 
       {/* Top-Right Live 1/8-Inch Square Base-Unit (x, y) Corner Readout */}
       <BaseUnitCornerReadout />

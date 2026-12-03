@@ -12,12 +12,14 @@ interface DraftingToolbarProps {
   showGannRay: boolean;
   setShowGannRay: (val: boolean) => void;
   onOpenVaultBackup?: () => void;
+  onToggleZenMode?: () => void;
 }
 
 export const DraftingToolbar: React.FC<DraftingToolbarProps> = ({
   showGannRay,
   setShowGannRay,
   onOpenVaultBackup,
+  onToggleZenMode,
 }) => {
   // Granular Isolated Zustand Selectors (DELTA-P0-02 Remediation)
   const zoomAt = useGridState((s) => s.zoomAt);
@@ -149,29 +151,29 @@ export const DraftingToolbar: React.FC<DraftingToolbarProps> = ({
     <div
       style={{
         position: "absolute",
-        top: showTopAxis ? 40 : 14,
-        left: showLeftAxis ? 96 : 14,
+        top: showTopAxis ? 34 : 8,
+        left: showLeftAxis ? 90 : 10,
+        maxWidth: "calc(100vw - 265px)",
         display: "flex",
         alignItems: "center",
         flexWrap: "wrap",
-        gap: "8px",
+        gap: "5px",
         backgroundColor: "rgba(247, 246, 240, 0.96)",
         border: "1px solid rgba(74, 120, 102, 0.50)",
         borderRadius: 4,
-        padding: "6px 12px",
-        boxShadow: "0 4px 16px rgba(0, 0, 0, 0.12)",
+        padding: "4px 8px",
+        boxShadow: "0 3px 12px rgba(0, 0, 0, 0.10)",
         fontFamily: "'Courier New', Courier, monospace",
         zIndex: 50,
         transition: "top 0.2s ease, left 0.2s ease",
       }}
     >
-      {/* Brand Header */}
+      {/* Compact Brand Header */}
       <div
         style={{
           display: "flex",
           alignItems: "center",
-          gap: "6px",
-          paddingRight: "8px",
+          paddingRight: "6px",
           borderRight: "1px solid rgba(74, 120, 102, 0.30)",
         }}
       >
@@ -179,16 +181,17 @@ export const DraftingToolbar: React.FC<DraftingToolbarProps> = ({
           style={{
             fontWeight: "bold",
             color: "#1E332A",
-            fontSize: "12px",
-            letterSpacing: "0.5px",
+            fontSize: "11px",
+            letterSpacing: "0.4px",
+            whiteSpace: "nowrap",
           }}
         >
-          K&E 8x8 DRAFTING DESK
+          K&E 8×8
         </span>
       </div>
 
       {/* Vault Instrument & Timeframe Multi-Series Selector */}
-      <div style={{ display: "flex", alignItems: "center", gap: "6px" }}>
+      <div style={{ display: "flex", alignItems: "center", gap: "5px" }}>
         <select
           value={coordinatorState.activeSymbol}
           onChange={async (e) => {
@@ -203,8 +206,9 @@ export const DraftingToolbar: React.FC<DraftingToolbarProps> = ({
             }
           }}
           style={{
-            padding: "4px 8px",
-            fontSize: "11px",
+            maxWidth: "185px",
+            padding: "3px 6px",
+            fontSize: "10.5px",
             fontFamily: "'Courier New', Courier, monospace",
             fontWeight: "bold",
             backgroundColor: "#FFFFFF",
@@ -1251,8 +1255,24 @@ export const DraftingToolbar: React.FC<DraftingToolbarProps> = ({
 
       <div style={dividerStyle} />
 
-      {/* Dedicated Vault Controls */}
-      <div style={{ display: "flex", alignItems: "center", gap: "6px" }}>
+      {/* Dedicated Vault & Zen Focus Controls */}
+      <div style={{ display: "flex", alignItems: "center", gap: "5px" }}>
+        {onToggleZenMode && (
+          <button
+            onClick={onToggleZenMode}
+            style={{
+              ...buttonStyle,
+              padding: "4px 8px",
+              backgroundColor: "#F5F7F6",
+              borderColor: "rgba(74, 120, 102, 0.50)",
+              color: "#1E332A",
+              fontWeight: "bold",
+            }}
+            title="Zen / Full-Canvas Focus Mode: hides toolbar & secondary strips to maximize chart reading space (Esc to exit)"
+          >
+            ⛶ Zen
+          </button>
+        )}
         {onOpenVaultBackup && (
           <button
             onClick={onOpenVaultBackup}
@@ -1265,7 +1285,7 @@ export const DraftingToolbar: React.FC<DraftingToolbarProps> = ({
             }}
             title="Open Market Data Vault Backup, Mail Bundler & Disaster Recovery Menu"
           >
-            🛡️ Vault Backup
+            🛡️ Vault
           </button>
         )}
 
