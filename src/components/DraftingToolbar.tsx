@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useRef } from "react";
+import React, { useState, useEffect, useRef, useMemo } from "react";
 import { useGridState } from "../store/useGridState";
 import { ChartDisplayMode } from "../types/gann";
 import { useActiveModuleTools } from "../ModuleRegistry";
@@ -12,6 +12,7 @@ import {
   IMPORTANT_DATE_COLORS,
   ImportantDateCategory,
   XAxisTimeMode,
+  computeImportantDateMarkers,
 } from "../modules/time-cycles";
 
 interface DraftingToolbarProps {
@@ -81,6 +82,7 @@ export const DraftingToolbar: React.FC<DraftingToolbarProps> = ({
   const customPinnedDates = useGridState((s) => s.customPinnedDates);
   const addCustomPinnedDate = useGridState((s) => s.addCustomPinnedDate);
   const deleteCustomPinnedDate = useGridState((s) => s.deleteCustomPinnedDate);
+  const timePerUnit = useGridState((s) => s.timePerUnit);
 
   const [isSeedModalOpen, setIsSeedModalOpen] = useState(false);
   const [pinDateInput, setPinDateInput] = useState("");
@@ -94,6 +96,42 @@ export const DraftingToolbar: React.FC<DraftingToolbarProps> = ({
   const [isSutraScaleModalOpen, setIsSutraScaleModalOpen] = useState(false);
   const [openMenu, setOpenMenu] = useState<"NONE" | "TOOLS" | "OVERLAYS" | "SCALING">("NONE");
   const menuContainerRef = useRef<HTMLDivElement | null>(null);
+
+  // Live matched count per Important Date category (computed only when Overlays menu is open)
+  const importantDateCounts = useMemo(() => {
+    const counts: Record<ImportantDateCategory, number> = {
+      SHORT_TERM: 0,
+      SEASONAL: 0,
+      ANNIVERSARY: 0,
+      LONG_DURATION: 0,
+      CUSTOM_PINNED: 0,
+    };
+    if (openMenu !== "OVERLAYS" || candles.length === 0) return counts;
+    const markers = computeImportantDateMarkers({
+      candles,
+      lowestSeed,
+      highestSeed,
+      toggles: {
+        SHORT_TERM: true,
+        SEASONAL: true,
+        ANNIVERSARY: true,
+        LONG_DURATION: true,
+        CUSTOM_PINNED: true,
+      },
+      customPinnedDates,
+      timePerUnit,
+    });
+    for (const m of markers) {
+      const seen = new Set<ImportantDateCategory>();
+      for (const e of m.entries) {
+        if (!seen.has(e.category)) {
+          counts[e.category] += 1;
+          seen.add(e.category);
+        }
+      }
+    }
+    return counts;
+  }, [openMenu, candles, lowestSeed, highestSeed, customPinnedDates, timePerUnit]);
 
   // Close Tools / Overlays dropdown on outside click or Escape
   useEffect(() => {
@@ -854,15 +892,22 @@ export const DraftingToolbar: React.FC<DraftingToolbarProps> = ({
                   borderBottom: "1px solid rgba(74, 120, 102, 0.22)",
                   paddingBottom: "3px",
                   marginTop: "3px",
+                  display: "flex",
+                  justifyContent: "space-between",
+                  alignItems: "center",
                 }}
               >
-                IMPORTANT DATE HIGHLIGHTS
+                <span>IMPORTANT DATE HIGHLIGHTS</span>
+                <span style={{ fontSize: "8.5px", fontWeight: "normal", color: "#546E7A" }}>
+                  {lowestSeed || highestSeed ? "Manual Seed" : "Origin Base"}
+                </span>
               </div>
               {(
-                ["SHORT_TERM", "SEASONAL", "ANNIVERSARY", "LONG_DURATION", "CUSTOM_PINNED"] as ImportantDateCategory[]
+                ["SEASONAL", "ANNIVERSARY", "LONG_DURATION", "SHORT_TERM", "CUSTOM_PINNED"] as ImportantDateCategory[]
               ).map((cat) => {
                 const info = IMPORTANT_DATE_COLORS[cat];
                 const isOn = importantDateToggles[cat];
+                const matchCount = importantDateCounts[cat];
                 return (
                   <button
                     key={cat}
@@ -893,7 +938,10 @@ export const DraftingToolbar: React.FC<DraftingToolbarProps> = ({
                       />
                       {info.label}
                     </span>
-                    <span>{isOn ? "✓ ON" : "OFF"}</span>
+                    <span style={{ display: "flex", alignItems: "center", gap: "5px" }}>
+                      <span style={{ fontSize: "8.5px", opacity: 0.78 }}>({matchCount})</span>
+                      <span>{isOn ? "✓ ON" : "OFF"}</span>
+                    </span>
                   </button>
                 );
               })}

@@ -17,6 +17,8 @@ import {
 } from "../modules/custom-angles";
 import {
   computeImportantDateMarkers,
+  buildMarkerColMap,
+  CATEGORY_PRIORITY,
   resolveDateForGridCol,
   formatShortDate,
   formatCompactDayMonth,
@@ -131,7 +133,7 @@ export const GannCanvas: React.FC<GannCanvasProps> = ({
   const importantDateToggles = useGridState((s) => s.importantDateToggles);
   const customPinnedDates = useGridState((s) => s.customPinnedDates);
 
-  // Memoized Color-Coded Important Date Markers (O(n) only when data/seeds/toggles change)
+  // Memoized Color-Coded Important Date Markers (O(n) only when data/seeds/toggles/timeframe change)
   const importantDateMarkers = useMemo(
     () =>
       computeImportantDateMarkers({
@@ -140,8 +142,15 @@ export const GannCanvas: React.FC<GannCanvasProps> = ({
         highestSeed,
         toggles: importantDateToggles,
         customPinnedDates,
+        timePerUnit,
       }),
-    [candles, lowestSeed, highestSeed, importantDateToggles, customPinnedDates]
+    [candles, lowestSeed, highestSeed, importantDateToggles, customPinnedDates, timePerUnit]
+  );
+
+  // O(1) lookup by gridCol for cursor hover readout
+  const markerByCol = useMemo(
+    () => buildMarkerColMap(importantDateMarkers),
+    [importantDateMarkers]
   );
 
   const [hoveredSeedCandle, setHoveredSeedCandle] = useState<CandleData | null>(null);
@@ -854,7 +863,7 @@ export const GannCanvas: React.FC<GannCanvasProps> = ({
       ctx.restore();
     }
 
-    // 5a. Subtle Color-Coded Important Date Vertical Markers (Strictly Quadrant I, Collision-Safe)
+    // 5a. Subtle Color-Coded Important Date Vertical Guides & Top Badges (Strictly Quadrant I, Collision-Safe)
     if (importantDateMarkers.length > 0) {
       ctx.save();
       const topRulerClip = showTopAxis ? 30 : 0;
@@ -868,40 +877,66 @@ export const GannCanvas: React.FC<GannCanvasProps> = ({
         ctx.rect(q1ClipLeft, topRulerClip, q1ClipW, q1ClipH);
         ctx.clip();
 
-        let lastTagX = -Infinity;
+        // Draw all visible vertical guides first
+        const visibleMarkers: { mx: number; marker: (typeof importantDateMarkers)[number] }[] = [];
         for (const marker of importantDateMarkers) {
           const mx = Math.round(pan.x + marker.gridCol * scaledBase) + 0.5;
           if (mx < q1ClipLeft || mx > mainRight) continue;
+          visibleMarkers.push({ mx, marker });
+
+          const isMajorCycle =
+            marker.category === "SEASONAL" ||
+            marker.category === "ANNIVERSARY" ||
+            marker.category === "LONG_DURATION" ||
+            marker.category === "CUSTOM_PINNED";
 
           ctx.strokeStyle = marker.color;
-          ctx.globalAlpha = 0.34;
-          ctx.lineWidth = 1.0;
-          ctx.setLineDash([3, 4]);
+          ctx.globalAlpha = isMajorCycle ? 0.50 : 0.36;
+          ctx.lineWidth = isMajorCycle ? 1.25 : 1.0;
+          ctx.setLineDash(isMajorCycle ? [5, 4] : [2, 4]);
           ctx.beginPath();
           ctx.moveTo(mx, topRulerClip);
           ctx.lineTo(mx, q1ClipBottom);
           ctx.stroke();
+        }
 
-          // Collision-safe compact top tag inside plot area
-          if (mx - lastTagX >= 58) {
-            ctx.globalAlpha = 0.90;
-            ctx.setLineDash([]);
-            ctx.font = "bold 8px 'Courier New', Courier, monospace";
-            const labelStr = marker.tag;
-            const tw = ctx.measureText(labelStr).width + 6;
-            const bx = mx - tw / 2;
-            const by = topRulerClip + 4;
-            ctx.fillStyle = "rgba(247, 246, 240, 0.90)";
-            ctx.strokeStyle = marker.color;
-            ctx.lineWidth = 0.9;
-            ctx.fillRect(bx, by, tw, 11);
-            ctx.strokeRect(bx, by, tw, 11);
-            ctx.fillStyle = marker.color;
-            ctx.textAlign = "center";
-            ctx.textBaseline = "middle";
-            ctx.fillText(labelStr, mx, by + 5.5);
-            lastTagX = mx;
-          }
+        // Priority-ordered collision-safe top badges so Seasonal / Anniversary / Long-Duration
+        // are never crowded out by denser Short-Term markers
+        const prioritized = [...visibleMarkers].sort(
+          (a, b) =>
+            CATEGORY_PRIORITY[b.marker.category] - CATEGORY_PRIORITY[a.marker.category] ||
+            a.mx - b.mx
+        );
+        const placedBadgeXs: number[] = [];
+        ctx.setLineDash([]);
+        ctx.font = "bold 8.5px 'Courier New', Courier, monospace";
+        ctx.textAlign = "center";
+        ctx.textBaseline = "middle";
+
+        for (const { mx, marker } of prioritized) {
+          if (placedBadgeXs.some((px) => Math.abs(px - mx) < 64)) continue;
+          placedBadgeXs.push(mx);
+
+          const labelStr =
+            marker.entries.length > 1
+              ? `${marker.tag} +${marker.entries.length - 1}`
+              : marker.tag;
+          const tw = ctx.measureText(labelStr).width + 8;
+          const bx = mx - tw / 2;
+          const by = topRulerClip + 5;
+
+          ctx.globalAlpha = 0.94;
+          ctx.fillStyle = "#FAF9F5";
+          ctx.strokeStyle = marker.color;
+          ctx.lineWidth = 1.1;
+          ctx.beginPath();
+          if (ctx.roundRect) ctx.roundRect(bx, by, tw, 13, 3);
+          else ctx.rect(bx, by, tw, 13);
+          ctx.fill();
+          ctx.stroke();
+
+          ctx.fillStyle = marker.color;
+          ctx.fillText(labelStr, mx, by + 6.5);
         }
       }
       ctx.restore();
@@ -1290,18 +1325,29 @@ export const GannCanvas: React.FC<GannCanvasProps> = ({
       let lastBottomLabelX = -Infinity;
       const minBottomGap = xAxisTimeMode === "CALENDAR_DATES" ? 78 : 66;
 
-      // Pre-compute screen X of visible key date pills in T_PLUS_KEY_DATES mode so baseline labels never collide
+      // Pre-compute priority-ordered, collision-safe X-axis pills for active highlighted Important Dates
+      // Shown in both T_PLUS_KEY_DATES and CALENDAR_DATES modes (zero overlap with baseline labels)
       const keyPillPositions: { sx: number; marker: (typeof importantDateMarkers)[number] }[] = [];
-      if (xAxisTimeMode === "T_PLUS_KEY_DATES" && importantDateMarkers.length > 0) {
-        let lastPillX = -Infinity;
+      if (
+        (xAxisTimeMode === "T_PLUS_KEY_DATES" || xAxisTimeMode === "CALENDAR_DATES") &&
+        importantDateMarkers.length > 0
+      ) {
+        const visibleCandidates: { sx: number; marker: (typeof importantDateMarkers)[number] }[] = [];
         for (const marker of importantDateMarkers) {
           const sx = Math.round(pan.x + marker.gridCol * scaledBase) + 0.5;
           if (sx < mainLeft + 34 || sx > mainRight - 34) continue;
-          if (sx - lastPillX >= 74) {
-            keyPillPositions.push({ sx, marker });
-            lastPillX = sx;
-          }
+          visibleCandidates.push({ sx, marker });
         }
+        visibleCandidates.sort(
+          (a, b) =>
+            CATEGORY_PRIORITY[b.marker.category] - CATEGORY_PRIORITY[a.marker.category] ||
+            a.sx - b.sx
+        );
+        for (const cand of visibleCandidates) {
+          if (keyPillPositions.some((p) => Math.abs(p.sx - cand.sx) < 82)) continue;
+          keyPillPositions.push(cand);
+        }
+        keyPillPositions.sort((a, b) => a.sx - b.sx);
       }
 
       for (let col = effectiveStartCol; col <= endCol; col++) {
@@ -1320,8 +1366,8 @@ export const GannCanvas: React.FC<GannCanvasProps> = ({
         ctx.stroke();
 
         if (isMajor && sx - lastBottomLabelX >= minBottomGap) {
-          // Skip baseline T+no text if a color-coded key date pill occupies this exact X slot
-          const collidesWithPill = keyPillPositions.some((p) => Math.abs(p.sx - sx) < 56);
+          // Skip baseline T+no or plain calendar text if a color-coded key date pill occupies this X slot
+          const collidesWithPill = keyPillPositions.some((p) => Math.abs(p.sx - sx) < 62);
           if (!collidesWithPill) {
             let colStr = "";
             if (xAxisTimeMode === "CALENDAR_DATES") {
@@ -1340,11 +1386,19 @@ export const GannCanvas: React.FC<GannCanvasProps> = ({
         }
       }
 
+      // Colored axis tick caps for ALL visible important dates (even in T_PLUS_ONLY mode)
+      for (const marker of importantDateMarkers) {
+        const sx = Math.round(pan.x + marker.gridCol * scaledBase) + 0.5;
+        if (sx < mainLeft || sx > mainRight) continue;
+        ctx.fillStyle = marker.color;
+        ctx.fillRect(Math.round(sx) - 2, mainBottom, 5, 4);
+      }
+
       // Stamp color-coded Calendar Date pills on active highlighted Important Dates
       for (const { sx, marker } of keyPillPositions) {
         const pillText = `${formatCompactDayMonth(marker.date)} · ${marker.tag}`;
         ctx.font = "bold 8.5px 'Courier New', Courier, monospace";
-        const pw = Math.min(92, ctx.measureText(pillText).width + 8);
+        const pw = Math.min(98, ctx.measureText(pillText).width + 9);
         const ph = 15;
         const px = Math.round(sx - pw / 2);
         const py = mainBottom + 11;
@@ -1652,35 +1706,39 @@ export const GannCanvas: React.FC<GannCanvasProps> = ({
     ctx.stroke();
     newDirtyRects.push({ x: cx - 16, y: cy - 16, w: 32, h: 32 });
 
-    // 4. Snapped Coordinate HUD Floating Badge (Always shows BOTH exact T+no AND exact Calendar Date)
+    // 4. Snapped Coordinate HUD Floating Badge (Always shows exact T+no, Calendar Date, AND active cycle tag)
     const inchX = (cursorGrid.col / subdivisions).toFixed(2);
     const inchY = (cursorGrid.row / subdivisions).toFixed(2);
     const cursorDateStr = resolveDateForGridCol(candles, cursorGrid.col, timePerUnit);
-    const badgeText = `T+${cursorGrid.col} (${cursorDateStr}) | (${inchX}", ${inchY}") \u20B9${snappedPrice.toLocaleString("en-IN")}`;
+    const activeDateMarker = markerByCol.get(cursorGrid.col) || null;
+    const cycleSuffix = activeDateMarker
+      ? ` | ${activeDateMarker.entries.map((e) => `${e.categoryName}: ${e.tag}`).join(" · ")}`
+      : "";
+    const badgeText = `T+${cursorGrid.col} (${cursorDateStr}) | (${inchX}", ${inchY}") \u20B9${snappedPrice.toLocaleString("en-IN")}${cycleSuffix}`;
 
     ctx.font = "bold 9px 'Courier New', Courier, monospace";
     const txtW = ctx.measureText(badgeText).width;
-    const bW = txtW + 10;
-    const bH = 15;
+    const bW = txtW + 12;
+    const bH = 16;
     let bX = cx + 8;
     let bY = cy - 20;
 
-    if (bX + bW > width - 90) bX = cx - bW - 8;
+    if (bX + bW > width - 90) bX = Math.max(leftRulerWidth + 4, cx - bW - 8);
     if (bY < 35) bY = cy + 18;
 
-    ctx.fillStyle = "rgba(247, 246, 240, 0.94)";
-    ctx.strokeStyle = "rgba(74, 120, 102, 0.55)";
-    ctx.lineWidth = 1;
+    ctx.fillStyle = activeDateMarker ? "rgba(250, 249, 245, 0.97)" : "rgba(247, 246, 240, 0.94)";
+    ctx.strokeStyle = activeDateMarker ? activeDateMarker.color : "rgba(74, 120, 102, 0.55)";
+    ctx.lineWidth = activeDateMarker ? 1.5 : 1;
     ctx.beginPath();
     if (ctx.roundRect) ctx.roundRect(bX, bY - 11, bW, bH, 3);
     else ctx.rect(bX, bY - 11, bW, bH);
     ctx.fill();
     ctx.stroke();
 
-    ctx.fillStyle = "#2C2C2C";
+    ctx.fillStyle = activeDateMarker ? activeDateMarker.color : "#2C2C2C";
     ctx.textAlign = "left";
     ctx.textBaseline = "middle";
-    ctx.fillText(badgeText, bX + 5, bY - 3.5);
+    ctx.fillText(badgeText, bX + 6, bY - 3);
     newDirtyRects.push({ x: bX - 3, y: bY - 14, w: bW + 6, h: bH + 6 });
 
     // 5. Live Snapped Indicators on Axis Tracks
@@ -1708,29 +1766,32 @@ export const GannCanvas: React.FC<GannCanvasProps> = ({
       newDirtyRects.push({ x: mainRight - 1, y: cy - 11, w: rightRulerWidth + 2, h: 22 });
     }
 
-    // Top Time Indicator (Always shows BOTH T+no and exact Calendar Date)
+    // Top Time Indicator (Always shows T+no, exact Calendar Date, and active cycle tag if present)
+    const axisTimeTag = activeDateMarker
+      ? `T+${cursorGrid.col} · ${cursorDateStr} · ${activeDateMarker.tag}`
+      : `T+${cursorGrid.col} · ${cursorDateStr}`;
+    const axisTimeBg = activeDateMarker ? activeDateMarker.color : "#1B5E20";
+
     if (showTopAxis && cx >= mainLeft && cx <= mainRight) {
-      const tStr = `T+${cursorGrid.col} · ${cursorDateStr}`;
       ctx.font = "bold 8.5px 'Courier New', Courier, monospace";
-      const tagW = Math.max(96, Math.ceil(ctx.measureText(tStr).width) + 10);
-      ctx.fillStyle = "#1B5E20";
+      const tagW = Math.max(96, Math.ceil(ctx.measureText(axisTimeTag).width) + 12);
+      ctx.fillStyle = axisTimeBg;
       ctx.fillRect(Math.round(cx - tagW / 2), 0, tagW, topRulerHeight);
       ctx.fillStyle = "#FFFFFF";
       ctx.textAlign = "center";
-      ctx.fillText(tStr, cx, topRulerHeight / 2);
+      ctx.fillText(axisTimeTag, cx, topRulerHeight / 2);
       newDirtyRects.push({ x: Math.round(cx - tagW / 2) - 2, y: 0, w: tagW + 4, h: topRulerHeight + 1 });
     }
 
-    // Bottom Time Indicator (Always shows BOTH T+no and exact Calendar Date)
+    // Bottom Time Indicator (Always shows T+no, exact Calendar Date, and active cycle tag if present)
     if (showBottomAxis && cx >= mainLeft && cx <= mainRight) {
-      const tStr = `T+${cursorGrid.col} · ${cursorDateStr}`;
       ctx.font = "bold 8.5px 'Courier New', Courier, monospace";
-      const tagW = Math.max(96, Math.ceil(ctx.measureText(tStr).width) + 10);
-      ctx.fillStyle = "#1B5E20";
+      const tagW = Math.max(96, Math.ceil(ctx.measureText(axisTimeTag).width) + 12);
+      ctx.fillStyle = axisTimeBg;
       ctx.fillRect(Math.round(cx - tagW / 2), mainBottom, tagW, bottomRulerHeight);
       ctx.fillStyle = "#FFFFFF";
       ctx.textAlign = "center";
-      ctx.fillText(tStr, cx, mainBottom + 19);
+      ctx.fillText(axisTimeTag, cx, mainBottom + 19);
       newDirtyRects.push({ x: Math.round(cx - tagW / 2) - 2, y: mainBottom - 1, w: tagW + 4, h: bottomRulerHeight + 2 });
     }
 
@@ -1756,6 +1817,7 @@ export const GannCanvas: React.FC<GannCanvasProps> = ({
     selectedAngleTrend,
     candles,
     timePerUnit,
+    markerByCol,
     priceToWorldY,
     worldToScreen,
   ]);

@@ -429,7 +429,7 @@ export const useGridState = create<GridState>((set, get) => ({
     SHORT_TERM: false,
     SEASONAL: true,
     ANNIVERSARY: true,
-    LONG_DURATION: false,
+    LONG_DURATION: true,
     CUSTOM_PINNED: true,
   },
   customPinnedDates: [],
