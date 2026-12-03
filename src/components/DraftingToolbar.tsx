@@ -7,6 +7,7 @@ import { DataDisplayCoordinator } from "../modules/data-display/DataDisplayCoord
 import { DisplayTimeframe } from "../modules/data-display/DisplayTypes";
 import { SutraScaleModal } from "../modules/sutrascale-vibration/SutraScaleModal";
 import { registerSutraScaleModalTrigger } from "../modules/sutrascale-vibration/SutraScaleVibrationModule";
+import { GANN_HARMONIC_CATEGORIES } from "../modules/sutrascale-vibration/SutraScaleEngine";
 
 interface DraftingToolbarProps {
   showGannRay: boolean;
@@ -73,6 +74,7 @@ export const DraftingToolbar: React.FC<DraftingToolbarProps> = ({
   const [highestDateInput, setHighestDateInput] = useState("");
   const [highestPriceInput, setHighestPriceInput] = useState("");
   const [customScaleInput, setCustomScaleInput] = useState("");
+  const [customSquareN, setCustomSquareN] = useState("");
   const [isSutraScaleModalOpen, setIsSutraScaleModalOpen] = useState(false);
   const [openMenu, setOpenMenu] = useState<"NONE" | "TOOLS" | "OVERLAYS" | "SCALING">("NONE");
   const menuContainerRef = useRef<HTMLDivElement | null>(null);
@@ -832,16 +834,18 @@ export const DraftingToolbar: React.FC<DraftingToolbarProps> = ({
                 top: "100%",
                 left: 0,
                 marginTop: "6px",
-                width: "282px",
+                width: "316px",
+                maxHeight: "calc(100vh - 110px)",
+                overflowY: "auto",
                 backgroundColor: "#FAF9F5",
                 border: "1.5px solid #2E7D32",
                 borderRadius: "6px",
-                padding: "9px",
+                padding: "10px",
                 boxShadow: "0 8px 24px rgba(30, 42, 36, 0.20)",
                 zIndex: 1000,
                 display: "flex",
                 flexDirection: "column",
-                gap: "7px",
+                gap: "9px",
                 fontFamily: "'Courier New', Courier, monospace",
               }}
             >
@@ -855,10 +859,10 @@ export const DraftingToolbar: React.FC<DraftingToolbarProps> = ({
                   fontWeight: "bold",
                   color: "#4A7866",
                   borderBottom: "1px solid rgba(74, 120, 102, 0.22)",
-                  paddingBottom: "4px",
+                  paddingBottom: "5px",
                 }}
               >
-                <span>PRICE SCALE (₹ / 1/8" SQ)</span>
+                <span>GANN HARMONIC SCALES (₹ / 1/8" SQ)</span>
                 <span
                   style={{
                     fontSize: "8.5px",
@@ -886,205 +890,298 @@ export const DraftingToolbar: React.FC<DraftingToolbarProps> = ({
                 </span>
               </div>
 
-              {/* Custom ₹/sq Numeric Input + Apply */}
-              <div style={{ display: "flex", alignItems: "center", gap: "5px" }}>
-                <span style={{ fontSize: "10px", fontWeight: "bold", color: "#2A4B3E" }}>₹/sq:</span>
-                <input
-                  type="number"
-                  step="any"
-                  placeholder={pricePerUnit ? pricePerUnit.toFixed(2) : "25.00"}
-                  value={customScaleInput}
-                  onChange={(e) => setCustomScaleInput(e.target.value)}
-                  onKeyDown={(e) => {
-                    if (e.key === "Enter") {
+              {/* Categories 1–4: Divisions of 100, Fine Fractions, Round Steps, Square Numbers */}
+              {GANN_HARMONIC_CATEGORIES.map((cat) => (
+                <div key={cat.id} style={{ display: "flex", flexDirection: "column", gap: "4px" }}>
+                  <div style={{ fontSize: "8.5px", fontWeight: "bold", color: "#2A4B3E", letterSpacing: "0.2px" }}>
+                    {cat.title}
+                  </div>
+                  <div
+                    style={{
+                      display: "grid",
+                      gridTemplateColumns:
+                        cat.id === "ROUND_STEPS"
+                          ? "repeat(2, 1fr)"
+                          : cat.id === "FINE_FRACTIONS"
+                          ? "repeat(4, 1fr)"
+                          : "repeat(5, 1fr)",
+                      gap: "4px",
+                    }}
+                  >
+                    {cat.entries.map((entry) => {
+                      const isCurrent = Math.abs((pricePerUnit || 0) - entry.value) < 0.005;
+                      return (
+                        <button
+                          key={`${cat.id}-${entry.value}`}
+                          onClick={() => setCustomScale(entry.value)}
+                          title={`${cat.title}: ₹${entry.value}/sq${entry.sublabel ? ` (${entry.sublabel})` : ""}`}
+                          style={{
+                            ...buttonStyle,
+                            padding: "3px 2px",
+                            fontSize: "9px",
+                            flexDirection: "column",
+                            alignItems: "center",
+                            justifyContent: "center",
+                            gap: "1px",
+                            backgroundColor: isCurrent ? "#FFF8E1" : "#FFFFFF",
+                            borderColor: isCurrent ? "#FFA000" : "rgba(74, 120, 102, 0.35)",
+                            color: isCurrent ? "#B78103" : "#2C3E35",
+                            fontWeight: isCurrent ? "bold" : "normal",
+                          }}
+                        >
+                          <span style={{ fontWeight: "bold" }}>{entry.label}</span>
+                          {entry.sublabel && (
+                            <span style={{ fontSize: "7.5px", opacity: 0.72 }}>{entry.sublabel}</span>
+                          )}
+                        </button>
+                      );
+                    })}
+                  </div>
+
+                  {/* Custom Square Number Generator (n -> n²) under Square Numbers */}
+                  {cat.id === "SQUARE_NUMBERS" && (
+                    <div style={{ display: "flex", alignItems: "center", gap: "5px", marginTop: "2px" }}>
+                      <span style={{ fontSize: "8.5px", fontWeight: "bold", color: "#5A6B62" }}>
+                        Custom n²:
+                      </span>
+                      <input
+                        type="number"
+                        step="1"
+                        min={1}
+                        max={100}
+                        placeholder="n (e.g. 13)"
+                        value={customSquareN}
+                        onChange={(e) => setCustomSquareN(e.target.value)}
+                        onKeyDown={(e) => {
+                          if (e.key === "Enter") {
+                            const n = parseFloat(customSquareN);
+                            if (Number.isFinite(n) && n > 0) {
+                              setCustomScale(n * n);
+                              setCustomSquareN("");
+                            }
+                          }
+                        }}
+                        style={{
+                          flex: 1,
+                          padding: "3px 5px",
+                          fontSize: "10px",
+                          fontFamily: "'Courier New', Courier, monospace",
+                          border: "1px solid rgba(74, 120, 102, 0.45)",
+                          borderRadius: "3px",
+                          outline: "none",
+                          backgroundColor: "#FFFFFF",
+                          color: "#1B5E20",
+                        }}
+                      />
+                      <button
+                        onClick={() => {
+                          const n = parseFloat(customSquareN);
+                          if (Number.isFinite(n) && n > 0) {
+                            setCustomScale(n * n);
+                            setCustomSquareN("");
+                          }
+                        }}
+                        style={{
+                          ...buttonStyle,
+                          padding: "3px 8px",
+                          fontSize: "9px",
+                          fontWeight: "bold",
+                          backgroundColor: "#FFFFFF",
+                          borderColor: "rgba(74, 120, 102, 0.45)",
+                          color: "#1E2A24",
+                        }}
+                      >
+                        Set n²
+                      </button>
+                    </div>
+                  )}
+                </div>
+              ))}
+
+              {/* Category 5: Custom ₹/sq Scales */}
+              <div
+                style={{
+                  display: "flex",
+                  flexDirection: "column",
+                  gap: "4px",
+                  borderTop: "1px solid rgba(74, 120, 102, 0.22)",
+                  paddingTop: "6px",
+                }}
+              >
+                <div style={{ fontSize: "8.5px", fontWeight: "bold", color: "#2A4B3E" }}>
+                  5. Custom ₹/sq Scales (Direct Lock)
+                </div>
+                <div style={{ display: "flex", alignItems: "center", gap: "5px" }}>
+                  <span style={{ fontSize: "10px", fontWeight: "bold", color: "#2A4B3E" }}>₹/sq:</span>
+                  <input
+                    type="number"
+                    step="any"
+                    placeholder={pricePerUnit ? String(Number(pricePerUnit.toFixed(4))) : "25"}
+                    value={customScaleInput}
+                    onChange={(e) => setCustomScaleInput(e.target.value)}
+                    onKeyDown={(e) => {
+                      if (e.key === "Enter") {
+                        const val = parseFloat(customScaleInput);
+                        if (Number.isFinite(val) && val > 0) {
+                          setCustomScale(val);
+                          setCustomScaleInput("");
+                        }
+                      }
+                    }}
+                    style={{
+                      flex: 1,
+                      padding: "4px 6px",
+                      fontSize: "11px",
+                      fontFamily: "'Courier New', Courier, monospace",
+                      border: "1px solid rgba(74, 120, 102, 0.45)",
+                      borderRadius: "3px",
+                      outline: "none",
+                      backgroundColor: "#FFFFFF",
+                      color: "#1B5E20",
+                      fontWeight: "bold",
+                    }}
+                    title="Type any positive scale (e.g. 33.3333, 6.25, 3.125, 144) and hit Enter or click Apply to lock"
+                  />
+                  <button
+                    onClick={() => {
                       const val = parseFloat(customScaleInput);
                       if (Number.isFinite(val) && val > 0) {
                         setCustomScale(val);
                         setCustomScaleInput("");
                       }
-                    }
-                  }}
+                    }}
+                    style={{
+                      ...buttonStyle,
+                      padding: "4px 10px",
+                      backgroundColor: "#E8F5E9",
+                      borderColor: "#2E7D32",
+                      color: "#1B5E20",
+                      fontWeight: "bold",
+                      fontSize: "10px",
+                    }}
+                  >
+                    Apply
+                  </button>
+                </div>
+              </div>
+
+              {/* Auto-Fit & Framing Actions (Clean Spacing) */}
+              <div
+                style={{
+                  borderTop: "1px solid rgba(74, 120, 102, 0.22)",
+                  paddingTop: "7px",
+                  display: "flex",
+                  flexDirection: "column",
+                  gap: "6px",
+                }}
+              >
+                <div style={{ fontSize: "9px", fontWeight: "bold", color: "#4A7866" }}>
+                  AUTO-FIT & VIBRATION
+                </div>
+
+                <button
+                  onClick={toggleAutoFitY}
                   style={{
-                    flex: 1,
-                    padding: "4px 6px",
-                    fontSize: "11px",
-                    fontFamily: "'Courier New', Courier, monospace",
-                    border: "1px solid rgba(74, 120, 102, 0.45)",
-                    borderRadius: "3px",
-                    outline: "none",
-                    backgroundColor: "#FFFFFF",
-                    color: "#1B5E20",
-                    fontWeight: "bold",
+                    ...buttonStyle,
+                    width: "100%",
+                    justifyContent: "space-between",
+                    padding: "6px 9px",
+                    backgroundColor: autoFitY ? "#E8F5E9" : "#FFFFFF",
+                    borderColor: autoFitY ? "#2E7D32" : "rgba(74, 120, 102, 0.35)",
+                    color: autoFitY ? "#1B5E20" : "#555",
+                    fontWeight: autoFitY ? "bold" : "normal",
                   }}
-                  title="Type any positive scale (e.g. 33.33, 37.5, 20) and hit Enter or click Apply to lock"
-                />
+                >
+                  <span>✓ Auto-Fit Y (Centered)</span>
+                  <span>{autoFitY ? "ON" : "OFF"}</span>
+                </button>
+
                 <button
                   onClick={() => {
-                    const val = parseFloat(customScaleInput);
-                    if (Number.isFinite(val) && val > 0) {
-                      setCustomScale(val);
-                      setCustomScaleInput("");
-                    }
+                    fitViewportToActiveCandles();
+                    setOpenMenu("NONE");
                   }}
                   style={{
                     ...buttonStyle,
-                    padding: "4px 10px",
-                    backgroundColor: "#E8F5E9",
-                    borderColor: "#2E7D32",
-                    color: "#1B5E20",
-                    fontWeight: "bold",
-                    fontSize: "10px",
+                    width: "100%",
+                    justifyContent: "space-between",
+                    padding: "6px 9px",
+                    backgroundColor: "#FFFFFF",
+                    borderColor: "rgba(74, 120, 102, 0.35)",
+                    color: "#1E2A24",
                   }}
                 >
-                  Apply
+                  <span>🎯 Center Visible Candles Now</span>
+                  <span style={{ fontSize: "9px", opacity: 0.7 }}>Fit</span>
+                </button>
+
+                <button
+                  onClick={() => {
+                    setOpenMenu("NONE");
+                    setIsSutraScaleModalOpen(true);
+                  }}
+                  style={{
+                    ...buttonStyle,
+                    width: "100%",
+                    justifyContent: "space-between",
+                    padding: "6px 9px",
+                    backgroundColor: "#E0F2F1",
+                    borderColor: "#00796B",
+                    color: "#004D40",
+                    fontWeight: "bold",
+                  }}
+                >
+                  <span>⚡ SutraScale Vibration Lock</span>
+                  <span style={{ fontSize: "9px" }}>Open</span>
                 </button>
               </div>
-
-              {/* Quick Gann Harmonic Scale Presets */}
-              <div>
-                <div style={{ fontSize: "8.5px", fontWeight: "bold", color: "#5A6B62", marginBottom: "3px" }}>
-                  QUICK GANN HARMONIC PRESETS:
-                </div>
-                <div style={{ display: "grid", gridTemplateColumns: "repeat(4, 1fr)", gap: "4px" }}>
-                  {[10, 12.5, 20, 25, 33.33, 37.5, 50, 100].map((val) => {
-                    const isCurrent = Math.abs((pricePerUnit || 0) - val) < 0.01;
-                    return (
-                      <button
-                        key={val}
-                        onClick={() => setCustomScale(val)}
-                        style={{
-                          ...buttonStyle,
-                          padding: "3px 2px",
-                          fontSize: "9.5px",
-                          justifyContent: "center",
-                          backgroundColor: isCurrent ? "#FFF8E1" : "#FFFFFF",
-                          borderColor: isCurrent ? "#FFA000" : "rgba(74, 120, 102, 0.35)",
-                          color: isCurrent ? "#B78103" : "#2C3E35",
-                          fontWeight: isCurrent ? "bold" : "normal",
-                        }}
-                      >
-                        ₹{val}
-                      </button>
-                    );
-                  })}
-                </div>
-              </div>
-
-              {/* Auto-Fit Y & Framing Actions */}
-              <div
-                style={{
-                  fontSize: "9.5px",
-                  fontWeight: "bold",
-                  color: "#4A7866",
-                  borderBottom: "1px solid rgba(74, 120, 102, 0.22)",
-                  paddingBottom: "3px",
-                  marginTop: "2px",
-                }}
-              >
-                AUTO-FIT & VIBRATION
-              </div>
-
-              <button
-                onClick={toggleAutoFitY}
-                style={{
-                  ...buttonStyle,
-                  width: "100%",
-                  justifyContent: "space-between",
-                  padding: "5px 8px",
-                  backgroundColor: autoFitY ? "#E8F5E9" : "#FFFFFF",
-                  borderColor: autoFitY ? "#2E7D32" : "rgba(74, 120, 102, 0.35)",
-                  color: autoFitY ? "#1B5E20" : "#555",
-                  fontWeight: autoFitY ? "bold" : "normal",
-                }}
-              >
-                <span>✓ Auto-Fit Y (Centered)</span>
-                <span>{autoFitY ? "ON" : "OFF"}</span>
-              </button>
-
-              <button
-                onClick={() => {
-                  fitViewportToActiveCandles();
-                  setOpenMenu("NONE");
-                }}
-                style={{
-                  ...buttonStyle,
-                  width: "100%",
-                  justifyContent: "space-between",
-                  padding: "5px 8px",
-                  backgroundColor: "#FFFFFF",
-                  borderColor: "rgba(74, 120, 102, 0.35)",
-                  color: "#1E2A24",
-                }}
-              >
-                <span>🎯 Center Visible Candles Now</span>
-                <span style={{ fontSize: "9px", opacity: 0.7 }}>Fit</span>
-              </button>
-
-              <button
-                onClick={() => {
-                  setOpenMenu("NONE");
-                  setIsSutraScaleModalOpen(true);
-                }}
-                style={{
-                  ...buttonStyle,
-                  width: "100%",
-                  justifyContent: "space-between",
-                  padding: "5px 8px",
-                  backgroundColor: "#E0F2F1",
-                  borderColor: "#00796B",
-                  color: "#004D40",
-                  fontWeight: "bold",
-                }}
-              >
-                <span>⚡ SutraScale Vibration Lock</span>
-                <span style={{ fontSize: "9px" }}>Open</span>
-              </button>
 
               {/* Zoom & Camera Reset */}
               <div
                 style={{
-                  fontSize: "9.5px",
-                  fontWeight: "bold",
-                  color: "#4A7866",
-                  borderBottom: "1px solid rgba(74, 120, 102, 0.22)",
-                  paddingBottom: "3px",
-                  marginTop: "2px",
+                  borderTop: "1px solid rgba(74, 120, 102, 0.22)",
+                  paddingTop: "6px",
+                  display: "flex",
+                  flexDirection: "column",
+                  gap: "5px",
                 }}
               >
-                ISOTROPIC ZOOM & ORIGIN
-              </div>
-              <div style={{ display: "grid", gridTemplateColumns: "repeat(4, 1fr)", gap: "4px" }}>
-                <button
-                  onClick={handleZoomIn}
-                  style={{ ...buttonStyle, justifyContent: "center", fontWeight: "bold" }}
-                  title="Zoom In (1:1 Isotropic)"
-                >
-                  + In
-                </button>
-                <button
-                  onClick={handleZoomOut}
-                  style={{ ...buttonStyle, justifyContent: "center", fontWeight: "bold" }}
-                  title="Zoom Out (1:1 Isotropic)"
-                >
-                  − Out
-                </button>
-                <button
-                  onClick={() => setZoom(1.0)}
-                  style={{ ...buttonStyle, justifyContent: "center", fontWeight: "bold" }}
-                  title="Reset Zoom to 100% 1:1"
-                >
-                  1:1
-                </button>
-                <button
-                  onClick={() => {
-                    resetView(window.innerWidth, window.innerHeight);
-                    setOpenMenu("NONE");
-                  }}
-                  style={{ ...buttonStyle, justifyContent: "center" }}
-                  title="Reset View to Fixed Origin (0, 0)"
-                >
-                  Origin
-                </button>
+                <div style={{ fontSize: "9px", fontWeight: "bold", color: "#4A7866" }}>
+                  ISOTROPIC ZOOM & ORIGIN
+                </div>
+                <div style={{ display: "grid", gridTemplateColumns: "repeat(4, 1fr)", gap: "4px" }}>
+                  <button
+                    onClick={handleZoomIn}
+                    style={{ ...buttonStyle, justifyContent: "center", fontWeight: "bold" }}
+                    title="Zoom In (1:1 Isotropic)"
+                  >
+                    + In
+                  </button>
+                  <button
+                    onClick={handleZoomOut}
+                    style={{ ...buttonStyle, justifyContent: "center", fontWeight: "bold" }}
+                    title="Zoom Out (1:1 Isotropic)"
+                  >
+                    − Out
+                  </button>
+                  <button
+                    onClick={() => setZoom(1.0)}
+                    style={{ ...buttonStyle, justifyContent: "center", fontWeight: "bold" }}
+                    title="Reset Zoom to 100% 1:1"
+                  >
+                    1:1
+                  </button>
+                  <button
+                    onClick={() => {
+                      resetView(window.innerWidth, window.innerHeight);
+                      setOpenMenu("NONE");
+                    }}
+                    style={{ ...buttonStyle, justifyContent: "center" }}
+                    title="Reset View to Fixed Origin (0, 0)"
+                  >
+                    Origin
+                  </button>
+                </div>
               </div>
             </div>
           )}

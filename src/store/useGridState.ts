@@ -471,7 +471,8 @@ export const useGridState = create<GridState>((set, get) => ({
 
   setCustomScale: (scale: number) => {
     if (!Number.isFinite(scale) || scale <= 0) return;
-    const clampedScale = Math.min(10000, Math.max(0.01, Math.round(scale * 100) / 100));
+    // Preserve up to 4 decimals so 1/32 (3.125), 1/16 (6.25), 1/3 (33.3333), and 2/3 (66.6667) stay exact
+    const clampedScale = Math.min(10000, Math.max(0.01, Math.round(scale * 10000) / 10000));
     const { visibleHighestPrice, visibleLowestPrice } = get();
     const centerPrice = Number.isFinite(visibleHighestPrice) && visibleHighestPrice > 0
       ? (visibleHighestPrice + (visibleLowestPrice || 0)) / 2
