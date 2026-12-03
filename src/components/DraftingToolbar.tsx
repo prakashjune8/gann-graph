@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from "react";
+import React, { useState, useEffect, useRef } from "react";
 import { useGridState } from "../store/useGridState";
 import { ChartDisplayMode } from "../types/gann";
 import { useActiveModuleTools } from "../ModuleRegistry";
@@ -71,9 +71,50 @@ export const DraftingToolbar: React.FC<DraftingToolbarProps> = ({
   const [highestPriceInput, setHighestPriceInput] = useState("");
   const [customScaleInput, setCustomScaleInput] = useState("");
   const [isSutraScaleModalOpen, setIsSutraScaleModalOpen] = useState(false);
+  const [openMenu, setOpenMenu] = useState<"NONE" | "TOOLS" | "OVERLAYS">("NONE");
+  const menuContainerRef = useRef<HTMLDivElement | null>(null);
 
-  // Dynamic Modular Plugin Tools (Feature-Sliced Architecture)
+  // Close Tools / Overlays dropdown on outside click or Escape
+  useEffect(() => {
+    if (openMenu === "NONE") return;
+    const handleOutsideClick = (e: MouseEvent) => {
+      if (menuContainerRef.current && !menuContainerRef.current.contains(e.target as Node)) {
+        setOpenMenu("NONE");
+      }
+    };
+    const handleEsc = (e: KeyboardEvent) => {
+      if (e.key === "Escape") setOpenMenu("NONE");
+    };
+    document.addEventListener("mousedown", handleOutsideClick);
+    window.addEventListener("keydown", handleEsc);
+    return () => {
+      document.removeEventListener("mousedown", handleOutsideClick);
+      window.removeEventListener("keydown", handleEsc);
+    };
+  }, [openMenu]);
+
+  // Dynamic Modular Plugin Tools partitioned cleanly into Overlays vs Tools
   const moduleTools = useActiveModuleTools();
+  const OVERLAY_TOOL_IDS = new Set([
+    "toggle-genesis-nodes",
+    "toggle-gann-swings-v2",
+    "toggle-gann-octaves",
+  ]);
+  const HIDDEN_DUPLICATE_TOOL_IDS = new Set([
+    "trigger-sutrascale-verifier",
+    "tool-toggle-timeframe",
+  ]);
+  const overlayModuleTools = moduleTools.filter((t) => OVERLAY_TOOL_IDS.has(t.id));
+  const actionModuleTools = moduleTools.filter(
+    (t) => !OVERLAY_TOOL_IDS.has(t.id) && !HIDDEN_DUPLICATE_TOOL_IDS.has(t.id)
+  );
+
+  // Count active visual overlays for quick badge readout
+  const activeOverlayCount =
+    (showPatterns ? 1 : 0) +
+    (showVolumeBars ? 1 : 0) +
+    (showGannRay ? 1 : 0) +
+    overlayModuleTools.filter((t) => (t.isActive ? t.isActive(GridBridge) : false)).length;
 
   const [coordinatorState, setCoordinatorState] = useState(DataDisplayCoordinator.getState());
 
@@ -261,218 +302,485 @@ export const DraftingToolbar: React.FC<DraftingToolbarProps> = ({
 
       <div style={dividerStyle} />
 
-      {/* Mode Selector Buttons */}
-      <div style={{ display: "flex", alignItems: "center", gap: "4px" }}>
-        {modes.map((m) => {
-          const isActive = chartMode === m.id;
-          return (
-            <button
-              key={m.id}
-              onClick={() => setChartMode(m.id)}
+      {/* SEPARATE DEDICATED SECTIONS: [🛠 Tools ▾] & [🗂 Overlays ▾] for Easy Calling */}
+      <div
+        ref={menuContainerRef}
+        style={{ position: "relative", display: "flex", alignItems: "center", gap: "6px" }}
+      >
+        {/* 1. DEDICATED TOOLS SECTION */}
+        <div style={{ position: "relative" }}>
+          <button
+            onClick={() => {
+              setIsSeedModalOpen(false);
+              setOpenMenu((prev) => (prev === "TOOLS" ? "NONE" : "TOOLS"));
+            }}
+            style={{
+              ...buttonStyle,
+              padding: "4px 10px",
+              backgroundColor:
+                isAngleDrawMode || activeSeedTool !== "NONE"
+                  ? "#FEE2E2"
+                  : openMenu === "TOOLS"
+                  ? "#E8F5E9"
+                  : "#FFFFFF",
+              borderColor:
+                isAngleDrawMode || activeSeedTool !== "NONE"
+                  ? "#DC2626"
+                  : openMenu === "TOOLS"
+                  ? "#2E7D32"
+                  : "rgba(74, 120, 102, 0.55)",
+              color:
+                isAngleDrawMode || activeSeedTool !== "NONE"
+                  ? "#991B1B"
+                  : "#1B5E20",
+              fontWeight: "bold",
+            }}
+            title="Open Tools Menu: Gann Angles (8*1–1*8), SutraScale Verifier, Manual Seeds, Crosshair & Scaler"
+          >
+            🛠 Tools
+            {customAnglesCount > 0 ? ` (${customAnglesCount})` : ""}
+            {isAngleDrawMode ? " ●" : ""} ▾
+          </button>
+
+          {openMenu === "TOOLS" && (
+            <div
               style={{
-                ...buttonStyle,
-                backgroundColor: isActive ? "#2E7D32" : "#FFFFFF",
-                color: isActive ? "#FFFFFF" : "#2C3E35",
-                fontWeight: isActive ? "bold" : "normal",
-                borderColor: isActive ? "#1B5E20" : "rgba(74, 120, 102, 0.40)",
+                position: "absolute",
+                top: "100%",
+                left: 0,
+                marginTop: "6px",
+                width: "260px",
+                backgroundColor: "#FAF9F5",
+                border: "1.5px solid #2E7D32",
+                borderRadius: "6px",
+                padding: "8px",
+                boxShadow: "0 8px 24px rgba(30, 42, 36, 0.20)",
+                zIndex: 1000,
+                display: "flex",
+                flexDirection: "column",
+                gap: "5px",
+                fontFamily: "'Courier New', Courier, monospace",
               }}
-              title={`Switch display to ${m.label}`}
             >
-              <span style={{ marginRight: 4 }}>{m.icon}</span>
-              {m.label}
-            </button>
-          );
-        })}
-      </div>
+              <div
+                style={{
+                  fontSize: "9.5px",
+                  fontWeight: "bold",
+                  color: "#4A7866",
+                  borderBottom: "1px solid rgba(74, 120, 102, 0.22)",
+                  paddingBottom: "4px",
+                  marginBottom: "2px",
+                }}
+              >
+                DRAWING & ANCHOR TOOLS
+              </div>
 
-      <div style={dividerStyle} />
+              {/* Gann Angles 8*1 - 1*8 */}
+              <button
+                onClick={() => {
+                  setAnglePanelOpen(!isAnglePanelOpen);
+                  setOpenMenu("NONE");
+                }}
+                style={{
+                  ...buttonStyle,
+                  width: "100%",
+                  justifyContent: "space-between",
+                  padding: "6px 8px",
+                  backgroundColor: isAngleDrawMode ? "#FEE2E2" : isAnglePanelOpen ? "#E8F5E9" : "#FFFFFF",
+                  borderColor: isAngleDrawMode ? "#DC2626" : isAnglePanelOpen ? "#2E7D32" : "rgba(74, 120, 102, 0.35)",
+                  color: isAngleDrawMode ? "#991B1B" : "#1E2A24",
+                  fontWeight: "bold",
+                }}
+              >
+                <span>📐 Gann Angles (8*1 – 1*8)</span>
+                <span style={{ fontSize: "9.5px", opacity: 0.85 }}>
+                  {isAngleDrawMode ? "DRAWING" : customAnglesCount > 0 ? `${customAnglesCount} drawn` : isAnglePanelOpen ? "Open" : "Off"}
+                </span>
+              </button>
 
-      {/* Pattern & Volume Feature Toggles */}
-      <div style={{ display: "flex", alignItems: "center", gap: "5px" }}>
-        <button
-          onClick={() => setShowPatterns(!showPatterns)}
-          style={{
-            ...buttonStyle,
-            backgroundColor: showPatterns ? "#E8F5E9" : "transparent",
-            borderColor: showPatterns ? "#2E7D32" : "rgba(74, 120, 102, 0.40)",
-            color: showPatterns ? "#1B5E20" : "#555",
-            fontWeight: showPatterns ? "bold" : "normal",
-          }}
-          title="Detect and highlight Candlestick Patterns (Hammer, Engulfing, Doji, Marubozu, etc.)"
-        >
-          {showPatterns ? "✓ Patterns (Hammer, Doji...)" : "Patterns"}
-        </button>
+              {/* Manual Seeds */}
+              <button
+                onClick={() => {
+                  setOpenMenu("NONE");
+                  setIsSeedModalOpen(true);
+                }}
+                style={{
+                  ...buttonStyle,
+                  width: "100%",
+                  justifyContent: "space-between",
+                  padding: "6px 8px",
+                  backgroundColor: activeSeedTool !== "NONE" ? "#FFF8E1" : lowestSeed || highestSeed ? "#E8F5E9" : "#FFFFFF",
+                  borderColor: activeSeedTool !== "NONE" ? "#FFA000" : lowestSeed || highestSeed ? "#2E7D32" : "rgba(74, 120, 102, 0.35)",
+                  color: activeSeedTool !== "NONE" ? "#B78103" : "#1E2A24",
+                  fontWeight: "bold",
+                }}
+              >
+                <span>🌱 Manual Seeds (Time + Price)</span>
+                <span style={{ fontSize: "9.5px", opacity: 0.85 }}>
+                  {activeSeedTool !== "NONE"
+                    ? "Picking..."
+                    : lowestSeed || highestSeed
+                    ? [lowestSeed ? "L" : "", highestSeed ? "H" : ""].filter(Boolean).join("+")
+                    : "None"}
+                </span>
+              </button>
 
-        <button
-          onClick={() => setShowVolumeBars(!showVolumeBars)}
-          style={{
-            ...buttonStyle,
-            backgroundColor: showVolumeBars ? "#E8F5E9" : "transparent",
-            borderColor: showVolumeBars ? "#2E7D32" : "rgba(74, 120, 102, 0.40)",
-            color: showVolumeBars ? "#1B5E20" : "#555",
-          }}
-          title="Toggle Volume Bar Histogram"
-        >
-          {showVolumeBars ? "✓ Volume Bar" : "Volume Bar"}
-        </button>
+              {/* Precision Crosshair */}
+              <button
+                onClick={() => toggleCrosshair()}
+                style={{
+                  ...buttonStyle,
+                  width: "100%",
+                  justifyContent: "space-between",
+                  padding: "6px 8px",
+                  backgroundColor: showCrosshair ? "#E0F2F1" : "#FFFFFF",
+                  borderColor: showCrosshair ? "#00796B" : "rgba(74, 120, 102, 0.35)",
+                  color: showCrosshair ? "#004D40" : "#555",
+                  fontWeight: showCrosshair ? "bold" : "normal",
+                }}
+              >
+                <span>🎯 Precision Crosshair</span>
+                <span style={{ fontSize: "9.5px" }}>{showCrosshair ? "ON" : "OFF"}</span>
+              </button>
 
-        <button
-          onClick={() => setShowGannRay(!showGannRay)}
-          style={{
-            ...buttonStyle,
-            backgroundColor: showGannRay ? "#FBE9E7" : "transparent",
-            borderColor: showGannRay ? "#D84315" : "rgba(74, 120, 102, 0.40)",
-            color: showGannRay ? "#BF360C" : "#555",
-          }}
-          title="Toggle 1x1 45° True Diagonal Gann Ray"
-        >
-          {showGannRay ? "✓ 1x1 45° Ray" : "1x1 45° Ray"}
-        </button>
+              <div
+                style={{
+                  fontSize: "9.5px",
+                  fontWeight: "bold",
+                  color: "#4A7866",
+                  borderBottom: "1px solid rgba(74, 120, 102, 0.22)",
+                  paddingBottom: "4px",
+                  marginTop: "4px",
+                  marginBottom: "2px",
+                }}
+              >
+                SUTRASCALE & ANALYSIS TOOLS
+              </div>
 
-        <button
-          onClick={toggleCrosshair}
-          style={{
-            ...buttonStyle,
-            backgroundColor: showCrosshair ? "#E0F2F1" : "transparent",
-            borderColor: showCrosshair ? "#00796B" : "rgba(74, 120, 102, 0.40)",
-            color: showCrosshair ? "#004D40" : "#555",
-            fontWeight: showCrosshair ? "bold" : "normal",
-          }}
-          title="Toggle Full-Screen Rigid Snapping Precision Crosshair (Step 2)"
-        >
-          {showCrosshair ? "🎯 Crosshair" : "🎯 Off"}
-        </button>
-      </div>
+              {/* SutraScale Vibration Verifier */}
+              <button
+                onClick={() => {
+                  setOpenMenu("NONE");
+                  setIsSutraScaleModalOpen(true);
+                }}
+                style={{
+                  ...buttonStyle,
+                  width: "100%",
+                  justifyContent: "space-between",
+                  padding: "6px 8px",
+                  backgroundColor: scaleLockMode === "VIBRATION_LOCKED" ? "#E0F2F1" : "#E8F5E9",
+                  borderColor: scaleLockMode === "VIBRATION_LOCKED" ? "#00796B" : "#2E7D32",
+                  color: scaleLockMode === "VIBRATION_LOCKED" ? "#004D40" : "#1B5E20",
+                  fontWeight: "bold",
+                }}
+              >
+                <span>⚡ SutraScale Verifier</span>
+                <span style={{ fontSize: "9.5px" }}>
+                  {scaleLockMode === "VIBRATION_LOCKED" ? "LOCKED" : "Open"}
+                </span>
+              </button>
 
-      {/* Dynamic Modular Plugins Tools (Feature-Sliced Plugin Architecture) */}
-      {moduleTools.length > 0 && (
-        <>
-          <div style={dividerStyle} />
-          <div style={{ display: "flex", alignItems: "center", gap: "5px" }}>
-            {moduleTools.map((tool) => {
-              const isActive = tool.isActive ? tool.isActive(GridBridge) : false;
-              return (
+              {/* Dynamic Action Plugin Tools (e.g., Auto-Fit Slice, Load Vault NIFTY) */}
+              {actionModuleTools.map((tool) => {
+                const isActive = tool.isActive ? tool.isActive(GridBridge) : false;
+                return (
+                  <button
+                    key={`${tool.moduleId}-${tool.id}`}
+                    onClick={() => {
+                      tool.onClick(GridBridge);
+                      setOpenMenu("NONE");
+                    }}
+                    style={{
+                      ...buttonStyle,
+                      width: "100%",
+                      justifyContent: "space-between",
+                      padding: "6px 8px",
+                      backgroundColor: isActive ? "#E8F5E9" : "#FFFFFF",
+                      borderColor: isActive ? "#2E7D32" : "rgba(74, 120, 102, 0.35)",
+                      color: isActive ? "#1B5E20" : "#2C3E35",
+                      fontWeight: isActive ? "bold" : "normal",
+                    }}
+                    title={tool.title || tool.label}
+                  >
+                    <span>
+                      {tool.icon && <span style={{ marginRight: 5 }}>{tool.icon}</span>}
+                      {tool.label}
+                    </span>
+                    <span style={{ fontSize: "9px", opacity: 0.7 }}>Run</span>
+                  </button>
+                );
+              })}
+            </div>
+          )}
+        </div>
+
+        {/* 2. DEDICATED OVERLAYS SECTION */}
+        <div style={{ position: "relative" }}>
+          <button
+            onClick={() => {
+              setIsSeedModalOpen(false);
+              setOpenMenu((prev) => (prev === "OVERLAYS" ? "NONE" : "OVERLAYS"));
+            }}
+            style={{
+              ...buttonStyle,
+              padding: "4px 10px",
+              backgroundColor: openMenu === "OVERLAYS" ? "#E8F5E9" : "#FFFFFF",
+              borderColor: openMenu === "OVERLAYS" ? "#2E7D32" : "rgba(74, 120, 102, 0.55)",
+              color: "#1B5E20",
+              fontWeight: "bold",
+            }}
+            title="Open Overlays Menu: Chart Mode, Patterns, Volume, 1x1 Ray, Genesis Nodes, 3-Day Swings, Octave Levels & Axis Rulers"
+          >
+            🗂 Overlays ({activeOverlayCount}) ▾
+          </button>
+
+          {openMenu === "OVERLAYS" && (
+            <div
+              style={{
+                position: "absolute",
+                top: "100%",
+                left: 0,
+                marginTop: "6px",
+                width: "286px",
+                backgroundColor: "#FAF9F5",
+                border: "1.5px solid #2E7D32",
+                borderRadius: "6px",
+                padding: "8px",
+                boxShadow: "0 8px 24px rgba(30, 42, 36, 0.20)",
+                zIndex: 1000,
+                display: "flex",
+                flexDirection: "column",
+                gap: "6px",
+                fontFamily: "'Courier New', Courier, monospace",
+              }}
+            >
+              {/* Sub-group A: Chart Display Style */}
+              <div
+                style={{
+                  fontSize: "9.5px",
+                  fontWeight: "bold",
+                  color: "#4A7866",
+                  borderBottom: "1px solid rgba(74, 120, 102, 0.22)",
+                  paddingBottom: "3px",
+                }}
+              >
+                CHART DISPLAY MODE
+              </div>
+              <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: "4px" }}>
+                {modes.map((m) => {
+                  const isActive = chartMode === m.id;
+                  return (
+                    <button
+                      key={m.id}
+                      onClick={() => setChartMode(m.id)}
+                      style={{
+                        ...buttonStyle,
+                        padding: "4px 6px",
+                        fontSize: "9.5px",
+                        justifyContent: "flex-start",
+                        backgroundColor: isActive ? "#2E7D32" : "#FFFFFF",
+                        color: isActive ? "#FFFFFF" : "#2C3E35",
+                        fontWeight: isActive ? "bold" : "normal",
+                        borderColor: isActive ? "#1B5E20" : "rgba(74, 120, 102, 0.35)",
+                      }}
+                    >
+                      <span style={{ marginRight: 4 }}>{m.icon}</span>
+                      {m.id === "HYBRID_CANDLE_SWING" ? "Hybrid" : m.label}
+                    </button>
+                  );
+                })}
+              </div>
+
+              {/* Sub-group B: Visual Price & Gann Overlays */}
+              <div
+                style={{
+                  fontSize: "9.5px",
+                  fontWeight: "bold",
+                  color: "#4A7866",
+                  borderBottom: "1px solid rgba(74, 120, 102, 0.22)",
+                  paddingBottom: "3px",
+                  marginTop: "2px",
+                }}
+              >
+                GANN & CHART OVERLAYS
+              </div>
+
+              <button
+                onClick={() => setShowPatterns(!showPatterns)}
+                style={{
+                  ...buttonStyle,
+                  width: "100%",
+                  justifyContent: "space-between",
+                  padding: "5px 8px",
+                  backgroundColor: showPatterns ? "#E8F5E9" : "#FFFFFF",
+                  borderColor: showPatterns ? "#2E7D32" : "rgba(74, 120, 102, 0.35)",
+                  color: showPatterns ? "#1B5E20" : "#555",
+                  fontWeight: showPatterns ? "bold" : "normal",
+                }}
+              >
+                <span>🕯️ Candlestick Patterns</span>
+                <span>{showPatterns ? "✓ ON" : "OFF"}</span>
+              </button>
+
+              <button
+                onClick={() => setShowVolumeBars(!showVolumeBars)}
+                style={{
+                  ...buttonStyle,
+                  width: "100%",
+                  justifyContent: "space-between",
+                  padding: "5px 8px",
+                  backgroundColor: showVolumeBars ? "#E8F5E9" : "#FFFFFF",
+                  borderColor: showVolumeBars ? "#2E7D32" : "rgba(74, 120, 102, 0.35)",
+                  color: showVolumeBars ? "#1B5E20" : "#555",
+                  fontWeight: showVolumeBars ? "bold" : "normal",
+                }}
+              >
+                <span>📊 Volume Histogram</span>
+                <span>{showVolumeBars ? "✓ ON" : "OFF"}</span>
+              </button>
+
+              <button
+                onClick={() => setShowGannRay(!showGannRay)}
+                style={{
+                  ...buttonStyle,
+                  width: "100%",
+                  justifyContent: "space-between",
+                  padding: "5px 8px",
+                  backgroundColor: showGannRay ? "#FBE9E7" : "#FFFFFF",
+                  borderColor: showGannRay ? "#D84315" : "rgba(74, 120, 102, 0.35)",
+                  color: showGannRay ? "#BF360C" : "#555",
+                  fontWeight: showGannRay ? "bold" : "normal",
+                }}
+              >
+                <span>📏 Origin 1×1 (45°) Ray</span>
+                <span>{showGannRay ? "✓ ON" : "OFF"}</span>
+              </button>
+
+              {/* Modular Gann Visual Overlays (Genesis Nodes, 3-Day Swings, Octave Levels) */}
+              {overlayModuleTools.map((tool) => {
+                const isActive = tool.isActive ? tool.isActive(GridBridge) : false;
+                return (
+                  <button
+                    key={`${tool.moduleId}-${tool.id}`}
+                    onClick={() => tool.onClick(GridBridge)}
+                    style={{
+                      ...buttonStyle,
+                      width: "100%",
+                      justifyContent: "space-between",
+                      padding: "5px 8px",
+                      backgroundColor: isActive ? "#E8F5E9" : "#FFFFFF",
+                      borderColor: isActive ? "#2E7D32" : "rgba(74, 120, 102, 0.35)",
+                      color: isActive ? "#1B5E20" : "#555",
+                      fontWeight: isActive ? "bold" : "normal",
+                    }}
+                    title={tool.title || tool.label}
+                  >
+                    <span>
+                      {tool.icon && <span style={{ marginRight: 5 }}>{tool.icon}</span>}
+                      {tool.label}
+                    </span>
+                    <span>{isActive ? "✓ ON" : "OFF"}</span>
+                  </button>
+                );
+              })}
+
+              {/* Sub-group C: Four-Sided Axis Rulers */}
+              <div
+                style={{
+                  fontSize: "9.5px",
+                  fontWeight: "bold",
+                  color: "#4A7866",
+                  borderBottom: "1px solid rgba(74, 120, 102, 0.22)",
+                  paddingBottom: "3px",
+                  marginTop: "2px",
+                }}
+              >
+                AXIS RULERS
+              </div>
+              <div style={{ display: "grid", gridTemplateColumns: "repeat(4, 1fr)", gap: "4px" }}>
                 <button
-                  key={`${tool.moduleId}-${tool.id}`}
-                  onClick={() => tool.onClick(GridBridge)}
+                  onClick={toggleTopAxis}
                   style={{
                     ...buttonStyle,
-                    backgroundColor: isActive ? "#E8F5E9" : "transparent",
-                    borderColor: isActive ? "#2E7D32" : "rgba(74, 120, 102, 0.40)",
-                    color: isActive ? "#1B5E20" : "#2C3E35",
-                    fontWeight: isActive ? "bold" : "normal",
+                    padding: "4px 4px",
+                    fontSize: "9.5px",
+                    justifyContent: "center",
+                    backgroundColor: showTopAxis ? "#E8F5E9" : "#FFFFFF",
+                    borderColor: showTopAxis ? "#2E7D32" : "rgba(74, 120, 102, 0.35)",
+                    color: showTopAxis ? "#1B5E20" : "#777",
+                    fontWeight: showTopAxis ? "bold" : "normal",
                   }}
-                  title={tool.title || tool.label}
                 >
-                  {tool.icon && <span style={{ marginRight: 4 }}>{tool.icon}</span>}
-                  {tool.label}
+                  Top
                 </button>
-              );
-            })}
-          </div>
-        </>
-      )}
+                <button
+                  onClick={toggleBottomAxis}
+                  style={{
+                    ...buttonStyle,
+                    padding: "4px 4px",
+                    fontSize: "9.5px",
+                    justifyContent: "center",
+                    backgroundColor: showBottomAxis ? "#E8F5E9" : "#FFFFFF",
+                    borderColor: showBottomAxis ? "#2E7D32" : "rgba(74, 120, 102, 0.35)",
+                    color: showBottomAxis ? "#1B5E20" : "#777",
+                    fontWeight: showBottomAxis ? "bold" : "normal",
+                  }}
+                >
+                  Btm
+                </button>
+                <button
+                  onClick={toggleLeftAxis}
+                  style={{
+                    ...buttonStyle,
+                    padding: "4px 4px",
+                    fontSize: "9.5px",
+                    justifyContent: "center",
+                    backgroundColor: showLeftAxis ? "#E8F5E9" : "#FFFFFF",
+                    borderColor: showLeftAxis ? "#2E7D32" : "rgba(74, 120, 102, 0.35)",
+                    color: showLeftAxis ? "#1B5E20" : "#777",
+                    fontWeight: showLeftAxis ? "bold" : "normal",
+                  }}
+                >
+                  Left
+                </button>
+                <button
+                  onClick={toggleRightAxis}
+                  style={{
+                    ...buttonStyle,
+                    padding: "4px 4px",
+                    fontSize: "9.5px",
+                    justifyContent: "center",
+                    backgroundColor: showRightAxis ? "#E8F5E9" : "#FFFFFF",
+                    borderColor: showRightAxis ? "#2E7D32" : "rgba(74, 120, 102, 0.35)",
+                    color: showRightAxis ? "#1B5E20" : "#777",
+                    fontWeight: showRightAxis ? "bold" : "normal",
+                  }}
+                >
+                  Right
+                </button>
+              </div>
+              <button
+                onClick={toggleAxisTransparency}
+                style={{
+                  ...buttonStyle,
+                  width: "100%",
+                  justifyContent: "space-between",
+                  padding: "4px 8px",
+                  fontSize: "9.5px",
+                  backgroundColor: isAxisTransparent ? "#E8F5E9" : "#FFFFFF",
+                  borderColor: isAxisTransparent ? "#2E7D32" : "rgba(74, 120, 102, 0.35)",
+                  color: isAxisTransparent ? "#1B5E20" : "#555",
+                  fontWeight: isAxisTransparent ? "bold" : "normal",
+                }}
+              >
+                <span>{isAxisTransparent ? "🌓 Transparent Axes" : "🌔 Solid Axes"}</span>
+                <span>Toggle</span>
+              </button>
+            </div>
+          )}
+        </div>
 
-      <div style={dividerStyle} />
-
-      {/* Four-Sided Axis Track Toggles (Step 1.5) */}
-      <div style={{ display: "flex", alignItems: "center", gap: "3px" }}>
-        <button
-          onClick={toggleTopAxis}
-          style={{
-            ...buttonStyle,
-            padding: "4px 6px",
-            backgroundColor: showTopAxis ? "#E8F5E9" : "transparent",
-            borderColor: showTopAxis ? "#2E7D32" : "rgba(74, 120, 102, 0.40)",
-            color: showTopAxis ? "#1B5E20" : "#777",
-            fontWeight: showTopAxis ? "bold" : "normal",
-          }}
-          title="Toggle Top Time Axis Track"
-        >
-          {showTopAxis ? "🔲 Top" : "◻ Top"}
-        </button>
-
-        <button
-          onClick={toggleBottomAxis}
-          style={{
-            ...buttonStyle,
-            padding: "4px 6px",
-            backgroundColor: showBottomAxis ? "#E8F5E9" : "transparent",
-            borderColor: showBottomAxis ? "#2E7D32" : "rgba(74, 120, 102, 0.40)",
-            color: showBottomAxis ? "#1B5E20" : "#777",
-            fontWeight: showBottomAxis ? "bold" : "normal",
-          }}
-          title="Toggle Bottom Time Axis Track"
-        >
-          {showBottomAxis ? "🔲 Btm" : "◻ Btm"}
-        </button>
-
-        <button
-          onClick={toggleLeftAxis}
-          style={{
-            ...buttonStyle,
-            padding: "4px 6px",
-            backgroundColor: showLeftAxis ? "#E8F5E9" : "transparent",
-            borderColor: showLeftAxis ? "#2E7D32" : "rgba(74, 120, 102, 0.40)",
-            color: showLeftAxis ? "#1B5E20" : "#777",
-            fontWeight: showLeftAxis ? "bold" : "normal",
-          }}
-          title="Toggle Left Price Axis Track"
-        >
-          {showLeftAxis ? "🔲 Left" : "◻ Left"}
-        </button>
-
-        <button
-          onClick={toggleRightAxis}
-          style={{
-            ...buttonStyle,
-            padding: "4px 6px",
-            backgroundColor: showRightAxis ? "#E8F5E9" : "transparent",
-            borderColor: showRightAxis ? "#2E7D32" : "rgba(74, 120, 102, 0.40)",
-            color: showRightAxis ? "#1B5E20" : "#777",
-            fontWeight: showRightAxis ? "bold" : "normal",
-          }}
-          title="Toggle Right Price Axis Track"
-        >
-          {showRightAxis ? "🔲 Right" : "◻ Right"}
-        </button>
-
-        <button
-          onClick={toggleAxisTransparency}
-          style={{
-            ...buttonStyle,
-            padding: "4px 8px",
-            backgroundColor: isAxisTransparent ? "#E8F5E9" : "transparent",
-            borderColor: isAxisTransparent ? "#2E7D32" : "rgba(74, 120, 102, 0.40)",
-            color: isAxisTransparent ? "#1B5E20" : "#555",
-            fontWeight: isAxisTransparent ? "bold" : "normal",
-          }}
-          title="Toggle Axis Background Transparency (Solid #F7F6F0 vs Semi-Transparent rgba(247, 246, 240, 0.75))"
-        >
-          {isAxisTransparent ? "🌓 Transparent Axes" : "🌔 Solid Axes"}
-        </button>
-      </div>
-
-      <div style={dividerStyle} />
-
-      {/* Manual Seed Controls (Time + Price) */}
-      <div style={{ position: "relative", display: "flex", alignItems: "center" }}>
-        <button
-          onClick={() => setIsSeedModalOpen((prev) => !prev)}
-          style={{
-            ...buttonStyle,
-            backgroundColor: activeSeedTool !== "NONE" ? "#FFF8E1" : (lowestSeed || highestSeed) ? "#E8F5E9" : "transparent",
-            borderColor: activeSeedTool !== "NONE" ? "#FFA000" : (lowestSeed || highestSeed) ? "#2E7D32" : "rgba(74, 120, 102, 0.40)",
-            color: activeSeedTool !== "NONE" ? "#B78103" : (lowestSeed || highestSeed) ? "#1B5E20" : "#333",
-            fontWeight: (lowestSeed || highestSeed || activeSeedTool !== "NONE") ? "bold" : "normal",
-          }}
-          title="Manual Lowest & Highest Seed Configuration (Time + Price)"
-        >
-          {activeSeedTool !== "NONE"
-            ? "🎯 Picking..."
-            : `🌱 Seeds ${lowestSeed || highestSeed ? `(${[lowestSeed ? "L" : "", highestSeed ? "H" : ""].filter(Boolean).join("+")})` : ""}`}
-        </button>
-
+        {/* Manual Seed Configuration Popover (opened from 🛠 Tools -> 🌱 Manual Seeds) */}
         {isSeedModalOpen && (
           <div
             style={{
@@ -885,21 +1193,6 @@ export const DraftingToolbar: React.FC<DraftingToolbarProps> = ({
           {autoFitY ? "✓ Auto-Fit Y" : "Auto-Fit Y"}
         </button>
 
-        {/* Individual Custom Gann Angles (1*1 to 1*8) Drawer Toggle */}
-        <button
-          onClick={() => setAnglePanelOpen(!isAnglePanelOpen)}
-          style={{
-            ...buttonStyle,
-            backgroundColor: isAngleDrawMode ? "#FEE2E2" : isAnglePanelOpen ? "#E8F5E9" : "transparent",
-            borderColor: isAngleDrawMode ? "#DC2626" : isAnglePanelOpen ? "#2E7D32" : "rgba(74, 120, 102, 0.40)",
-            color: isAngleDrawMode ? "#991B1B" : isAnglePanelOpen ? "#1B5E20" : "#2C2C2C",
-            fontWeight: isAnglePanelOpen || isAngleDrawMode ? "bold" : "normal",
-          }}
-          title="Open Individual Custom Gann Angle Drawing Panel (All 15 Angles: 8*1..2*1 Steep, 1*1 Balance, 1*2..1*8 Slow + Custom P*T)"
-        >
-          📐 Angles{customAnglesCount > 0 ? ` (${customAnglesCount})` : ""}
-        </button>
-
         {/* Customized Scale Input (Locks scale against unwanted auto-fit overwrites) */}
         <div style={{ display: "flex", alignItems: "center", gap: "3px", marginLeft: "2px" }}>
           <span style={{ fontSize: "10px", color: "rgba(74, 120, 102, 0.9)", fontWeight: "bold" }}>₹/sq:</span>
@@ -954,21 +1247,6 @@ export const DraftingToolbar: React.FC<DraftingToolbarProps> = ({
             Apply
           </button>
         </div>
-
-        {/* Dedicated SutraScale Vibration Verifier Button */}
-        <button
-          onClick={() => setIsSutraScaleModalOpen(true)}
-          style={{
-            ...buttonStyle,
-            backgroundColor: scaleLockMode === "VIBRATION_LOCKED" ? "#E0F2F1" : "#E8F5E9",
-            borderColor: scaleLockMode === "VIBRATION_LOCKED" ? "#00796B" : "#2E7D32",
-            color: scaleLockMode === "VIBRATION_LOCKED" ? "#004D40" : "#1B5E20",
-            fontWeight: "bold",
-          }}
-          title="Open SutraScale Vibration Verifier (0.5% Wick Collision & Geometric R² Harmonic Sweep)"
-        >
-          ⚡ SutraScale
-        </button>
       </div>
 
       <div style={dividerStyle} />
