@@ -61,6 +61,7 @@ export const DraftingToolbar: React.FC<DraftingToolbarProps> = ({
   const customScaleLocked = useGridState((s) => s.customScaleLocked);
   const scaleLockMode = useGridState((s) => s.scaleLockMode);
   const setCustomScale = useGridState((s) => s.setCustomScale);
+  const fitViewportToActiveCandles = useGridState((s) => s.fitViewportToActiveCandles);
   const isAnglePanelOpen = useGridState((s) => s.isAnglePanelOpen);
   const setAnglePanelOpen = useGridState((s) => s.setAnglePanelOpen);
   const isAngleDrawMode = useGridState((s) => s.isAngleDrawMode);
@@ -73,7 +74,7 @@ export const DraftingToolbar: React.FC<DraftingToolbarProps> = ({
   const [highestPriceInput, setHighestPriceInput] = useState("");
   const [customScaleInput, setCustomScaleInput] = useState("");
   const [isSutraScaleModalOpen, setIsSutraScaleModalOpen] = useState(false);
-  const [openMenu, setOpenMenu] = useState<"NONE" | "TOOLS" | "OVERLAYS">("NONE");
+  const [openMenu, setOpenMenu] = useState<"NONE" | "TOOLS" | "OVERLAYS" | "SCALING">("NONE");
   const menuContainerRef = useRef<HTMLDivElement | null>(null);
 
   // Close Tools / Overlays dropdown on outside click or Escape
@@ -784,6 +785,311 @@ export const DraftingToolbar: React.FC<DraftingToolbarProps> = ({
           )}
         </div>
 
+        {/* 3. DEDICATED SCALING & VIEWPORT SECTION */}
+        <div style={{ position: "relative" }}>
+          <button
+            onClick={() => {
+              setIsSeedModalOpen(false);
+              setOpenMenu((prev) => (prev === "SCALING" ? "NONE" : "SCALING"));
+            }}
+            style={{
+              ...buttonStyle,
+              padding: "4px 10px",
+              backgroundColor:
+                scaleLockMode === "VIBRATION_LOCKED"
+                  ? "#E0F2F1"
+                  : customScaleLocked
+                  ? "#FFF8E1"
+                  : openMenu === "SCALING"
+                  ? "#E8F5E9"
+                  : "#FFFFFF",
+              borderColor:
+                scaleLockMode === "VIBRATION_LOCKED"
+                  ? "#00796B"
+                  : customScaleLocked
+                  ? "#FFA000"
+                  : openMenu === "SCALING"
+                  ? "#2E7D32"
+                  : "rgba(74, 120, 102, 0.55)",
+              color:
+                scaleLockMode === "VIBRATION_LOCKED"
+                  ? "#004D40"
+                  : customScaleLocked
+                  ? "#B78103"
+                  : "#1B5E20",
+              fontWeight: "bold",
+            }}
+            title="Open Scaling Menu: Custom ₹/sq Lock, Gann Harmonic Presets, Auto-Fit Y, Zoom (+/-/1:1) & Origin Reset"
+          >
+            ⚖️ Scaling (₹{pricePerUnit ? Number(pricePerUnit.toFixed(2)) : 25}
+            {customScaleLocked ? " 🔒" : ""}) ▾
+          </button>
+
+          {openMenu === "SCALING" && (
+            <div
+              style={{
+                position: "absolute",
+                top: "100%",
+                left: 0,
+                marginTop: "6px",
+                width: "282px",
+                backgroundColor: "#FAF9F5",
+                border: "1.5px solid #2E7D32",
+                borderRadius: "6px",
+                padding: "9px",
+                boxShadow: "0 8px 24px rgba(30, 42, 36, 0.20)",
+                zIndex: 1000,
+                display: "flex",
+                flexDirection: "column",
+                gap: "7px",
+                fontFamily: "'Courier New', Courier, monospace",
+              }}
+            >
+              {/* Status Header */}
+              <div
+                style={{
+                  display: "flex",
+                  alignItems: "center",
+                  justifyContent: "space-between",
+                  fontSize: "9.5px",
+                  fontWeight: "bold",
+                  color: "#4A7866",
+                  borderBottom: "1px solid rgba(74, 120, 102, 0.22)",
+                  paddingBottom: "4px",
+                }}
+              >
+                <span>PRICE SCALE (₹ / 1/8" SQ)</span>
+                <span
+                  style={{
+                    fontSize: "8.5px",
+                    padding: "1px 5px",
+                    borderRadius: "3px",
+                    backgroundColor:
+                      scaleLockMode === "VIBRATION_LOCKED"
+                        ? "#E0F2F1"
+                        : customScaleLocked
+                        ? "#FFF8E1"
+                        : "#E8F5E9",
+                    color:
+                      scaleLockMode === "VIBRATION_LOCKED"
+                        ? "#004D40"
+                        : customScaleLocked
+                        ? "#B78103"
+                        : "#1B5E20",
+                  }}
+                >
+                  {scaleLockMode === "VIBRATION_LOCKED"
+                    ? "VIBRATION LOCKED"
+                    : customScaleLocked
+                    ? "CUSTOM LOCKED"
+                    : "AUTO-FIT"}
+                </span>
+              </div>
+
+              {/* Custom ₹/sq Numeric Input + Apply */}
+              <div style={{ display: "flex", alignItems: "center", gap: "5px" }}>
+                <span style={{ fontSize: "10px", fontWeight: "bold", color: "#2A4B3E" }}>₹/sq:</span>
+                <input
+                  type="number"
+                  step="any"
+                  placeholder={pricePerUnit ? pricePerUnit.toFixed(2) : "25.00"}
+                  value={customScaleInput}
+                  onChange={(e) => setCustomScaleInput(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === "Enter") {
+                      const val = parseFloat(customScaleInput);
+                      if (Number.isFinite(val) && val > 0) {
+                        setCustomScale(val);
+                        setCustomScaleInput("");
+                      }
+                    }
+                  }}
+                  style={{
+                    flex: 1,
+                    padding: "4px 6px",
+                    fontSize: "11px",
+                    fontFamily: "'Courier New', Courier, monospace",
+                    border: "1px solid rgba(74, 120, 102, 0.45)",
+                    borderRadius: "3px",
+                    outline: "none",
+                    backgroundColor: "#FFFFFF",
+                    color: "#1B5E20",
+                    fontWeight: "bold",
+                  }}
+                  title="Type any positive scale (e.g. 33.33, 37.5, 20) and hit Enter or click Apply to lock"
+                />
+                <button
+                  onClick={() => {
+                    const val = parseFloat(customScaleInput);
+                    if (Number.isFinite(val) && val > 0) {
+                      setCustomScale(val);
+                      setCustomScaleInput("");
+                    }
+                  }}
+                  style={{
+                    ...buttonStyle,
+                    padding: "4px 10px",
+                    backgroundColor: "#E8F5E9",
+                    borderColor: "#2E7D32",
+                    color: "#1B5E20",
+                    fontWeight: "bold",
+                    fontSize: "10px",
+                  }}
+                >
+                  Apply
+                </button>
+              </div>
+
+              {/* Quick Gann Harmonic Scale Presets */}
+              <div>
+                <div style={{ fontSize: "8.5px", fontWeight: "bold", color: "#5A6B62", marginBottom: "3px" }}>
+                  QUICK GANN HARMONIC PRESETS:
+                </div>
+                <div style={{ display: "grid", gridTemplateColumns: "repeat(4, 1fr)", gap: "4px" }}>
+                  {[10, 12.5, 20, 25, 33.33, 37.5, 50, 100].map((val) => {
+                    const isCurrent = Math.abs((pricePerUnit || 0) - val) < 0.01;
+                    return (
+                      <button
+                        key={val}
+                        onClick={() => setCustomScale(val)}
+                        style={{
+                          ...buttonStyle,
+                          padding: "3px 2px",
+                          fontSize: "9.5px",
+                          justifyContent: "center",
+                          backgroundColor: isCurrent ? "#FFF8E1" : "#FFFFFF",
+                          borderColor: isCurrent ? "#FFA000" : "rgba(74, 120, 102, 0.35)",
+                          color: isCurrent ? "#B78103" : "#2C3E35",
+                          fontWeight: isCurrent ? "bold" : "normal",
+                        }}
+                      >
+                        ₹{val}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+
+              {/* Auto-Fit Y & Framing Actions */}
+              <div
+                style={{
+                  fontSize: "9.5px",
+                  fontWeight: "bold",
+                  color: "#4A7866",
+                  borderBottom: "1px solid rgba(74, 120, 102, 0.22)",
+                  paddingBottom: "3px",
+                  marginTop: "2px",
+                }}
+              >
+                AUTO-FIT & VIBRATION
+              </div>
+
+              <button
+                onClick={toggleAutoFitY}
+                style={{
+                  ...buttonStyle,
+                  width: "100%",
+                  justifyContent: "space-between",
+                  padding: "5px 8px",
+                  backgroundColor: autoFitY ? "#E8F5E9" : "#FFFFFF",
+                  borderColor: autoFitY ? "#2E7D32" : "rgba(74, 120, 102, 0.35)",
+                  color: autoFitY ? "#1B5E20" : "#555",
+                  fontWeight: autoFitY ? "bold" : "normal",
+                }}
+              >
+                <span>✓ Auto-Fit Y (Centered)</span>
+                <span>{autoFitY ? "ON" : "OFF"}</span>
+              </button>
+
+              <button
+                onClick={() => {
+                  fitViewportToActiveCandles();
+                  setOpenMenu("NONE");
+                }}
+                style={{
+                  ...buttonStyle,
+                  width: "100%",
+                  justifyContent: "space-between",
+                  padding: "5px 8px",
+                  backgroundColor: "#FFFFFF",
+                  borderColor: "rgba(74, 120, 102, 0.35)",
+                  color: "#1E2A24",
+                }}
+              >
+                <span>🎯 Center Visible Candles Now</span>
+                <span style={{ fontSize: "9px", opacity: 0.7 }}>Fit</span>
+              </button>
+
+              <button
+                onClick={() => {
+                  setOpenMenu("NONE");
+                  setIsSutraScaleModalOpen(true);
+                }}
+                style={{
+                  ...buttonStyle,
+                  width: "100%",
+                  justifyContent: "space-between",
+                  padding: "5px 8px",
+                  backgroundColor: "#E0F2F1",
+                  borderColor: "#00796B",
+                  color: "#004D40",
+                  fontWeight: "bold",
+                }}
+              >
+                <span>⚡ SutraScale Vibration Lock</span>
+                <span style={{ fontSize: "9px" }}>Open</span>
+              </button>
+
+              {/* Zoom & Camera Reset */}
+              <div
+                style={{
+                  fontSize: "9.5px",
+                  fontWeight: "bold",
+                  color: "#4A7866",
+                  borderBottom: "1px solid rgba(74, 120, 102, 0.22)",
+                  paddingBottom: "3px",
+                  marginTop: "2px",
+                }}
+              >
+                ISOTROPIC ZOOM & ORIGIN
+              </div>
+              <div style={{ display: "grid", gridTemplateColumns: "repeat(4, 1fr)", gap: "4px" }}>
+                <button
+                  onClick={handleZoomIn}
+                  style={{ ...buttonStyle, justifyContent: "center", fontWeight: "bold" }}
+                  title="Zoom In (1:1 Isotropic)"
+                >
+                  + In
+                </button>
+                <button
+                  onClick={handleZoomOut}
+                  style={{ ...buttonStyle, justifyContent: "center", fontWeight: "bold" }}
+                  title="Zoom Out (1:1 Isotropic)"
+                >
+                  − Out
+                </button>
+                <button
+                  onClick={() => setZoom(1.0)}
+                  style={{ ...buttonStyle, justifyContent: "center", fontWeight: "bold" }}
+                  title="Reset Zoom to 100% 1:1"
+                >
+                  1:1
+                </button>
+                <button
+                  onClick={() => {
+                    resetView(window.innerWidth, window.innerHeight);
+                    setOpenMenu("NONE");
+                  }}
+                  style={{ ...buttonStyle, justifyContent: "center" }}
+                  title="Reset View to Fixed Origin (0, 0)"
+                >
+                  Origin
+                </button>
+              </div>
+            </div>
+          )}
+        </div>
+
         {/* Manual Seed Configuration Popover (opened from 🛠 Tools -> 🌱 Manual Seeds) */}
         {isSeedModalOpen && (
           <div
@@ -1148,24 +1454,8 @@ export const DraftingToolbar: React.FC<DraftingToolbarProps> = ({
 
       <div style={dividerStyle} />
 
-      {/* Navigation & Zoom */}
+      {/* Quick Jump to Latest */}
       <div style={{ display: "flex", alignItems: "center", gap: "4px" }}>
-        <button onClick={handleZoomIn} style={buttonStyle} title="Zoom In (1:1 Locked)">
-          +
-        </button>
-        <button onClick={handleZoomOut} style={buttonStyle} title="Zoom Out (1:1 Locked)">
-          -
-        </button>
-        <button onClick={() => setZoom(1.0)} style={{ ...buttonStyle, fontWeight: "bold" }} title="100% 1:1 Scale">
-          1:1
-        </button>
-        <button
-          onClick={() => resetView(window.innerWidth, window.innerHeight)}
-          style={buttonStyle}
-          title="Reset to Origin"
-        >
-          Origin
-        </button>
         <button
           onClick={() => jumpToLatest(window.innerWidth, window.innerHeight)}
           style={{
@@ -1179,78 +1469,6 @@ export const DraftingToolbar: React.FC<DraftingToolbarProps> = ({
         >
           ▶ Latest
         </button>
-        <button
-          onClick={toggleAutoFitY}
-          style={{
-            ...buttonStyle,
-            backgroundColor: autoFitY ? "#E8F5E9" : "transparent",
-            borderColor: autoFitY ? "#2E7D32" : "rgba(74, 120, 102, 0.40)",
-            color: autoFitY ? "#1B5E20" : "#555",
-            fontWeight: autoFitY ? "bold" : "normal",
-          }}
-          title={
-            autoFitY
-              ? "Auto-Fit Y is ON: Visible candles automatically scaled and centered vertically during horizontal slide/pan. Click to disable for free manual vertical panning."
-              : "Auto-Fit Y is OFF: Free manual vertical panning enabled. Click to enable visible-candle auto-fit."
-          }
-        >
-          {autoFitY ? "✓ Auto-Fit Y" : "Auto-Fit Y"}
-        </button>
-
-        {/* Customized Scale Input (Locks scale against unwanted auto-fit overwrites) */}
-        <div style={{ display: "flex", alignItems: "center", gap: "3px", marginLeft: "2px" }}>
-          <span style={{ fontSize: "10px", color: "rgba(74, 120, 102, 0.9)", fontWeight: "bold" }}>₹/sq:</span>
-          <input
-            type="number"
-            step="any"
-            placeholder={pricePerUnit ? pricePerUnit.toFixed(2) : "25.00"}
-            value={customScaleInput}
-            onChange={(e) => setCustomScaleInput(e.target.value)}
-            onKeyDown={(e) => {
-              if (e.key === "Enter") {
-                const val = parseFloat(customScaleInput);
-                if (Number.isFinite(val) && val > 0) {
-                  setCustomScale(val);
-                  setCustomScaleInput("");
-                }
-              }
-            }}
-            style={{
-              width: "62px",
-              padding: "3px 5px",
-              fontSize: "11px",
-              fontFamily: "'Courier New', Courier, monospace",
-              border: "1px solid rgba(74, 120, 102, 0.40)",
-              borderRadius: "3px",
-              outline: "none",
-              backgroundColor: "#FFFFFF",
-              color: "#1B5E20",
-              fontWeight: "bold",
-            }}
-            title="Type any custom scale (e.g. 33.33, 37.5, 20) and hit Enter or click Apply to lock"
-          />
-          <button
-            onClick={() => {
-              const val = parseFloat(customScaleInput);
-              if (Number.isFinite(val) && val > 0) {
-                setCustomScale(val);
-                setCustomScaleInput("");
-              }
-            }}
-            style={{
-              ...buttonStyle,
-              padding: "3px 7px",
-              backgroundColor: customScaleLocked && scaleLockMode === "CUSTOM" ? "#FFF8E1" : "transparent",
-              borderColor: customScaleLocked && scaleLockMode === "CUSTOM" ? "#FFA000" : "rgba(74, 120, 102, 0.40)",
-              color: customScaleLocked && scaleLockMode === "CUSTOM" ? "#B78103" : "#333",
-              fontWeight: "bold",
-              fontSize: "10px",
-            }}
-            title="Apply custom scale value and lock it against unwanted auto-scale overwrites"
-          >
-            Apply
-          </button>
-        </div>
       </div>
 
       <div style={dividerStyle} />
