@@ -8,6 +8,11 @@ import { DisplayTimeframe } from "../modules/data-display/DisplayTypes";
 import { SutraScaleModal } from "../modules/sutrascale-vibration/SutraScaleModal";
 import { registerSutraScaleModalTrigger } from "../modules/sutrascale-vibration/SutraScaleVibrationModule";
 import { GANN_HARMONIC_CATEGORIES } from "../modules/sutrascale-vibration/SutraScaleEngine";
+import {
+  IMPORTANT_DATE_COLORS,
+  ImportantDateCategory,
+  XAxisTimeMode,
+} from "../modules/time-cycles";
 
 interface DraftingToolbarProps {
   showGannRay: boolean;
@@ -69,8 +74,17 @@ export const DraftingToolbar: React.FC<DraftingToolbarProps> = ({
   const setAnglePanelOpen = useGridState((s) => s.setAnglePanelOpen);
   const isAngleDrawMode = useGridState((s) => s.isAngleDrawMode);
   const customAnglesCount = useGridState((s) => s.customAngles.length);
+  const xAxisTimeMode = useGridState((s) => s.xAxisTimeMode);
+  const setXAxisTimeMode = useGridState((s) => s.setXAxisTimeMode);
+  const importantDateToggles = useGridState((s) => s.importantDateToggles);
+  const toggleImportantDateCategory = useGridState((s) => s.toggleImportantDateCategory);
+  const customPinnedDates = useGridState((s) => s.customPinnedDates);
+  const addCustomPinnedDate = useGridState((s) => s.addCustomPinnedDate);
+  const deleteCustomPinnedDate = useGridState((s) => s.deleteCustomPinnedDate);
 
   const [isSeedModalOpen, setIsSeedModalOpen] = useState(false);
+  const [pinDateInput, setPinDateInput] = useState("");
+  const [pinLabelInput, setPinLabelInput] = useState("");
   const [lowestDateInput, setLowestDateInput] = useState("");
   const [lowestPriceInput, setLowestPriceInput] = useState("");
   const [highestDateInput, setHighestDateInput] = useState("");
@@ -550,16 +564,18 @@ export const DraftingToolbar: React.FC<DraftingToolbarProps> = ({
                 top: "100%",
                 left: 0,
                 marginTop: "6px",
-                width: "286px",
+                width: "312px",
+                maxHeight: "calc(100vh - 110px)",
+                overflowY: "auto",
                 backgroundColor: "#FAF9F5",
                 border: "1.5px solid #2E7D32",
                 borderRadius: "6px",
-                padding: "8px",
+                padding: "9px",
                 boxShadow: "0 8px 24px rgba(30, 42, 36, 0.20)",
                 zIndex: 1000,
                 display: "flex",
                 flexDirection: "column",
-                gap: "6px",
+                gap: "7px",
                 fontFamily: "'Courier New', Courier, monospace",
               }}
             >
@@ -785,6 +801,207 @@ export const DraftingToolbar: React.FC<DraftingToolbarProps> = ({
                 <span>{isAxisTransparent ? "🌓 Transparent Axes" : "🌔 Solid Axes"}</span>
                 <span>Toggle</span>
               </button>
+
+              {/* Sub-group D: Dual X-Axis Time Display Mode */}
+              <div
+                style={{
+                  fontSize: "9.5px",
+                  fontWeight: "bold",
+                  color: "#4A7866",
+                  borderBottom: "1px solid rgba(74, 120, 102, 0.22)",
+                  paddingBottom: "3px",
+                  marginTop: "3px",
+                }}
+              >
+                X-AXIS TIME DISPLAY
+              </div>
+              <div style={{ display: "grid", gridTemplateColumns: "repeat(3, 1fr)", gap: "4px" }}>
+                {(
+                  [
+                    { id: "T_PLUS_ONLY", label: "T+no Only" },
+                    { id: "CALENDAR_DATES", label: "Calendar" },
+                    { id: "T_PLUS_KEY_DATES", label: "T+no + Key" },
+                  ] as { id: XAxisTimeMode; label: string }[]
+                ).map((mode) => {
+                  const isActive = xAxisTimeMode === mode.id;
+                  return (
+                    <button
+                      key={mode.id}
+                      onClick={() => setXAxisTimeMode(mode.id)}
+                      style={{
+                        ...buttonStyle,
+                        padding: "4px 3px",
+                        fontSize: "9px",
+                        justifyContent: "center",
+                        backgroundColor: isActive ? "#2E7D32" : "#FFFFFF",
+                        color: isActive ? "#FFFFFF" : "#2C3E35",
+                        borderColor: isActive ? "#1B5E20" : "rgba(74, 120, 102, 0.35)",
+                        fontWeight: isActive ? "bold" : "normal",
+                      }}
+                    >
+                      {mode.label}
+                    </button>
+                  );
+                })}
+              </div>
+
+              {/* Sub-group E: Color-Coded Important Date Highlights */}
+              <div
+                style={{
+                  fontSize: "9.5px",
+                  fontWeight: "bold",
+                  color: "#4A7866",
+                  borderBottom: "1px solid rgba(74, 120, 102, 0.22)",
+                  paddingBottom: "3px",
+                  marginTop: "3px",
+                }}
+              >
+                IMPORTANT DATE HIGHLIGHTS
+              </div>
+              {(
+                ["SHORT_TERM", "SEASONAL", "ANNIVERSARY", "LONG_DURATION", "CUSTOM_PINNED"] as ImportantDateCategory[]
+              ).map((cat) => {
+                const info = IMPORTANT_DATE_COLORS[cat];
+                const isOn = importantDateToggles[cat];
+                return (
+                  <button
+                    key={cat}
+                    onClick={() => toggleImportantDateCategory(cat)}
+                    title={info.desc}
+                    style={{
+                      ...buttonStyle,
+                      width: "100%",
+                      justifyContent: "space-between",
+                      padding: "5px 8px",
+                      backgroundColor: isOn ? `${info.color}16` : "#FFFFFF",
+                      borderColor: isOn ? info.color : "rgba(74, 120, 102, 0.30)",
+                      color: isOn ? info.color : "#555",
+                      fontWeight: isOn ? "bold" : "normal",
+                      fontSize: "9.5px",
+                    }}
+                  >
+                    <span style={{ display: "flex", alignItems: "center", gap: "6px" }}>
+                      <span
+                        style={{
+                          width: "8px",
+                          height: "8px",
+                          borderRadius: "50%",
+                          backgroundColor: info.color,
+                          display: "inline-block",
+                          flexShrink: 0,
+                        }}
+                      />
+                      {info.label}
+                    </span>
+                    <span>{isOn ? "✓ ON" : "OFF"}</span>
+                  </button>
+                );
+              })}
+
+              {/* Inline Custom Pinned Date Input */}
+              <div style={{ display: "flex", gap: "4px", marginTop: "2px" }}>
+                <input
+                  type="text"
+                  placeholder="YYYY-MM-DD"
+                  value={pinDateInput}
+                  onChange={(e) => setPinDateInput(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === "Enter" && pinDateInput.trim()) {
+                      addCustomPinnedDate(pinDateInput.trim(), pinLabelInput.trim() || "Pin");
+                      setPinDateInput("");
+                      setPinLabelInput("");
+                    }
+                  }}
+                  style={{
+                    width: "96px",
+                    padding: "3px 5px",
+                    fontSize: "9.5px",
+                    fontFamily: "'Courier New', Courier, monospace",
+                    border: "1px solid rgba(13, 148, 136, 0.55)",
+                    borderRadius: "3px",
+                  }}
+                />
+                <input
+                  type="text"
+                  placeholder="Label (opt)"
+                  value={pinLabelInput}
+                  onChange={(e) => setPinLabelInput(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === "Enter" && pinDateInput.trim()) {
+                      addCustomPinnedDate(pinDateInput.trim(), pinLabelInput.trim() || "Pin");
+                      setPinDateInput("");
+                      setPinLabelInput("");
+                    }
+                  }}
+                  style={{
+                    flex: 1,
+                    padding: "3px 5px",
+                    fontSize: "9.5px",
+                    fontFamily: "'Courier New', Courier, monospace",
+                    border: "1px solid rgba(13, 148, 136, 0.45)",
+                    borderRadius: "3px",
+                  }}
+                />
+                <button
+                  onClick={() => {
+                    if (pinDateInput.trim()) {
+                      addCustomPinnedDate(pinDateInput.trim(), pinLabelInput.trim() || "Pin");
+                      setPinDateInput("");
+                      setPinLabelInput("");
+                    }
+                  }}
+                  style={{
+                    ...buttonStyle,
+                    padding: "3px 7px",
+                    fontSize: "9px",
+                    fontWeight: "bold",
+                    backgroundColor: "#CCFBF1",
+                    borderColor: "#0D9488",
+                    color: "#0F766E",
+                  }}
+                >
+                  Pin
+                </button>
+              </div>
+
+              {customPinnedDates.length > 0 && (
+                <div style={{ display: "flex", flexWrap: "wrap", gap: "4px", marginTop: "2px" }}>
+                  {customPinnedDates.map((pin) => (
+                    <span
+                      key={pin.id}
+                      style={{
+                        display: "inline-flex",
+                        alignItems: "center",
+                        gap: "4px",
+                        padding: "2px 6px",
+                        borderRadius: "10px",
+                        backgroundColor: "rgba(13, 148, 136, 0.14)",
+                        border: "1px solid #0D9488",
+                        color: "#0F766E",
+                        fontSize: "8.5px",
+                        fontWeight: "bold",
+                      }}
+                    >
+                      {pin.date} ({pin.label})
+                      <button
+                        onClick={() => deleteCustomPinnedDate(pin.id)}
+                        style={{
+                          background: "none",
+                          border: "none",
+                          color: "#B91C1C",
+                          cursor: "pointer",
+                          fontSize: "9px",
+                          padding: 0,
+                          fontWeight: "bold",
+                        }}
+                        title="Remove pinned date"
+                      >
+                        ✕
+                      </button>
+                    </span>
+                  ))}
+                </div>
+              )}
             </div>
           )}
         </div>

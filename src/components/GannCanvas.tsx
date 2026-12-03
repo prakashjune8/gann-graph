@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useRef, useCallback } from "react";
+import React, { useState, useEffect, useRef, useCallback, useMemo } from "react";
 import { useGridState } from "../store/useGridState";
 import { GridTheme, CandleData } from "../types/gann";
 import { verifyKeEAspectRatio, auditCanvasBackingStore } from "../utils/ratioSentinel";
@@ -15,6 +15,12 @@ import {
   AngleAnchorPreview,
   CustomGannAngle,
 } from "../modules/custom-angles";
+import {
+  computeImportantDateMarkers,
+  resolveDateForGridCol,
+  formatShortDate,
+  formatCompactDayMonth,
+} from "../modules/time-cycles";
 
 // Classic drafting room color palette for Keuffel & Esser 8x8 engineering vellum
 const DRAFTING_THEME: GridTheme = {
@@ -121,6 +127,22 @@ export const GannCanvas: React.FC<GannCanvasProps> = ({
   const selectedAngleTrend = useGridState((s) => s.selectedAngleTrend);
   const angleSnapMode = useGridState((s) => s.angleSnapMode);
   const addCustomAngle = useGridState((s) => s.addCustomAngle);
+  const xAxisTimeMode = useGridState((s) => s.xAxisTimeMode);
+  const importantDateToggles = useGridState((s) => s.importantDateToggles);
+  const customPinnedDates = useGridState((s) => s.customPinnedDates);
+
+  // Memoized Color-Coded Important Date Markers (O(n) only when data/seeds/toggles change)
+  const importantDateMarkers = useMemo(
+    () =>
+      computeImportantDateMarkers({
+        candles,
+        lowestSeed,
+        highestSeed,
+        toggles: importantDateToggles,
+        customPinnedDates,
+      }),
+    [candles, lowestSeed, highestSeed, importantDateToggles, customPinnedDates]
+  );
 
   const [hoveredSeedCandle, setHoveredSeedCandle] = useState<CandleData | null>(null);
   const [angleHoverTooltip, setAngleHoverTooltip] = useState<{ angle: CustomGannAngle; x: number; y: number } | null>(null);
@@ -832,6 +854,59 @@ export const GannCanvas: React.FC<GannCanvasProps> = ({
       ctx.restore();
     }
 
+    // 5a. Subtle Color-Coded Important Date Vertical Markers (Strictly Quadrant I, Collision-Safe)
+    if (importantDateMarkers.length > 0) {
+      ctx.save();
+      const topRulerClip = showTopAxis ? 30 : 0;
+      const q1ClipLeft = Math.max(mainLeft, Math.round(pan.x));
+      const q1ClipBottom = Math.min(height, Math.round(pan.y));
+      const q1ClipW = Math.max(0, mainRight - q1ClipLeft);
+      const q1ClipH = Math.max(0, q1ClipBottom - topRulerClip);
+
+      if (q1ClipW > 0 && q1ClipH > 0) {
+        ctx.beginPath();
+        ctx.rect(q1ClipLeft, topRulerClip, q1ClipW, q1ClipH);
+        ctx.clip();
+
+        let lastTagX = -Infinity;
+        for (const marker of importantDateMarkers) {
+          const mx = Math.round(pan.x + marker.gridCol * scaledBase) + 0.5;
+          if (mx < q1ClipLeft || mx > mainRight) continue;
+
+          ctx.strokeStyle = marker.color;
+          ctx.globalAlpha = 0.34;
+          ctx.lineWidth = 1.0;
+          ctx.setLineDash([3, 4]);
+          ctx.beginPath();
+          ctx.moveTo(mx, topRulerClip);
+          ctx.lineTo(mx, q1ClipBottom);
+          ctx.stroke();
+
+          // Collision-safe compact top tag inside plot area
+          if (mx - lastTagX >= 58) {
+            ctx.globalAlpha = 0.90;
+            ctx.setLineDash([]);
+            ctx.font = "bold 8px 'Courier New', Courier, monospace";
+            const labelStr = marker.tag;
+            const tw = ctx.measureText(labelStr).width + 6;
+            const bx = mx - tw / 2;
+            const by = topRulerClip + 4;
+            ctx.fillStyle = "rgba(247, 246, 240, 0.90)";
+            ctx.strokeStyle = marker.color;
+            ctx.lineWidth = 0.9;
+            ctx.fillRect(bx, by, tw, 11);
+            ctx.strokeRect(bx, by, tw, 11);
+            ctx.fillStyle = marker.color;
+            ctx.textAlign = "center";
+            ctx.textBaseline = "middle";
+            ctx.fillText(labelStr, mx, by + 5.5);
+            lastTagX = mx;
+          }
+        }
+      }
+      ctx.restore();
+    }
+
     // 5b. Individual Custom Gann Angles (Full 15 Angles: 8*1..2*1, 1*1, 1*2..1*8 + Custom P*T)
     if (customAngles.length > 0) {
       ctx.save();
@@ -987,6 +1062,7 @@ export const GannCanvas: React.FC<GannCanvasProps> = ({
     candles,
     swingPoints,
     customAngles,
+    importantDateMarkers,
     selectedAngleId,
     hoveredAngleId,
     basePrice,
@@ -1147,7 +1223,7 @@ export const GannCanvas: React.FC<GannCanvasProps> = ({
       }
     }
 
-    // 3. TOP TIME TRACK (X-AXIS)
+    // 3. TOP TIME TRACK (X-AXIS - Dual Mode & Collision-Safe)
     if (showTopAxis) {
       ctx.fillStyle = rulerBg;
       ctx.fillRect(mainLeft, 0, mainRight - mainLeft, topRulerHeight);
@@ -1161,6 +1237,9 @@ export const GannCanvas: React.FC<GannCanvasProps> = ({
       ctx.textAlign = "center";
       ctx.textBaseline = "middle";
       const effectiveStartCol = Math.max(0, startCol);
+      let lastTopLabelX = -Infinity;
+      const minTopGap = xAxisTimeMode === "CALENDAR_DATES" ? 78 : 66;
+
       for (let col = effectiveStartCol; col <= endCol; col++) {
         const sx = Math.round(pan.x + col * scaledBase) + 0.5;
         if (sx < mainLeft || sx > mainRight) continue;
@@ -1176,18 +1255,25 @@ export const GannCanvas: React.FC<GannCanvasProps> = ({
         ctx.lineTo(sx, topRulerHeight - tickLength);
         ctx.stroke();
 
-        if (isMajor) {
-          const inchIdx = col / subdivisions;
-          const colStr = `${inchIdx}" [T+${col}]`;
+        if (isMajor && sx - lastTopLabelX >= minTopGap) {
+          let colStr = "";
+          if (xAxisTimeMode === "CALENDAR_DATES") {
+            const iso = resolveDateForGridCol(candles, col, timePerUnit);
+            colStr = formatShortDate(iso);
+          } else {
+            const inchIdx = col / subdivisions;
+            colStr = `${inchIdx}" [T+${col}]`;
+          }
 
           ctx.fillStyle = charcoal;
           ctx.font = "bold 9px 'Courier New', Courier, monospace";
           ctx.fillText(colStr, sx, topRulerHeight / 2);
+          lastTopLabelX = sx;
         }
       }
     }
 
-    // 4. BOTTOM TIME TRACK (X-AXIS - Strictly positive X >= 0, no negative time columns)
+    // 4. BOTTOM TIME TRACK (X-AXIS - Strictly positive X >= 0, Dual Mode & Color-Coded Key Dates)
     if (showBottomAxis) {
       ctx.fillStyle = rulerBg;
       ctx.fillRect(mainLeft, mainBottom, mainRight - mainLeft, bottomRulerHeight);
@@ -1201,6 +1287,23 @@ export const GannCanvas: React.FC<GannCanvasProps> = ({
       ctx.textAlign = "center";
       ctx.textBaseline = "middle";
       const effectiveStartCol = Math.max(0, startCol);
+      let lastBottomLabelX = -Infinity;
+      const minBottomGap = xAxisTimeMode === "CALENDAR_DATES" ? 78 : 66;
+
+      // Pre-compute screen X of visible key date pills in T_PLUS_KEY_DATES mode so baseline labels never collide
+      const keyPillPositions: { sx: number; marker: (typeof importantDateMarkers)[number] }[] = [];
+      if (xAxisTimeMode === "T_PLUS_KEY_DATES" && importantDateMarkers.length > 0) {
+        let lastPillX = -Infinity;
+        for (const marker of importantDateMarkers) {
+          const sx = Math.round(pan.x + marker.gridCol * scaledBase) + 0.5;
+          if (sx < mainLeft + 34 || sx > mainRight - 34) continue;
+          if (sx - lastPillX >= 74) {
+            keyPillPositions.push({ sx, marker });
+            lastPillX = sx;
+          }
+        }
+      }
+
       for (let col = effectiveStartCol; col <= endCol; col++) {
         const sx = Math.round(pan.x + col * scaledBase) + 0.5;
         if (sx < mainLeft || sx > mainRight) continue;
@@ -1216,14 +1319,46 @@ export const GannCanvas: React.FC<GannCanvasProps> = ({
         ctx.lineTo(sx, mainBottom + tickLength);
         ctx.stroke();
 
-        if (isMajor) {
-          const inchIdx = col / subdivisions;
-          const colStr = `${inchIdx}" [T+${col}]`;
+        if (isMajor && sx - lastBottomLabelX >= minBottomGap) {
+          // Skip baseline T+no text if a color-coded key date pill occupies this exact X slot
+          const collidesWithPill = keyPillPositions.some((p) => Math.abs(p.sx - sx) < 56);
+          if (!collidesWithPill) {
+            let colStr = "";
+            if (xAxisTimeMode === "CALENDAR_DATES") {
+              const iso = resolveDateForGridCol(candles, col, timePerUnit);
+              colStr = formatShortDate(iso);
+            } else {
+              const inchIdx = col / subdivisions;
+              colStr = `${inchIdx}" [T+${col}]`;
+            }
 
-          ctx.fillStyle = charcoal;
-          ctx.font = "bold 9px 'Courier New', Courier, monospace";
-          ctx.fillText(colStr, sx, mainBottom + 19);
+            ctx.fillStyle = charcoal;
+            ctx.font = "bold 9px 'Courier New', Courier, monospace";
+            ctx.fillText(colStr, sx, mainBottom + 19);
+            lastBottomLabelX = sx;
+          }
         }
+      }
+
+      // Stamp color-coded Calendar Date pills on active highlighted Important Dates
+      for (const { sx, marker } of keyPillPositions) {
+        const pillText = `${formatCompactDayMonth(marker.date)} · ${marker.tag}`;
+        ctx.font = "bold 8.5px 'Courier New', Courier, monospace";
+        const pw = Math.min(92, ctx.measureText(pillText).width + 8);
+        const ph = 15;
+        const px = Math.round(sx - pw / 2);
+        const py = mainBottom + 11;
+
+        ctx.fillStyle = marker.color;
+        ctx.beginPath();
+        if (ctx.roundRect) ctx.roundRect(px, py, pw, ph, 3);
+        else ctx.rect(px, py, pw, ph);
+        ctx.fill();
+
+        ctx.fillStyle = "#FFFFFF";
+        ctx.textAlign = "center";
+        ctx.textBaseline = "middle";
+        ctx.fillText(pillText, sx, py + ph / 2 + 0.5, pw - 4);
       }
     }
 
@@ -1278,6 +1413,10 @@ export const GannCanvas: React.FC<GannCanvasProps> = ({
     baseUnit,
     subdivisions,
     isAxisTransparent,
+    xAxisTimeMode,
+    importantDateMarkers,
+    candles,
+    timePerUnit,
     showTopAxis,
     showBottomAxis,
     showLeftAxis,
@@ -1513,10 +1652,11 @@ export const GannCanvas: React.FC<GannCanvasProps> = ({
     ctx.stroke();
     newDirtyRects.push({ x: cx - 16, y: cy - 16, w: 32, h: 32 });
 
-    // 4. Snapped Coordinate HUD Floating Badge
+    // 4. Snapped Coordinate HUD Floating Badge (Always shows BOTH exact T+no AND exact Calendar Date)
     const inchX = (cursorGrid.col / subdivisions).toFixed(2);
     const inchY = (cursorGrid.row / subdivisions).toFixed(2);
-    const badgeText = `[${cursorGrid.col}, ${cursorGrid.row}] (${inchX}", ${inchY}") \u20B9${snappedPrice.toLocaleString("en-IN")}`;
+    const cursorDateStr = resolveDateForGridCol(candles, cursorGrid.col, timePerUnit);
+    const badgeText = `T+${cursorGrid.col} (${cursorDateStr}) | (${inchX}", ${inchY}") \u20B9${snappedPrice.toLocaleString("en-IN")}`;
 
     ctx.font = "bold 9px 'Courier New', Courier, monospace";
     const txtW = ctx.measureText(badgeText).width;
@@ -1568,27 +1708,27 @@ export const GannCanvas: React.FC<GannCanvasProps> = ({
       newDirtyRects.push({ x: mainRight - 1, y: cy - 11, w: rightRulerWidth + 2, h: 22 });
     }
 
-    // Top Time Indicator
+    // Top Time Indicator (Always shows BOTH T+no and exact Calendar Date)
     if (showTopAxis && cx >= mainLeft && cx <= mainRight) {
-      const tStr = `T+${cursorGrid.col}`;
-      const tagW = 48;
+      const tStr = `T+${cursorGrid.col} · ${cursorDateStr}`;
+      ctx.font = "bold 8.5px 'Courier New', Courier, monospace";
+      const tagW = Math.max(96, Math.ceil(ctx.measureText(tStr).width) + 10);
       ctx.fillStyle = "#1B5E20";
       ctx.fillRect(Math.round(cx - tagW / 2), 0, tagW, topRulerHeight);
       ctx.fillStyle = "#FFFFFF";
-      ctx.font = "bold 9px 'Courier New', Courier, monospace";
       ctx.textAlign = "center";
       ctx.fillText(tStr, cx, topRulerHeight / 2);
       newDirtyRects.push({ x: Math.round(cx - tagW / 2) - 2, y: 0, w: tagW + 4, h: topRulerHeight + 1 });
     }
 
-    // Bottom Time Indicator
+    // Bottom Time Indicator (Always shows BOTH T+no and exact Calendar Date)
     if (showBottomAxis && cx >= mainLeft && cx <= mainRight) {
-      const tStr = `T+${cursorGrid.col}`;
-      const tagW = 48;
+      const tStr = `T+${cursorGrid.col} · ${cursorDateStr}`;
+      ctx.font = "bold 8.5px 'Courier New', Courier, monospace";
+      const tagW = Math.max(96, Math.ceil(ctx.measureText(tStr).width) + 10);
       ctx.fillStyle = "#1B5E20";
       ctx.fillRect(Math.round(cx - tagW / 2), mainBottom, tagW, bottomRulerHeight);
       ctx.fillStyle = "#FFFFFF";
-      ctx.font = "bold 9px 'Courier New', Courier, monospace";
       ctx.textAlign = "center";
       ctx.fillText(tStr, cx, mainBottom + 19);
       newDirtyRects.push({ x: Math.round(cx - tagW / 2) - 2, y: mainBottom - 1, w: tagW + 4, h: bottomRulerHeight + 2 });
@@ -1614,6 +1754,8 @@ export const GannCanvas: React.FC<GannCanvasProps> = ({
     isAngleDrawMode,
     selectedAngleKey,
     selectedAngleTrend,
+    candles,
+    timePerUnit,
     priceToWorldY,
     worldToScreen,
   ]);

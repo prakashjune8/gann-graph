@@ -11,6 +11,11 @@ import {
   getAngleColor,
   parseRatioSpec,
 } from "../modules/custom-angles";
+import {
+  XAxisTimeMode,
+  ImportantDateCategory,
+  CustomPinnedDate,
+} from "../modules/time-cycles";
 
 // Hysteresis Cache Reset: Purge any persisted grid-state-storage from localStorage on reload
 if (typeof window !== "undefined") {
@@ -226,7 +231,16 @@ export interface GridState {
   selectedAngleTrend: CustomAngleTrend;
   angleSnapMode: AngleSnapMode;
 
+  // Dual X-Axis Time Display & Color-Coded Important Dates State
+  xAxisTimeMode: XAxisTimeMode;
+  importantDateToggles: Record<ImportantDateCategory, boolean>;
+  customPinnedDates: CustomPinnedDate[];
+
   // Actions
+  setXAxisTimeMode: (mode: XAxisTimeMode) => void;
+  toggleImportantDateCategory: (cat: ImportantDateCategory) => void;
+  addCustomPinnedDate: (date: string, label?: string) => void;
+  deleteCustomPinnedDate: (id: string) => void;
   setSelectedAngleId: (id: string | null) => void;
   setHoveredAngleId: (id: string | null) => void;
   setEditingAngleId: (id: string | null) => void;
@@ -408,6 +422,48 @@ export const useGridState = create<GridState>((set, get) => ({
 
   vaultSyncBadge: { visible: false, text: "", timestamp: 0 },
   setVaultSyncBadge: (badge) => set({ vaultSyncBadge: badge }),
+
+  // Dual X-Axis Time Display & Color-Coded Important Dates State & Actions
+  xAxisTimeMode: "T_PLUS_KEY_DATES",
+  importantDateToggles: {
+    SHORT_TERM: false,
+    SEASONAL: true,
+    ANNIVERSARY: true,
+    LONG_DURATION: false,
+    CUSTOM_PINNED: true,
+  },
+  customPinnedDates: [],
+
+  setXAxisTimeMode: (mode) => set({ xAxisTimeMode: mode }),
+  toggleImportantDateCategory: (cat) =>
+    set((s) => ({
+      importantDateToggles: {
+        ...s.importantDateToggles,
+        [cat]: !s.importantDateToggles[cat],
+      },
+    })),
+  addCustomPinnedDate: (date, label) => {
+    const clean = date.trim();
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(clean)) return;
+    set((s) => ({
+      customPinnedDates: [
+        ...s.customPinnedDates,
+        {
+          id: `pin-${Date.now()}-${Math.random().toString(36).slice(2, 5)}`,
+          date: clean,
+          label: (label && label.trim()) || "Pin",
+        },
+      ],
+      importantDateToggles: {
+        ...s.importantDateToggles,
+        CUSTOM_PINNED: true,
+      },
+    }));
+  },
+  deleteCustomPinnedDate: (id) =>
+    set((s) => ({
+      customPinnedDates: s.customPinnedDates.filter((p) => p.id !== id),
+    })),
 
   // Individual Custom Gann Angle Drawing State & Actions (Never overwrites manual seeds)
   customAngles: [],
