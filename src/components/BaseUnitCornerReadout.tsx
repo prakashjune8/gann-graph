@@ -2,15 +2,12 @@ import React from "react";
 import { useGridState } from "../store/useGridState";
 
 /**
- * W.D. Gann Digital Drafting Desk — Live 1/8-Inch Square Base-Unit (x, y) Corner Readout
+ * W.D. Gann Digital Drafting Desk — Top-Layer 1/8-Inch Square Base-Unit (x, y) Corner Readout
  * Module: src/components/BaseUnitCornerReadout.tsx
  *
- * Renders a clean, compact engineering legend card in the top-right corner of the canvas:
- * 1. Shows a miniature 1/8-inch base grid square diagram.
- * 2. Displays live active horizontal time value per 1/8-inch square (x = 1 bar / active timeframe).
- * 3. Displays live active vertical price value per 1/8-inch square (y = exact pricePerUnit in ₹ / points).
- * 4. Displays real-time scale lock mode (Auto-Fit, Custom Locked, or SutraScale Vibration Locked).
- * Updates instantaneously without obstructing market candles, Gann rays, or manual seeds.
+ * Always renders on the top-most UI layer (zIndex: 110) above canvas candles, overlays, and angle rays,
+ * docked cleanly below the top toolbar row and beside/below any [x, y] coordinate pill so readouts never overlap.
+ * Includes a one-click persisted Transparent / Opaque display toggle.
  */
 export const BaseUnitCornerReadout: React.FC = () => {
   const pricePerUnit = useGridState((s) => s.pricePerUnit);
@@ -19,24 +16,29 @@ export const BaseUnitCornerReadout: React.FC = () => {
   const showRightAxis = useGridState((s) => s.showRightAxis);
   const scaleLockMode = useGridState((s) => s.scaleLockMode);
   const autoFitY = useGridState((s) => s.autoFitY);
+  const isTransparent = useGridState((s) => s.isBaseUnitCardTransparent);
+  const toggleTransparent = useGridState((s) => s.toggleBaseUnitCardTransparent);
 
-  const formattedPrice = Number.isFinite(pricePerUnit) ? pricePerUnit.toFixed(2) : "25.00";
+  // Format cleanly up to 4 decimals without noisy trailing zeros (e.g. 25, 12.5, 3.125, 33.3333)
+  const formattedPrice = Number.isFinite(pricePerUnit)
+    ? String(Number(pricePerUnit.toFixed(4)))
+    : "25";
   const cleanTime = timePerUnit || "1D";
 
   // Mode badge styling
-  let badgeText = "✓ Dynamic Auto-Fit";
-  let badgeBg = "#E8F5E9";
+  let badgeText = "✓ Auto-Fit";
+  let badgeBg = isTransparent ? "rgba(232, 245, 233, 0.72)" : "#E8F5E9";
   let badgeColor = "#1B5E20";
   let badgeBorder = "#2E7D32";
 
   if (scaleLockMode === "VIBRATION_LOCKED") {
-    badgeText = "⚡ SutraScale Locked";
-    badgeBg = "#E0F2F1";
+    badgeText = "⚡ SutraScale";
+    badgeBg = isTransparent ? "rgba(224, 242, 241, 0.72)" : "#E0F2F1";
     badgeColor = "#004D40";
     badgeBorder = "#00796B";
   } else if (scaleLockMode === "CUSTOM" || !autoFitY) {
-    badgeText = "🔒 Custom Locked";
-    badgeBg = "#FFF8E1";
+    badgeText = "🔒 Custom";
+    badgeBg = isTransparent ? "rgba(255, 248, 225, 0.78)" : "#FFF8E1";
     badgeColor = "#B78103";
     badgeBorder = "#FFA000";
   }
@@ -44,33 +46,37 @@ export const BaseUnitCornerReadout: React.FC = () => {
   return (
     <div
       style={{
-        position: "absolute",
-        top: showTopAxis ? 50 : 20,
-        right: showRightAxis ? 96 : 18,
-        transition: "top 0.2s ease, right 0.2s ease",
-        backgroundColor: "rgba(247, 246, 240, 0.94)",
-        backdropFilter: "blur(4px)",
-        border: "1.5px solid rgba(74, 120, 102, 0.50)",
+        position: "fixed",
+        top: showTopAxis ? 74 : 46,
+        right: showRightAxis ? 96 : 16,
+        transition: "top 0.2s ease, right 0.2s ease, background-color 0.18s ease",
+        backgroundColor: isTransparent ? "rgba(247, 246, 240, 0.42)" : "#F7F6F0",
+        backdropFilter: isTransparent ? "blur(2px)" : "none",
+        border: isTransparent
+          ? "1.5px solid rgba(74, 120, 102, 0.45)"
+          : "1.5px solid rgba(46, 125, 50, 0.65)",
         borderRadius: "6px",
-        padding: "8px 12px",
-        boxShadow: "0 3px 10px rgba(0, 0, 0, 0.09)",
+        padding: "7px 11px",
+        boxShadow: isTransparent
+          ? "0 2px 6px rgba(0, 0, 0, 0.06)"
+          : "0 4px 14px rgba(30, 42, 36, 0.16)",
         fontFamily: "'Courier New', Courier, monospace",
         color: "#1E2A24",
-        zIndex: 35,
+        zIndex: 110,
         display: "flex",
         alignItems: "center",
-        gap: "10px",
+        gap: "9px",
         userSelect: "none",
         pointerEvents: "auto",
       }}
-      title="Live K&E 1/8-Inch Base-Unit Readout: 1 Minor Square = [x: 1 Bar, y: ₹/sq]"
+      title="Top-Layer K&E 1/8-Inch Base-Unit Readout: 1 Minor Square = [x: 1 Bar, y: ₹/sq]"
     >
       {/* Miniature 1/8-Inch Drafting Square Representation */}
       <div
         style={{
           width: "28px",
           height: "28px",
-          backgroundColor: "#FAF9F5",
+          backgroundColor: isTransparent ? "rgba(250, 249, 245, 0.45)" : "#FAF9F5",
           border: "1.5px solid #2E7D32",
           boxShadow: "inset 0 0 0 1px rgba(74, 120, 102, 0.2)",
           position: "relative",
@@ -82,13 +88,12 @@ export const BaseUnitCornerReadout: React.FC = () => {
         }}
         title="1/8-Inch Physical Square on K&E Paper (12px = 1 Minor Grid Square)"
       >
-        {/* Subtle internal crosshair lines simulating K&E paper */}
         <div
           style={{
             position: "absolute",
             width: "100%",
             height: "1px",
-            backgroundColor: "rgba(46, 125, 50, 0.25)",
+            backgroundColor: "rgba(46, 125, 50, 0.28)",
             top: "50%",
             left: 0,
           }}
@@ -98,7 +103,7 @@ export const BaseUnitCornerReadout: React.FC = () => {
             position: "absolute",
             height: "100%",
             width: "1px",
-            backgroundColor: "rgba(46, 125, 50, 0.25)",
+            backgroundColor: "rgba(46, 125, 50, 0.28)",
             left: "50%",
             top: 0,
           }}
@@ -109,7 +114,7 @@ export const BaseUnitCornerReadout: React.FC = () => {
             fontWeight: "bold",
             color: "#1B5E20",
             zIndex: 1,
-            backgroundColor: "rgba(250, 249, 245, 0.8)",
+            backgroundColor: isTransparent ? "rgba(250, 249, 245, 0.65)" : "rgba(250, 249, 245, 0.92)",
             padding: "0 1px",
           }}
         >
@@ -117,15 +122,15 @@ export const BaseUnitCornerReadout: React.FC = () => {
         </span>
       </div>
 
-      {/* Numerical Coordinate Data */}
-      <div style={{ display: "flex", flexDirection: "column", gap: "2px" }}>
-        <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: "8px" }}>
-          <span style={{ fontSize: "10px", fontWeight: "bold", color: "#1B5E20", letterSpacing: "0.4px" }}>
+      {/* Numerical Coordinate Data & Transparent/Opaque Toggle */}
+      <div style={{ display: "flex", flexDirection: "column", gap: "3px" }}>
+        <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: "6px" }}>
+          <span style={{ fontSize: "10px", fontWeight: "bold", color: "#1B5E20", letterSpacing: "0.3px" }}>
             BASE-UNIT (1/8" SQ)
           </span>
           <span
             style={{
-              fontSize: "9px",
+              fontSize: "8.5px",
               padding: "1px 5px",
               borderRadius: "3px",
               backgroundColor: badgeBg,
@@ -137,18 +142,40 @@ export const BaseUnitCornerReadout: React.FC = () => {
           >
             {badgeText}
           </span>
+          <button
+            onClick={toggleTransparent}
+            style={{
+              fontSize: "8.5px",
+              padding: "1px 5px",
+              borderRadius: "3px",
+              border: "1px solid rgba(74, 120, 102, 0.55)",
+              backgroundColor: isTransparent ? "rgba(255, 255, 255, 0.60)" : "#FFFFFF",
+              color: "#1E2A24",
+              fontWeight: "bold",
+              fontFamily: "'Courier New', Courier, monospace",
+              cursor: "pointer",
+              whiteSpace: "nowrap",
+            }}
+            title={
+              isTransparent
+                ? "Currently Transparent (candles & grid visible behind card). Click for solid Opaque mode."
+                : "Currently Opaque (solid high-contrast drafting card). Click for Transparent mode."
+            }
+          >
+            {isTransparent ? "🌓 Trans" : "🌔 Opaque"}
+          </button>
         </div>
 
-        <div style={{ display: "flex", alignItems: "center", gap: "10px", fontSize: "11px", marginTop: "1px" }}>
+        <div style={{ display: "flex", alignItems: "center", gap: "10px", fontSize: "11px" }}>
           <div>
-            <span style={{ color: "rgba(74, 120, 102, 0.9)", fontWeight: "bold" }}>x:</span>{" "}
-            <span style={{ color: "#2C3E35", fontWeight: "bold" }}>1 bar ({cleanTime})</span>
+            <span style={{ color: "rgba(42, 75, 62, 0.95)", fontWeight: "bold" }}>x:</span>{" "}
+            <span style={{ color: "#1E2A24", fontWeight: "bold" }}>1 bar ({cleanTime})</span>
           </div>
-          <div style={{ width: "1px", height: "12px", backgroundColor: "rgba(74, 120, 102, 0.3)" }} />
+          <div style={{ width: "1px", height: "12px", backgroundColor: "rgba(74, 120, 102, 0.35)" }} />
           <div>
-            <span style={{ color: "rgba(74, 120, 102, 0.9)", fontWeight: "bold" }}>y:</span>{" "}
+            <span style={{ color: "rgba(42, 75, 62, 0.95)", fontWeight: "bold" }}>y:</span>{" "}
             <strong style={{ color: "#1B5E20" }}>₹{formattedPrice}</strong>
-            <span style={{ fontSize: "9px", color: "#666" }}>/sq</span>
+            <span style={{ fontSize: "9px", color: "#4A5A52" }}>/sq</span>
           </div>
         </div>
       </div>

@@ -63,6 +63,8 @@ export const DraftingToolbar: React.FC<DraftingToolbarProps> = ({
   const scaleLockMode = useGridState((s) => s.scaleLockMode);
   const setCustomScale = useGridState((s) => s.setCustomScale);
   const fitViewportToActiveCandles = useGridState((s) => s.fitViewportToActiveCandles);
+  const isBaseUnitCardTransparent = useGridState((s) => s.isBaseUnitCardTransparent);
+  const toggleBaseUnitCardTransparent = useGridState((s) => s.toggleBaseUnitCardTransparent);
   const isAnglePanelOpen = useGridState((s) => s.isAnglePanelOpen);
   const setAnglePanelOpen = useGridState((s) => s.setAnglePanelOpen);
   const isAngleDrawMode = useGridState((s) => s.isAngleDrawMode);
@@ -1133,6 +1135,24 @@ export const DraftingToolbar: React.FC<DraftingToolbarProps> = ({
                 >
                   <span>⚡ SutraScale Vibration Lock</span>
                   <span style={{ fontSize: "9px" }}>Open</span>
+                </button>
+
+                <button
+                  onClick={toggleBaseUnitCardTransparent}
+                  style={{
+                    ...buttonStyle,
+                    width: "100%",
+                    justifyContent: "space-between",
+                    padding: "6px 9px",
+                    backgroundColor: isBaseUnitCardTransparent ? "#E8F5E9" : "#FFFFFF",
+                    borderColor: isBaseUnitCardTransparent ? "#2E7D32" : "rgba(74, 120, 102, 0.35)",
+                    color: isBaseUnitCardTransparent ? "#1B5E20" : "#2C3E35",
+                    fontWeight: "bold",
+                  }}
+                  title="Toggle top-right BASE-UNIT (1/8&quot; SQ) card between Transparent and solid Opaque display"
+                >
+                  <span>{isBaseUnitCardTransparent ? "🌓 Base-Unit Card: Transparent" : "🌔 Base-Unit Card: Opaque"}</span>
+                  <span style={{ fontSize: "9px" }}>Toggle</span>
                 </button>
               </div>
 

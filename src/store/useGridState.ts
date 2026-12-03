@@ -191,6 +191,9 @@ export interface GridState {
   // Custom Scale & Vibration Lock State
   customScaleLocked: boolean;
   scaleLockMode: "AUTO_FIT" | "CUSTOM" | "VIBRATION_LOCKED";
+  isBaseUnitCardTransparent: boolean;
+  toggleBaseUnitCardTransparent: () => void;
+  setBaseUnitCardTransparent: (transparent: boolean) => void;
   vibrationRay: {
     originCol: number;
     originPrice: number;
@@ -375,6 +378,32 @@ export const useGridState = create<GridState>((set, get) => ({
   autoFitY: true,
   customScaleLocked: false,
   scaleLockMode: "AUTO_FIT",
+  isBaseUnitCardTransparent:
+    typeof window !== "undefined"
+      ? window.localStorage.getItem("gann_base_unit_transparent") === "true"
+      : false,
+  toggleBaseUnitCardTransparent: () =>
+    set((s) => {
+      const next = !s.isBaseUnitCardTransparent;
+      try {
+        if (typeof window !== "undefined") {
+          window.localStorage.setItem("gann_base_unit_transparent", String(next));
+        }
+      } catch {
+        // Ignore storage errors
+      }
+      return { isBaseUnitCardTransparent: next };
+    }),
+  setBaseUnitCardTransparent: (transparent) => {
+    try {
+      if (typeof window !== "undefined") {
+        window.localStorage.setItem("gann_base_unit_transparent", String(transparent));
+      }
+    } catch {
+      // Ignore storage errors
+    }
+    set({ isBaseUnitCardTransparent: transparent });
+  },
   vibrationRay: null,
 
   vaultSyncBadge: { visible: false, text: "", timestamp: 0 },
