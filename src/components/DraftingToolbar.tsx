@@ -112,7 +112,7 @@ export const DraftingToolbar: React.FC<DraftingToolbarProps> = ({
   const [customScaleInput, setCustomScaleInput] = useState("");
   const [customSquareN, setCustomSquareN] = useState("");
   const [isSutraScaleModalOpen, setIsSutraScaleModalOpen] = useState(false);
-  const [openMenu, setOpenMenu] = useState<"NONE" | "TOOLS" | "OVERLAYS" | "SCALING">("NONE");
+  const [openMenu, setOpenMenu] = useState<"NONE" | "TOOLS" | "OVERLAYS" | "CYCLES_SHEETS" | "SCALING">("NONE");
   const menuContainerRef = useRef<HTMLDivElement | null>(null);
 
   // Live matched count per Important Date category (computed only when Overlays menu is open)
@@ -124,7 +124,7 @@ export const DraftingToolbar: React.FC<DraftingToolbarProps> = ({
       LONG_DURATION: 0,
       CUSTOM_PINNED: 0,
     };
-    if (openMenu !== "OVERLAYS" || candles.length === 0) return counts;
+    if (openMenu !== "CYCLES_SHEETS" || candles.length === 0) return counts;
     const markers = computeImportantDateMarkers({
       candles,
       lowestSeed,
@@ -196,8 +196,11 @@ export const DraftingToolbar: React.FC<DraftingToolbarProps> = ({
     (showPatterns ? 1 : 0) +
     (showVolumeBars ? 1 : 0) +
     (showGannRay ? 1 : 0) +
-    (transparentOverlay.enabled ? 1 : 0) +
     overlayModuleTools.filter((t) => (t.isActive ? t.isActive(GridBridge) : false)).length;
+
+  const activeCyclesSheetsCount =
+    Object.values(importantDateToggles).filter(Boolean).length +
+    (transparentOverlay.enabled ? 1 : 0);
 
   const [coordinatorState, setCoordinatorState] = useState(DataDisplayCoordinator.getState());
 
@@ -771,6 +774,154 @@ export const DraftingToolbar: React.FC<DraftingToolbarProps> = ({
                 );
               })}
 
+              {/* Sub-group C: Four-Sided Axis Rulers */}
+              <div
+                style={{
+                  fontSize: "9.5px",
+                  fontWeight: "bold",
+                  color: "#4A7866",
+                  borderBottom: "1px solid rgba(74, 120, 102, 0.22)",
+                  paddingBottom: "3px",
+                  marginTop: "2px",
+                }}
+              >
+                AXIS RULERS
+              </div>
+              <div style={{ display: "grid", gridTemplateColumns: "repeat(4, 1fr)", gap: "4px" }}>
+                <button
+                  onClick={toggleTopAxis}
+                  style={{
+                    ...buttonStyle,
+                    padding: "4px 4px",
+                    fontSize: "9.5px",
+                    justifyContent: "center",
+                    backgroundColor: showTopAxis ? "#E8F5E9" : "#FFFFFF",
+                    borderColor: showTopAxis ? "#2E7D32" : "rgba(74, 120, 102, 0.35)",
+                    color: showTopAxis ? "#1B5E20" : "#777",
+                    fontWeight: showTopAxis ? "bold" : "normal",
+                  }}
+                >
+                  Top
+                </button>
+                <button
+                  onClick={toggleBottomAxis}
+                  style={{
+                    ...buttonStyle,
+                    padding: "4px 4px",
+                    fontSize: "9.5px",
+                    justifyContent: "center",
+                    backgroundColor: showBottomAxis ? "#E8F5E9" : "#FFFFFF",
+                    borderColor: showBottomAxis ? "#2E7D32" : "rgba(74, 120, 102, 0.35)",
+                    color: showBottomAxis ? "#1B5E20" : "#777",
+                    fontWeight: showBottomAxis ? "bold" : "normal",
+                  }}
+                >
+                  Btm
+                </button>
+                <button
+                  onClick={toggleLeftAxis}
+                  style={{
+                    ...buttonStyle,
+                    padding: "4px 4px",
+                    fontSize: "9.5px",
+                    justifyContent: "center",
+                    backgroundColor: showLeftAxis ? "#E8F5E9" : "#FFFFFF",
+                    borderColor: showLeftAxis ? "#2E7D32" : "rgba(74, 120, 102, 0.35)",
+                    color: showLeftAxis ? "#1B5E20" : "#777",
+                    fontWeight: showLeftAxis ? "bold" : "normal",
+                  }}
+                >
+                  Left
+                </button>
+                <button
+                  onClick={toggleRightAxis}
+                  style={{
+                    ...buttonStyle,
+                    padding: "4px 4px",
+                    fontSize: "9.5px",
+                    justifyContent: "center",
+                    backgroundColor: showRightAxis ? "#E8F5E9" : "#FFFFFF",
+                    borderColor: showRightAxis ? "#2E7D32" : "rgba(74, 120, 102, 0.35)",
+                    color: showRightAxis ? "#1B5E20" : "#777",
+                    fontWeight: showRightAxis ? "bold" : "normal",
+                  }}
+                >
+                  Right
+                </button>
+              </div>
+              <button
+                onClick={toggleAxisTransparency}
+                style={{
+                  ...buttonStyle,
+                  width: "100%",
+                  justifyContent: "space-between",
+                  padding: "4px 8px",
+                  fontSize: "9.5px",
+                  backgroundColor: isAxisTransparent ? "#E8F5E9" : "#FFFFFF",
+                  borderColor: isAxisTransparent ? "#2E7D32" : "rgba(74, 120, 102, 0.35)",
+                  color: isAxisTransparent ? "#1B5E20" : "#555",
+                  fontWeight: isAxisTransparent ? "bold" : "normal",
+                }}
+              >
+                <span>{isAxisTransparent ? "🌓 Transparent Axes" : "🌔 Solid Axes"}</span>
+                <span>Toggle</span>
+              </button>
+
+            </div>
+          )}
+        </div>
+
+        {/* 2.5. DEDICATED CYCLES & SHEETS SECTION (Seasonal/Time Cycles + Transparent Overlay Sheets) */}
+        <div style={{ position: "relative" }}>
+          <button
+            onClick={() => {
+              setIsSeedModalOpen(false);
+              setOpenMenu((prev) => (prev === "CYCLES_SHEETS" ? "NONE" : "CYCLES_SHEETS"));
+            }}
+            style={{
+              ...buttonStyle,
+              padding: "4px 9px",
+              whiteSpace: "nowrap",
+              backgroundColor:
+                openMenu === "CYCLES_SHEETS"
+                  ? "#E0F2F1"
+                  : transparentOverlay.enabled
+                  ? "#F0FDFA"
+                  : "#FFFFFF",
+              borderColor:
+                openMenu === "CYCLES_SHEETS" || transparentOverlay.enabled
+                  ? "#0F766E"
+                  : "rgba(74, 120, 102, 0.55)",
+              color: "#0F766E",
+              fontWeight: "bold",
+            }}
+            title="Open Cycles & Sheets Menu: Seasonal & Time Cycles, X-Axis Date Mode, and Transparent Overlay Sheets (Sq 52/90/144/Circle 360 & Custom)"
+          >
+            ?? Cycles &amp; Sheets ({activeCyclesSheetsCount}) ?
+          </button>
+
+          {openMenu === "CYCLES_SHEETS" && (
+            <div
+              style={{
+                position: "absolute",
+                top: "100%",
+                left: 0,
+                marginTop: "6px",
+                width: "328px",
+                maxHeight: "calc(100vh - 110px)",
+                overflowY: "auto",
+                backgroundColor: "#FAF9F5",
+                border: "1.5px solid #0F766E",
+                borderRadius: "6px",
+                padding: "9px",
+                boxShadow: "0 8px 24px rgba(30, 42, 36, 0.22)",
+                zIndex: 1000,
+                display: "flex",
+                flexDirection: "column",
+                gap: "7px",
+                fontFamily: "'Courier New', Courier, monospace",
+              }}
+            >
               {/* Sub-group B2: Transparent Overlay Sheet (General Sq52/90/144/Circle360 + Custom) */}
               <div
                 style={{
@@ -1262,99 +1413,8 @@ export const DraftingToolbar: React.FC<DraftingToolbarProps> = ({
                 </div>
               )}
 
-              {/* Sub-group C: Four-Sided Axis Rulers */}
-              <div
-                style={{
-                  fontSize: "9.5px",
-                  fontWeight: "bold",
-                  color: "#4A7866",
-                  borderBottom: "1px solid rgba(74, 120, 102, 0.22)",
-                  paddingBottom: "3px",
-                  marginTop: "2px",
-                }}
-              >
-                AXIS RULERS
-              </div>
-              <div style={{ display: "grid", gridTemplateColumns: "repeat(4, 1fr)", gap: "4px" }}>
-                <button
-                  onClick={toggleTopAxis}
-                  style={{
-                    ...buttonStyle,
-                    padding: "4px 4px",
-                    fontSize: "9.5px",
-                    justifyContent: "center",
-                    backgroundColor: showTopAxis ? "#E8F5E9" : "#FFFFFF",
-                    borderColor: showTopAxis ? "#2E7D32" : "rgba(74, 120, 102, 0.35)",
-                    color: showTopAxis ? "#1B5E20" : "#777",
-                    fontWeight: showTopAxis ? "bold" : "normal",
-                  }}
-                >
-                  Top
-                </button>
-                <button
-                  onClick={toggleBottomAxis}
-                  style={{
-                    ...buttonStyle,
-                    padding: "4px 4px",
-                    fontSize: "9.5px",
-                    justifyContent: "center",
-                    backgroundColor: showBottomAxis ? "#E8F5E9" : "#FFFFFF",
-                    borderColor: showBottomAxis ? "#2E7D32" : "rgba(74, 120, 102, 0.35)",
-                    color: showBottomAxis ? "#1B5E20" : "#777",
-                    fontWeight: showBottomAxis ? "bold" : "normal",
-                  }}
-                >
-                  Btm
-                </button>
-                <button
-                  onClick={toggleLeftAxis}
-                  style={{
-                    ...buttonStyle,
-                    padding: "4px 4px",
-                    fontSize: "9.5px",
-                    justifyContent: "center",
-                    backgroundColor: showLeftAxis ? "#E8F5E9" : "#FFFFFF",
-                    borderColor: showLeftAxis ? "#2E7D32" : "rgba(74, 120, 102, 0.35)",
-                    color: showLeftAxis ? "#1B5E20" : "#777",
-                    fontWeight: showLeftAxis ? "bold" : "normal",
-                  }}
-                >
-                  Left
-                </button>
-                <button
-                  onClick={toggleRightAxis}
-                  style={{
-                    ...buttonStyle,
-                    padding: "4px 4px",
-                    fontSize: "9.5px",
-                    justifyContent: "center",
-                    backgroundColor: showRightAxis ? "#E8F5E9" : "#FFFFFF",
-                    borderColor: showRightAxis ? "#2E7D32" : "rgba(74, 120, 102, 0.35)",
-                    color: showRightAxis ? "#1B5E20" : "#777",
-                    fontWeight: showRightAxis ? "bold" : "normal",
-                  }}
-                >
-                  Right
-                </button>
-              </div>
-              <button
-                onClick={toggleAxisTransparency}
-                style={{
-                  ...buttonStyle,
-                  width: "100%",
-                  justifyContent: "space-between",
-                  padding: "4px 8px",
-                  fontSize: "9.5px",
-                  backgroundColor: isAxisTransparent ? "#E8F5E9" : "#FFFFFF",
-                  borderColor: isAxisTransparent ? "#2E7D32" : "rgba(74, 120, 102, 0.35)",
-                  color: isAxisTransparent ? "#1B5E20" : "#555",
-                  fontWeight: isAxisTransparent ? "bold" : "normal",
-                }}
-              >
-                <span>{isAxisTransparent ? "🌓 Transparent Axes" : "🌔 Solid Axes"}</span>
-                <span>Toggle</span>
-              </button>
 
+              <div style={{ borderTop: "1.5px dashed rgba(15, 118, 110, 0.25)", margin: "2px 0" }} />
               {/* Sub-group D: Dual X-Axis Time Display Mode */}
               <div
                 style={{
