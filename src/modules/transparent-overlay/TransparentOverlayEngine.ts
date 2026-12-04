@@ -607,11 +607,10 @@ export function renderTransparentOverlaySheet(params: {
     ctx.stroke();
   }
 
-  // 3. Internal Horizontal Price Divisions (8ths / 12ths / 16ths) + 50% (1/2) Grand Center
+  // 3. Internal Horizontal Price Divisions (8ths / 12ths / 16ths) + 50% (4/8) Grand Center
   const visRightEdge = Math.min(q1ClipRight - 6, rectRight - 4);
   const visLeftEdge = Math.max(q1ClipLeft + 4, rectLeft + 4);
   const visTopEdge = Math.max(q1ClipTop + 22, rectTop + 6);
-  const visBottomEdge = Math.min(q1ClipBottom - 10, rectBottom - 8);
 
   for (let i = 1; i < subdivisions; i++) {
     const frac = i / subdivisions;
@@ -625,7 +624,7 @@ export function renderTransparentOverlaySheet(params: {
 
     if (isMid) {
       ctx.globalAlpha = halfAlpha;
-      ctx.strokeStyle = "#B91C1C"; // Classic Gann 50% Grand Center
+      ctx.strokeStyle = "#B91C1C"; // Classic Gann 50% (4/8) Grand Center
       ctx.lineWidth = 1.6;
       ctx.setLineDash([6, 3]);
     } else if (isQuarter) {
@@ -640,22 +639,9 @@ export function renderTransparentOverlaySheet(params: {
       ctx.setLineDash([2, 3]);
     }
     ctx.stroke();
-
-    // Crisp horizontal edge labels with adapted ₹ price (visible when box is tall enough)
-    const levelPrice = Math.max(0, Math.round((priceLow + frac * (priceHigh - priceLow)) * 100) / 100);
-    if (py >= q1ClipTop + 18 && py <= q1ClipBottom - 10 && rectH >= 90) {
-      if (isMid) {
-        drawEdgeLabel(ctx, `1/2 (50%) ₹${levelPrice.toLocaleString("en-IN")}`, visRightEdge, py, "#B91C1C", opacity, "right");
-      } else if (isQuarter && rectH >= 140) {
-        const qNum = Math.round((i * 4) / subdivisions);
-        drawEdgeLabel(ctx, `${qNum}/4 ₹${levelPrice.toLocaleString("en-IN")}`, visRightEdge, py, primaryStroke, opacity, "right");
-      } else if (subdivisions === 8 && rectH >= 240) {
-        drawEdgeLabel(ctx, `${i}/8`, visRightEdge, py, primaryStroke, opacity, "right");
-      }
-    }
   }
 
-  // 4. Internal Vertical Time-Cycle Divisions (8ths / 12ths / 16ths) + 50% (1/2) Vertical Center
+  // 4. Internal Vertical Time-Cycle Divisions (8ths / 12ths / 16ths) + 50% (4/8) Vertical Center
   for (let i = 1; i < subdivisions; i++) {
     const frac = i / subdivisions;
     const px = rectLeft + frac * rectW;
@@ -683,15 +669,6 @@ export function renderTransparentOverlaySheet(params: {
       ctx.setLineDash([2, 3]);
     }
     ctx.stroke();
-
-    if (px >= q1ClipLeft + 24 && px <= q1ClipRight - 24 && rectW >= 120) {
-      if (isMid) {
-        drawEdgeLabel(ctx, "1/2 T", px, visBottomEdge, "#B91C1C", opacity, "center");
-      } else if (isQuarter && rectW >= 220) {
-        const qNum = Math.round((i * 4) / subdivisions);
-        drawEdgeLabel(ctx, `${qNum}/4 T`, px, visBottomEdge, primaryStroke, opacity, "center");
-      }
-    }
   }
 
   // 5. Rule of Thirds (1/3 & 2/3 — BOTH Horizontal Price & Vertical Time) in Distinct Amber Accent
@@ -890,9 +867,9 @@ export function renderTransparentOverlaySheet(params: {
   }
   ctx.restore();
 
-  // 8. Overlay's Own Local (x, y) Axis Rulers:
-  //    - Price (₹) on BOTH Left (West) and Right (East) edges (>= ₹0)
-  //    - Calendar Day + T+no on BOTH Top (North) and Bottom (South) edges (padded above 32px bottom ruler)
+  // 8. Overlay's Four-Sided Perimeter Rulers (All 8 Divisions: 0, 1/8, 2/8, 3/8, 4/8, 5/8, 6/8, 7/8, 1):
+  //    - Left (West) & Right (East): Division + Price Unit (₹, clamped >= ₹0)
+  //    - Top (North) & Bottom (South): Division + Calendar Date Unit (no T+ prefix)
   ctx.save();
   ctx.setLineDash([]);
   ctx.strokeStyle = primaryStroke;
@@ -901,25 +878,31 @@ export function renderTransparentOverlaySheet(params: {
   ctx.font = "bold 8px 'Courier New', Courier, monospace";
 
   const xUnitsTotal = timeCols;
-  const axisTickSteps = subdivisions <= 19 ? subdivisions : 8;
   const totalPriceSpan = Math.max(0, priceHigh - priceLow);
+  const eighthSteps = 8;
+  const eighthDivLabel = (idx: number): string =>
+    idx === 0 ? "0" : idx === eighthSteps ? "1" : `${idx}/8`;
 
-  // 8a. Left (West) & Right (East) Price (₹) Rulers
+  // 8a. Left (West) & Right (East) Price (₹) + 1/8..1 Rulers
   const showLeftEdge = rectLeft >= q1ClipLeft + 2 && rectLeft <= q1ClipRight - 4;
   const showRightEdge = rectRight >= q1ClipLeft + 4 && rectRight <= q1ClipRight - 2;
   if (showLeftEdge || showRightEdge) {
     ctx.lineWidth = 1.05;
     let lastYLabel = Infinity;
-    for (let i = 0; i <= axisTickSteps; i++) {
-      const frac = i / axisTickSteps;
+    for (let i = 0; i <= eighthSteps; i++) {
+      const frac = i / eighthSteps;
       const ty = rectBottom - frac * rectH;
       if (ty < q1ClipTop + 8 || ty > q1ClipBottom - 8) continue;
 
-      const isMajorTick = i === 0 || i === axisTickSteps || i * 2 === axisTickSteps;
+      const isHalf = i === 4;
+      const isMajorTick = i === 0 || i === eighthSteps || isHalf || i === 2 || i === 6;
       const tickLen = isMajorTick ? 6 : 4;
       const rungPrice = Math.max(0, Math.round(priceLow + frac * totalPriceSpan));
-      const priceLabel = `₹${rungPrice.toLocaleString("en-IN")}`;
+      const divTag = eighthDivLabel(i);
+      const priceLabel = `${divTag} ₹${rungPrice.toLocaleString("en-IN")}`;
+      const lblColor = isHalf ? "#B91C1C" : primaryStroke;
 
+      ctx.strokeStyle = lblColor;
       if (showLeftEdge) {
         ctx.beginPath();
         ctx.moveTo(rectLeft, ty);
@@ -933,36 +916,48 @@ export function renderTransparentOverlaySheet(params: {
         ctx.stroke();
       }
 
-      if (Math.abs(lastYLabel - ty) >= 22 || i === 0 || i === axisTickSteps) {
-        if (showLeftEdge && rectLeft - tickLen - 44 >= q1ClipLeft) {
-          drawEdgeLabel(ctx, priceLabel, rectLeft - tickLen - 2, ty, primaryStroke, opacity, "right");
+      if (Math.abs(lastYLabel - ty) >= 15 || i === 0 || i === 4 || i === eighthSteps) {
+        if (showLeftEdge) {
+          if (rectLeft - tickLen - 64 >= q1ClipLeft) {
+            drawEdgeLabel(ctx, priceLabel, rectLeft - tickLen - 2, ty, lblColor, opacity, "right");
+          } else {
+            drawEdgeLabel(ctx, priceLabel, rectLeft + 4, ty, lblColor, opacity, "left");
+          }
         }
-        if (showRightEdge && rectRight + tickLen + 44 <= q1ClipRight) {
-          drawEdgeLabel(ctx, priceLabel, rectRight + tickLen + 2, ty, primaryStroke, opacity, "left");
+        if (showRightEdge) {
+          if (rectRight + tickLen + 64 <= q1ClipRight) {
+            drawEdgeLabel(ctx, priceLabel, rectRight + tickLen + 2, ty, lblColor, opacity, "left");
+          } else {
+            drawEdgeLabel(ctx, priceLabel, rectRight - 4, ty, lblColor, opacity, "right");
+          }
         }
         lastYLabel = ty;
       }
     }
   }
 
-  // 8b. Bottom (South) & Top (North) Calendar Day + T+no Rulers
+  // 8b. Bottom (South) & Top (North) Calendar Date + 1/8..1 Rulers (T+ removed)
   const showBottomEdge = rectBottom >= q1ClipTop + 18 && rectBottom <= q1ClipBottom - 14;
   const showTopEdge = rectTop >= q1ClipTop + 16 && rectTop <= q1ClipBottom - 18;
   if (showBottomEdge || showTopEdge) {
     ctx.lineWidth = 1.05;
     let lastXLabel = -Infinity;
-    for (let i = 0; i <= axisTickSteps; i++) {
-      const frac = i / axisTickSteps;
+    for (let i = 0; i <= eighthSteps; i++) {
+      const frac = i / eighthSteps;
       const tx = rectLeft + frac * rectW;
       if (tx < q1ClipLeft + 18 || tx > q1ClipRight - 18) continue;
 
-      const isMajorTick = i === 0 || i === axisTickSteps || i * 2 === axisTickSteps;
+      const isHalf = i === 4;
+      const isMajorTick = i === 0 || i === eighthSteps || isHalf || i === 2 || i === 6;
       const tickLen = isMajorTick ? 6 : 4;
       const colAtTick = Math.round(colStart + frac * xUnitsTotal);
       const isoDate = resolveDateForGridCol(candles, colAtTick, timePerUnit);
       const dayMonth = formatCompactDayMonth(isoDate);
-      const timeLabel = `T+${colAtTick} ${dayMonth}`;
+      const divTag = eighthDivLabel(i);
+      const calLabel = `${divTag} ${dayMonth}`;
+      const lblColor = isHalf ? "#B91C1C" : primaryStroke;
 
+      ctx.strokeStyle = lblColor;
       if (showBottomEdge) {
         ctx.beginPath();
         ctx.moveTo(tx, rectBottom);
@@ -976,12 +971,12 @@ export function renderTransparentOverlaySheet(params: {
         ctx.stroke();
       }
 
-      if (tx - lastXLabel >= 78 || i === axisTickSteps) {
+      if (tx - lastXLabel >= 52 || i === 0 || i === 4 || i === eighthSteps) {
         if (showBottomEdge && rectBottom + tickLen + 12 <= q1ClipBottom) {
-          drawEdgeLabel(ctx, timeLabel, tx, rectBottom + tickLen + 6, primaryStroke, opacity, "center");
+          drawEdgeLabel(ctx, calLabel, tx, rectBottom + tickLen + 6, lblColor, opacity, "center");
         }
         if (showTopEdge && rectTop - tickLen - 12 >= q1ClipTop) {
-          drawEdgeLabel(ctx, timeLabel, tx, rectTop - tickLen - 6, primaryStroke, opacity, "center");
+          drawEdgeLabel(ctx, calLabel, tx, rectTop - tickLen - 6, lblColor, opacity, "center");
         }
         lastXLabel = tx;
       }

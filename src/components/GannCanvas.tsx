@@ -1790,7 +1790,7 @@ export const GannCanvas: React.FC<GannCanvasProps> = ({
 
           // Local Overlay Cursor Coordinate Readout Pill (stays clear of screen edges)
           ctx.save();
-          const ovBadge = `[${ovBounds.sheetTitle}] x:${localX} y:${localY} | ₹${freePrice.toLocaleString("en-IN", { maximumFractionDigits: 2 })} | T+${freeCol} (${freeDate})`;
+          const ovBadge = `[${ovBounds.sheetTitle}] x:${localX} y:${localY} | ₹${freePrice.toLocaleString("en-IN", { maximumFractionDigits: 2 })} | ${freeDate}`;
           ctx.font = "bold 9.5px 'Courier New', Courier, monospace";
           const txtW = ctx.measureText(ovBadge).width;
           const bW = txtW + 12;
