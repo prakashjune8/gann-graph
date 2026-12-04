@@ -55,7 +55,23 @@ DEFAULT_FAILED_DIR = DEFAULT_VAULT_ROOT / "03_FAILED_OR_SKIPPED"
 DEFAULT_BACKUP_DIR = DEFAULT_VAULT_ROOT / "05_BACKUPS"
 
 # Strict Bullion Blacklist (Never ingested, backtested, or stored)
-BULLION_BLACKLIST = ("GOLD", "SILVER", "BULLION", "GOLDPETAL", "GOLDM", "SILVERM", "SILVERMIC")
+BULLION_BLACKLIST = ("GOLD", "SILVER", "BULLION", "GOLDPETAL", "GOLDM", "SILVERM", "SILVERMIC", "XAU", "XAG")
+
+import hashlib
+
+def _deterministic_token(prefix: str, sym: str) -> int:
+    raw = f"{prefix}_{str(sym).strip().upper()}".encode("utf-8")
+    return int(hashlib.blake2b(raw, digest_size=4).hexdigest(), 16) % 2147483647
+
+def _normalize_zero_ohl_df(df):
+    df = df.copy()
+    c = df["close"]
+    df.loc[df["open"] <= 0, "open"] = c[df["open"] <= 0]
+    df.loc[df["high"] <= 0, "high"] = c[df["high"] <= 0]
+    df.loc[df["low"] <= 0, "low"] = c[df["low"] <= 0]
+    df["high"] = df[["high", "open", "close"]].max(axis=1)
+    df["low"] = df[["low", "open", "close"]].min(axis=1)
+    return df
 
 # Permitted MCX Energy & Base Metal Underlyings
 PERMITTED_MCX_UNDERLYINGS = (
@@ -139,7 +155,7 @@ def init_duckdb(db_path: Optional[str] = None, max_retries: int = 5) -> duckdb.D
             asset_class VARCHAR DEFAULT 'INDEX',
             segment VARCHAR DEFAULT 'INDICES',
             timeframe VARCHAR DEFAULT '1D',
-            PRIMARY KEY (instrument_token, timestamp)
+            PRIMARY KEY (instrument_token, timestamp, timeframe)
         );
     """)
 
@@ -421,6 +437,14 @@ def sync_instrument_data(
             df["instrument_token"] = token
             df["asset_class"] = asset_class
             df["segment"] = segment
+            tf_map = {
+                "minute": "1m",
+                "5minute": "5m",
+                "15minute": "15m",
+                "60minute": "60m",
+                "day": "1D",
+            }
+            df["timeframe"] = tf_map.get(interval, "1m")
 
             if "oi" not in df.columns:
                 df["oi"] = 0
@@ -429,11 +453,11 @@ def sync_instrument_data(
             conn.execute("""
                 INSERT OR REPLACE INTO market_data (
                     symbol, exchange, instrument_token, timestamp,
-                    open, high, low, close, volume, oi, asset_class, segment
+                    open, high, low, close, volume, oi, asset_class, segment, timeframe
                 )
                 SELECT 
                     symbol, exchange, instrument_token, timestamp,
-                    open, high, low, close, volume, oi, asset_class, segment
+                    open, high, low, close, volume, oi, asset_class, segment, timeframe
                 FROM df_stage
             """)
             conn.unregister("df_stage")
@@ -730,7 +754,7 @@ def import_nse_bhavcopy(
                 vol_col = cols_map.get("TOTTRDQTY", cols_map.get("VOLUME"))
 
                 parsed_dates = pd.to_datetime(df_eq[time_col].astype(str).str.strip(), dayfirst=True, errors="coerce")
-                tokens = df_eq[sym_col].apply(lambda s: abs(hash("NSE_" + str(s))) % 2147483647)
+                tokens = df_eq[sym_col].apply(lambda s: _deterministic_token("NSE", s))
 
                 norm_df = pd.DataFrame({
                     "symbol": df_eq[sym_col].astype(str).str.strip(),
@@ -759,7 +783,7 @@ def import_nse_bhavcopy(
                 oi_col = cols_map.get("OPEN_INT")
 
                 parsed_dates = pd.to_datetime(df[time_col].astype(str).str.strip(), dayfirst=True, errors="coerce")
-                tokens = df[sym_col].apply(lambda s: abs(hash("NFO_" + str(s))) % 2147483647)
+                tokens = df[sym_col].apply(lambda s: _deterministic_token("NFO", s))
 
                 norm_df = pd.DataFrame({
                     "symbol": df[sym_col].astype(str).str.strip(),
@@ -779,19 +803,26 @@ def import_nse_bhavcopy(
             else:
                 raise ValueError(f"Unrecognized NSE Bhavcopy layout headers: {list(df.columns[:6])}")
 
+            # Strict Bullion Exclusion on NSE Equities/ETFs/Derivatives (GOLDBEES, SILVERBEES, XAU, XAG, etc.)
+            bullion_mask = norm_df["symbol"].astype(str).str.upper().apply(
+                lambda s: any(b in s for b in BULLION_BLACKLIST)
+            )
+            norm_df = norm_df[~bullion_mask]
             norm_df = norm_df[norm_df["timestamp"].notna() & (norm_df["close"] > 0)]
             if norm_df.empty:
                 raise ValueError("No valid rows after normalization")
+            norm_df = _normalize_zero_ohl_df(norm_df)
+            norm_df["timeframe"] = "1D"
 
             conn.register("df_nse_stage", norm_df)
             conn.execute("""
                 INSERT OR REPLACE INTO market_data (
                     symbol, exchange, instrument_token, timestamp,
-                    open, high, low, close, volume, oi, asset_class, segment
+                    open, high, low, close, volume, oi, asset_class, segment, timeframe
                 )
                 SELECT 
                     symbol, exchange, instrument_token, timestamp,
-                    open, high, low, close, volume, oi, asset_class, segment
+                    open, high, low, close, volume, oi, asset_class, segment, timeframe
                 FROM df_nse_stage
             """)
             conn.unregister("df_nse_stage")
@@ -910,7 +941,7 @@ def import_mcx_bhavcopy(
                 continue
 
             parsed_dates = pd.to_datetime(filtered_df[date_col].astype(str).str.strip(), dayfirst=True, errors="coerce")
-            tokens = filtered_df[sym_col].apply(lambda s: abs(hash("MCX_" + str(s))) % 2147483647)
+            tokens = filtered_df[sym_col].apply(lambda s: _deterministic_token("MCX", s))
 
             norm_df = pd.DataFrame({
                 "symbol": filtered_df[sym_col].astype(str).str.strip(),
@@ -930,15 +961,17 @@ def import_mcx_bhavcopy(
             norm_df = norm_df[norm_df["timestamp"].notna() & (norm_df["close"] > 0)]
 
             if not norm_df.empty:
+                norm_df = _normalize_zero_ohl_df(norm_df)
+                norm_df["timeframe"] = "1D"
                 conn.register("df_mcx_stage", norm_df)
                 conn.execute("""
                     INSERT OR REPLACE INTO market_data (
                         symbol, exchange, instrument_token, timestamp,
-                        open, high, low, close, volume, oi, asset_class, segment
+                        open, high, low, close, volume, oi, asset_class, segment, timeframe
                     )
                     SELECT 
                         symbol, exchange, instrument_token, timestamp,
-                        open, high, low, close, volume, oi, asset_class, segment
+                        open, high, low, close, volume, oi, asset_class, segment, timeframe
                     FROM df_mcx_stage
                 """)
                 conn.unregister("df_mcx_stage")

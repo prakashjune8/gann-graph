@@ -152,7 +152,7 @@ class VaultJsApi:
             return {"success": False, "series": [], "totalCount": 0, "message": "Vault manager backend is offline."}
         return vault_manager.list_vault_series()
 
-    def check_vault_update(self, symbol="NIFTY 50", current_count=0, current_latest_ts=None):
+    def check_vault_update(self, symbol="NIFTY 50", current_count=0, current_latest_ts=None, timeframe="1D"):
         if not vault_manager:
             return {
                 "success": False,
@@ -162,17 +162,17 @@ class VaultJsApi:
                 "newCount": current_count,
                 "message": "Vault manager backend is offline."
             }
-        return vault_manager.check_vault_update(symbol, int(current_count or 0), current_latest_ts)
+        return vault_manager.check_vault_update(symbol, int(current_count or 0), current_latest_ts, timeframe)
 
     def process_drop_inbox(self):
         if not vault_manager:
             return {"success": False, "processed": 0, "rows": 0, "message": "Vault manager backend is offline."}
         return vault_manager.process_drop_inbox()
 
-    def get_series_version(self, symbol="NIFTY 50"):
+    def get_series_version(self, symbol="NIFTY 50", timeframe="1D"):
         if not vault_manager:
             return {"success": False, "symbol": symbol, "rowCount": 0, "latestTimestamp": None}
-        return vault_manager.get_series_version(symbol)
+        return vault_manager.get_series_version(symbol, timeframe)
 
 
 def perform_startup_sync():

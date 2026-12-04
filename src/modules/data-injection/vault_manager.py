@@ -16,7 +16,9 @@ import sys
 import shutil
 import zipfile
 import json
+import math
 import time
+import threading
 import logging
 from datetime import datetime, timezone
 from pathlib import Path
@@ -33,6 +35,9 @@ if not logger.handlers:
     handler.setFormatter(logging.Formatter("%(asctime)s [%(levelname)s] %(message)s"))
     logger.addHandler(handler)
     logger.setLevel(logging.INFO)
+
+# Process-wide DuckDB single-writer / multi-reader synchronization lock
+_DUCKDB_LOCK = threading.RLock()
 
 # Default Local Vault Directory Paths
 DEFAULT_VAULT_ROOT = Path("D:/GannMarketVault")
@@ -186,6 +191,7 @@ def check_vault_status(vault_root: Path = DEFAULT_VAULT_ROOT) -> Dict[str, Any]:
         }
 
     conn = None
+    _DUCKDB_LOCK.acquire()
     try:
         conn = duckdb.connect(str(db_file), read_only=True)
         # Check table
@@ -222,6 +228,7 @@ def check_vault_status(vault_root: Path = DEFAULT_VAULT_ROOT) -> Dict[str, Any]:
                 conn.close()
             except Exception:
                 pass
+        _DUCKDB_LOCK.release()
 
     status_str = "HEALTHY" if record_count > 0 else "EMPTY_DB"
     return {
@@ -601,41 +608,49 @@ def initialize_fresh_vault(vault_root: Path = DEFAULT_VAULT_ROOT) -> Dict[str, A
         db_file = root / "04_VAULT_DB" / "gann_market_data.duckdb"
 
         if duckdb:
-            conn = duckdb.connect(str(db_file))
-            conn.execute("""
-                CREATE TABLE IF NOT EXISTS market_data (
-                    symbol VARCHAR NOT NULL,
-                    exchange VARCHAR NOT NULL,
-                    instrument_token BIGINT NOT NULL,
-                    timestamp TIMESTAMP NOT NULL,
-                    open DOUBLE NOT NULL,
-                    high DOUBLE NOT NULL,
-                    low DOUBLE NOT NULL,
-                    close DOUBLE NOT NULL,
-                    volume BIGINT DEFAULT 0,
-                    oi BIGINT DEFAULT 0,
-                    asset_class VARCHAR DEFAULT 'INDEX',
-                    segment VARCHAR DEFAULT 'INDICES',
-                    timeframe VARCHAR DEFAULT '1D',
-                    PRIMARY KEY (instrument_token, timestamp, timeframe)
-                )
-            """)
-            conn.execute("""
-                CREATE TABLE IF NOT EXISTS instruments_metadata (
-                    instrument_token BIGINT PRIMARY KEY,
-                    exchange_token VARCHAR,
-                    tradingsymbol VARCHAR NOT NULL,
-                    name VARCHAR,
-                    exchange VARCHAR NOT NULL,
-                    segment VARCHAR,
-                    instrument_type VARCHAR,
-                    lot_size INTEGER DEFAULT 1,
-                    tick_size DOUBLE DEFAULT 0.05,
-                    last_synced_at TIMESTAMP,
-                    is_active BOOLEAN DEFAULT TRUE
-                )
-            """)
-            conn.close()
+            with _DUCKDB_LOCK:
+                conn = None
+                try:
+                    conn = duckdb.connect(str(db_file))
+                    conn.execute("""
+                        CREATE TABLE IF NOT EXISTS market_data (
+                            symbol VARCHAR NOT NULL,
+                            exchange VARCHAR NOT NULL,
+                            instrument_token BIGINT NOT NULL,
+                            timestamp TIMESTAMP NOT NULL,
+                            open DOUBLE NOT NULL,
+                            high DOUBLE NOT NULL,
+                            low DOUBLE NOT NULL,
+                            close DOUBLE NOT NULL,
+                            volume BIGINT DEFAULT 0,
+                            oi BIGINT DEFAULT 0,
+                            asset_class VARCHAR DEFAULT 'INDEX',
+                            segment VARCHAR DEFAULT 'INDICES',
+                            timeframe VARCHAR DEFAULT '1D',
+                            PRIMARY KEY (instrument_token, timestamp, timeframe)
+                        )
+                    """)
+                    conn.execute("""
+                        CREATE TABLE IF NOT EXISTS instruments_metadata (
+                            instrument_token BIGINT PRIMARY KEY,
+                            exchange_token VARCHAR,
+                            tradingsymbol VARCHAR NOT NULL,
+                            name VARCHAR,
+                            exchange VARCHAR NOT NULL,
+                            segment VARCHAR,
+                            instrument_type VARCHAR,
+                            lot_size INTEGER DEFAULT 1,
+                            tick_size DOUBLE DEFAULT 0.05,
+                            last_synced_at TIMESTAMP,
+                            is_active BOOLEAN DEFAULT TRUE
+                        )
+                    """)
+                finally:
+                    if conn is not None:
+                        try:
+                            conn.close()
+                        except Exception:
+                            pass
 
         status = check_vault_status(root)
         return {
@@ -712,6 +727,7 @@ def query_vault_candles(
     candidate_tfs = allowed_source_tfs.get(req_tf, ["1D"])
 
     conn = None
+    _DUCKDB_LOCK.acquire()
     try:
         conn = duckdb.connect(str(db_file), read_only=True)
         cols = [r[0].lower() for r in conn.execute("DESCRIBE market_data").fetchall()]
@@ -785,16 +801,31 @@ def query_vault_candles(
 
         candles = []
         for r in rows:
+            if r[4] is None:
+                continue
+            c = float(r[4])
+            if not math.isfinite(c) or c <= 0:
+                continue
+            o = float(r[1]) if r[1] is not None else 0.0
+            h = float(r[2]) if r[2] is not None else 0.0
+            l = float(r[3]) if r[3] is not None else 0.0
+            v = int(r[5]) if r[5] is not None and math.isfinite(float(r[5])) else 0
+
+            # Complete Zero-OHL & NaN/Infinity normalization
+            if not math.isfinite(o) or o <= 0:
+                o = c
+            if not math.isfinite(h) or h <= 0:
+                h = max(o, c)
+            if not math.isfinite(l) or l <= 0:
+                l = min(o, c)
+            h = max(h, o, c)
+            l = min(l, o, c)
+
             ts_dt = r[0]
             if is_intraday_req:
                 ts_str = ts_dt.strftime("%Y-%m-%d %H:%M:%S") if hasattr(ts_dt, "strftime") else str(ts_dt)[:19]
             else:
                 ts_str = ts_dt.strftime("%Y-%m-%d") if hasattr(ts_dt, "strftime") else str(ts_dt)[:10]
-            o, h, l, c, v = float(r[1]), float(r[2]), float(r[3]), float(r[4]), int(r[5] or 0)
-
-            # Zero-OHL normalization
-            if h <= 0 or l <= 0:
-                o, h, l = c, c, c
 
             candles.append({
                 "timestamp": ts_str,
@@ -832,6 +863,7 @@ def query_vault_candles(
                 conn.close()
             except Exception:
                 pass
+        _DUCKDB_LOCK.release()
 
 
 def list_vault_series(vault_root: Path = DEFAULT_VAULT_ROOT) -> Dict[str, Any]:
@@ -857,11 +889,12 @@ def list_vault_series(vault_root: Path = DEFAULT_VAULT_ROOT) -> Dict[str, Any]:
             "message": "DuckDB driver not loaded in Python environment"
         }
 
+    conn = None
+    _DUCKDB_LOCK.acquire()
     try:
         conn = duckdb.connect(str(db_file), read_only=True)
         tables = [t[0].lower() for t in conn.execute("SHOW TABLES").fetchall()]
         if "market_data" not in tables:
-            conn.close()
             return {
                 "success": False,
                 "series": [],
@@ -871,8 +904,11 @@ def list_vault_series(vault_root: Path = DEFAULT_VAULT_ROOT) -> Dict[str, Any]:
 
         # Check if instruments_meta exists for optional metadata enrichment
         has_meta = "instruments_meta" in tables
+        cols = [r[0].lower() for r in conn.execute("DESCRIBE market_data").fetchall()]
+        has_tf_col = "timeframe" in cols
+        tf_select = "LIST(DISTINCT COALESCE(timeframe, '1D')) as timeframes" if has_tf_col else "['1D'] as timeframes"
 
-        sql = """
+        sql = f"""
             SELECT 
                 symbol, 
                 exchange, 
@@ -881,11 +917,14 @@ def list_vault_series(vault_root: Path = DEFAULT_VAULT_ROOT) -> Dict[str, Any]:
                 segment, 
                 count(*) as row_count,
                 min(timestamp) as earliest, 
-                max(timestamp) as latest
+                max(timestamp) as latest,
+                {tf_select}
             FROM market_data
             WHERE UPPER(symbol) NOT LIKE '%GOLD%'
               AND UPPER(symbol) NOT LIKE '%SILVER%'
               AND UPPER(symbol) NOT LIKE '%BULLION%'
+              AND UPPER(symbol) NOT LIKE '%XAU%'
+              AND UPPER(symbol) NOT LIKE '%XAG%'
             GROUP BY symbol, exchange, instrument_token, asset_class, segment
             ORDER BY symbol ASC
         """
@@ -905,11 +944,9 @@ def list_vault_series(vault_root: Path = DEFAULT_VAULT_ROOT) -> Dict[str, Any]:
             except Exception:
                 pass
 
-        conn.close()
-
         series_list = []
         for r in rows:
-            sym, exch, token, asset_cls, seg, count, earliest, latest = r
+            sym, exch, token, asset_cls, seg, count, earliest, latest, tfs = r
             token_int = int(token) if token is not None else 0
             earliest_str = earliest.strftime("%Y-%m-%d") if hasattr(earliest, "strftime") else str(earliest)[:10]
             latest_str = latest.strftime("%Y-%m-%d") if hasattr(latest, "strftime") else str(latest)[:10]
@@ -925,6 +962,7 @@ def list_vault_series(vault_root: Path = DEFAULT_VAULT_ROOT) -> Dict[str, Any]:
                 "rowCount": int(count),
                 "earliestDate": earliest_str,
                 "latestDate": latest_str,
+                "timeframes": list(tfs) if isinstance(tfs, (list, tuple)) else ["1D"],
                 "expiry": extra_meta.get("expiry"),
                 "strike": extra_meta.get("strike")
             })
@@ -943,6 +981,13 @@ def list_vault_series(vault_root: Path = DEFAULT_VAULT_ROOT) -> Dict[str, Any]:
             "totalCount": 0,
             "message": f"Query failed: {e}"
         }
+    finally:
+        if conn is not None:
+            try:
+                conn.close()
+            except Exception:
+                pass
+        _DUCKDB_LOCK.release()
 
 
 def process_drop_inbox(vault_root: Path = DEFAULT_VAULT_ROOT) -> Dict[str, Any]:
@@ -1008,28 +1053,30 @@ def process_drop_inbox(vault_root: Path = DEFAULT_VAULT_ROOT) -> Dict[str, Any]:
             sys.path.insert(0, str(Path(__file__).resolve().parent))
             import zerodha_sync
 
-    # Connect to DuckDB with retry to avoid locks
+    # Connect to DuckDB with process-wide RLock + retry to avoid lock contention
     conn = None
-    for attempt in range(1, 6):
-        try:
-            conn = duckdb.connect(str(db_file))
-            break
-        except Exception as lock_err:
-            if attempt < 5 and "used by another process" in str(lock_err):
-                time.sleep(0.4 * attempt)
-            else:
-                return {
-                    "success": False,
-                    "processed": 0,
-                    "rows": 0,
-                    "message": f"Could not acquire write connection to DuckDB: {lock_err}"
-                }
-
-    total_processed = 0
-    total_skipped = 0
-    total_rows = 0
-
+    _DUCKDB_LOCK.acquire()
     try:
+        for attempt in range(1, 6):
+            try:
+                conn = duckdb.connect(str(db_file))
+                break
+            except Exception as lock_err:
+                err_low = str(lock_err).lower()
+                if attempt < 5 and any(k in err_low for k in ("used by another process", "different configuration", "lock")):
+                    time.sleep(0.4 * attempt)
+                else:
+                    return {
+                        "success": False,
+                        "processed": 0,
+                        "rows": 0,
+                        "message": f"Could not acquire write connection to DuckDB: {lock_err}"
+                    }
+
+        total_processed = 0
+        total_skipped = 0
+        total_rows = 0
+
         # Ingest Nifty Index subfolder
         nifty_sub = inbox / "nifty_index"
         if nifty_sub.exists() and any(nifty_sub.iterdir()):
@@ -1069,6 +1116,7 @@ def process_drop_inbox(vault_root: Path = DEFAULT_VAULT_ROOT) -> Dict[str, Any]:
                 conn.close()
             except Exception:
                 pass
+        _DUCKDB_LOCK.release()
 
     logger.info(
         f"[DROP_INBOX] Ingestion Complete! Processed: {total_processed} files, "
@@ -1085,40 +1133,94 @@ def process_drop_inbox(vault_root: Path = DEFAULT_VAULT_ROOT) -> Dict[str, Any]:
 
 def get_series_version(
     symbol: str = "NIFTY 50",
+    timeframe: str = "1D",
     vault_root: Path = DEFAULT_VAULT_ROOT
 ) -> Dict[str, Any]:
     """
-    Returns the latest row count and timestamp for a specific symbol in read-only mode.
-    Used for lightweight polling by the frontend chart updater.
+    Returns the latest row count and timestamp for a specific symbol & timeframe in read-only mode.
+    Enforces strict bullion exclusion and DuckDB RLock synchronization.
     """
+    sym_upper = (symbol or "").upper()
+    if any(tok in sym_upper for tok in ("GOLD", "SILVER", "BULLION", "XAU", "XAG")):
+        return {
+            "success": False,
+            "symbol": symbol,
+            "timeframe": timeframe,
+            "rowCount": 0,
+            "latestTimestamp": None,
+            "message": f"Instrument '{symbol}' is excluded under strict bullion exclusion policy."
+        }
+
     db_file = resolve_vault_db_path(vault_root)
     if not db_file or not db_file.exists() or duckdb is None:
         return {
             "success": False,
             "symbol": symbol,
+            "timeframe": timeframe,
             "rowCount": 0,
             "latestTimestamp": None,
             "message": "Vault database offline."
         }
 
+    req_tf = (timeframe or "1D").strip()
+    is_intraday = req_tf in ("60m", "15m", "5m", "1m")
+    allowed_source_tfs: Dict[str, List[str]] = {
+        "1M": ["1M", "1D"],
+        "1W": ["1W", "1D"],
+        "1D": ["1D"],
+        "60m": ["60m", "15m", "5m", "1m"],
+        "15m": ["15m", "5m", "1m"],
+        "5m": ["5m", "1m"],
+        "1m": ["1m"],
+    }
+    candidate_tfs = allowed_source_tfs.get(req_tf, ["1D"])
+
+    conn = None
+    _DUCKDB_LOCK.acquire()
     try:
         conn = duckdb.connect(str(db_file), read_only=True)
-        row = conn.execute(
-            "SELECT count(*), max(timestamp), min(timestamp) FROM market_data WHERE symbol = ?",
-            [symbol]
-        ).fetchone()
-        conn.close()
+        cols = [r[0].lower() for r in conn.execute("DESCRIBE market_data").fetchall()]
+        has_tf_col = "timeframe" in cols
+
+        if has_tf_col:
+            stored_rows = conn.execute(
+                "SELECT DISTINCT COALESCE(timeframe, '1D') FROM market_data WHERE symbol = ?",
+                [symbol]
+            ).fetchall()
+            stored_tfs = {str(r[0]) for r in stored_rows if r[0]}
+            sel_tf = next((c for c in candidate_tfs if c in stored_tfs), None)
+            if sel_tf is None:
+                return {
+                    "success": True,
+                    "symbol": symbol,
+                    "timeframe": req_tf,
+                    "rowCount": 0,
+                    "latestTimestamp": None,
+                    "earliestTimestamp": None,
+                }
+            row = conn.execute(
+                "SELECT count(*), max(timestamp), min(timestamp) FROM market_data WHERE symbol = ? AND COALESCE(timeframe, '1D') = ?",
+                [symbol, sel_tf]
+            ).fetchone()
+        else:
+            row = conn.execute(
+                "SELECT count(*), max(timestamp), min(timestamp) FROM market_data WHERE symbol = ?",
+                [symbol]
+            ).fetchone()
 
         count = int(row[0]) if row and row[0] is not None else 0
         latest = row[1] if row else None
         earliest = row[2] if row else None
 
-        latest_str = latest.strftime("%Y-%m-%d") if hasattr(latest, "strftime") else (str(latest)[:10] if latest else None)
-        earliest_str = earliest.strftime("%Y-%m-%d") if hasattr(earliest, "strftime") else (str(earliest)[:10] if earliest else None)
+        fmt = "%Y-%m-%d %H:%M:%S" if is_intraday else "%Y-%m-%d"
+        slice_len = 19 if is_intraday else 10
+        latest_str = latest.strftime(fmt) if hasattr(latest, "strftime") else (str(latest)[:slice_len] if latest else None)
+        earliest_str = earliest.strftime(fmt) if hasattr(earliest, "strftime") else (str(earliest)[:slice_len] if earliest else None)
 
         return {
             "success": True,
             "symbol": symbol,
+            "timeframe": req_tf,
             "rowCount": count,
             "latestTimestamp": latest_str,
             "earliestTimestamp": earliest_str,
@@ -1128,22 +1230,44 @@ def get_series_version(
         return {
             "success": False,
             "symbol": symbol,
+            "timeframe": req_tf,
             "rowCount": 0,
             "latestTimestamp": None,
             "error": str(e)
         }
+    finally:
+        if conn is not None:
+            try:
+                conn.close()
+            except Exception:
+                pass
+        _DUCKDB_LOCK.release()
 
 
 def check_vault_update(
     symbol: str = "NIFTY 50",
     current_count: int = 0,
     current_latest_ts: Optional[str] = None,
+    timeframe: str = "1D",
     vault_root: Path = DEFAULT_VAULT_ROOT
 ) -> Dict[str, Any]:
     """
     Checks if new market data files exist in 01_DROP_INBOX (processing them immediately),
-    and determines whether DuckDB has newer rows/bars than currently rendered on screen.
+    and determines whether DuckDB has newer rows/bars for the requested timeframe.
     """
+    sym_upper = (symbol or "").upper()
+    if any(tok in sym_upper for tok in ("GOLD", "SILVER", "BULLION", "XAU", "XAG")):
+        return {
+            "success": False,
+            "hasUpdate": False,
+            "symbol": symbol,
+            "currentCount": current_count,
+            "newCount": 0,
+            "newBarsCount": 0,
+            "latestTimestamp": None,
+            "message": f"Instrument '{symbol}' is excluded under strict bullion exclusion policy."
+        }
+
     root = Path(vault_root)
     inbox = root / "01_DROP_INBOX"
     has_pending = False
@@ -1157,7 +1281,7 @@ def check_vault_update(
     if has_pending:
         ingested_info = process_drop_inbox(vault_root)
 
-    ver = get_series_version(symbol, vault_root)
+    ver = get_series_version(symbol, timeframe=timeframe, vault_root=vault_root)
     new_count = ver.get("rowCount", 0)
     latest_ts = ver.get("latestTimestamp")
 
