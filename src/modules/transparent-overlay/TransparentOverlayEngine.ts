@@ -29,6 +29,7 @@ export interface TransparentOverlayConfig {
   opacity: number;            // 0.15 to 0.60 (default 0.35)
   priceMultiplier: number;    // 0.1x, 0.25x, 0.5x, 1x, 2x, 5x, 10x, or custom (> 0)
   showSixteenths: boolean;    // Optional 1/16th fine subdivisions toggle
+  circleSqrtLevels: boolean;  // Optional √P angular price steps (45°/90°/180°/360°) for Circle 360
   anchorSource: OverlayAnchorSource;
   direction: OverlayDirection;
   customPriceSpan: number;    // ΔP in ₹
@@ -93,6 +94,7 @@ export const DEFAULT_TRANSPARENT_OVERLAY_CONFIG: TransparentOverlayConfig = {
   opacity: 0.35,
   priceMultiplier: 1,
   showSixteenths: false,
+  circleSqrtLevels: true,
   anchorSource: "AUTO_SEED",
   direction: "UP",
   customPriceSpan: 1800,
@@ -171,6 +173,57 @@ export function clampOverlayOpacity(val: number): number {
 export function clampPriceMultiplier(val: number): number {
   if (!Number.isFinite(val) || val <= 0) return 1;
   return Math.max(0.01, Math.min(100, Math.round(val * 1000) / 1000));
+}
+
+export interface CircleSqrtPriceLevel {
+  angleDeg: number;
+  rootStep: number;
+  direction: OverlayDirection;
+  price: number;
+  label: string;
+}
+
+/**
+ * Computes W.D. Gann Circle of 360 Square-Root (√P) angular price levels from a manual seed price P:
+ * 45° = 0.25, 90° = 0.50, 180° = 1.00, 360° = 2.00.
+ * Applies power-of-10 normalization for low-priced contracts (< 10) and clamps strictly >= 0.
+ */
+export function computeCircle360SqrtLevels(
+  seedPrice: number,
+  direction: OverlayDirection
+): CircleSqrtPriceLevel[] {
+  if (!Number.isFinite(seedPrice) || seedPrice <= 0) return [];
+
+  let scaleFactor = 1;
+  while (seedPrice * scaleFactor < 10) {
+    scaleFactor *= 100;
+  }
+
+  const baseRoot = Math.sqrt(seedPrice * scaleFactor);
+  const steps: { deg: number; delta: number }[] = [
+    { deg: 45, delta: 0.25 },
+    { deg: 90, delta: 0.5 },
+    { deg: 180, delta: 1.0 },
+    { deg: 360, delta: 2.0 },
+  ];
+
+  const sign = direction === "UP" ? 1 : -1;
+  const levels: CircleSqrtPriceLevel[] = [];
+
+  for (const s of steps) {
+    const targetRoot = Math.max(0, baseRoot + sign * s.delta);
+    const rawPrice = (targetRoot * targetRoot) / scaleFactor;
+    const price = Math.max(0, Math.round(rawPrice * 100) / 100);
+    levels.push({
+      angleDeg: s.deg,
+      rootStep: s.delta,
+      direction,
+      price,
+      label: `${sign > 0 ? "+" : "-"}${s.deg}° ₹${price.toLocaleString("en-IN")}`,
+    });
+  }
+
+  return levels;
 }
 
 /**
@@ -470,13 +523,14 @@ export function renderTransparentOverlaySheet(params: {
     }
     ctx.stroke();
 
-    // Crisp horizontal edge labels (visible when box is tall enough)
+    // Crisp horizontal edge labels with adapted ₹ price (visible when box is tall enough)
+    const levelPrice = Math.max(0, Math.round((priceLow + frac * (priceHigh - priceLow)) * 100) / 100);
     if (py >= q1ClipTop + 18 && py <= q1ClipBottom - 10 && rectH >= 90) {
       if (isMid) {
-        drawEdgeLabel(ctx, "1/2 (50%)", visRightEdge, py, "#B91C1C", opacity, "right");
+        drawEdgeLabel(ctx, `1/2 (50%) ₹${levelPrice.toLocaleString("en-IN")}`, visRightEdge, py, "#B91C1C", opacity, "right");
       } else if (isQuarter && rectH >= 140) {
         const qNum = Math.round((i * 4) / subdivisions);
-        drawEdgeLabel(ctx, `${qNum}/4`, visRightEdge, py, primaryStroke, opacity, "right");
+        drawEdgeLabel(ctx, `${qNum}/4 ₹${levelPrice.toLocaleString("en-IN")}`, visRightEdge, py, primaryStroke, opacity, "right");
       } else if (subdivisions === 8 && rectH >= 240) {
         drawEdgeLabel(ctx, `${i}/8`, visRightEdge, py, primaryStroke, opacity, "right");
       }
@@ -531,14 +585,15 @@ export function renderTransparentOverlaySheet(params: {
     [1 / 3, "1/3"],
     [2 / 3, "2/3"],
   ] as const) {
-    // Horizontal Third (Price)
+    // Horizontal Third (Price) with exact adapted ₹ level
     const py = rectBottom - thirdFrac * rectH;
+    const thirdPrice = Math.max(0, Math.round((priceLow + thirdFrac * (priceHigh - priceLow)) * 100) / 100);
     ctx.beginPath();
     ctx.moveTo(rectLeft, py);
     ctx.lineTo(rectRight, py);
     ctx.stroke();
     if (py >= q1ClipTop + 18 && py <= q1ClipBottom - 10 && rectH >= 90) {
-      drawEdgeLabel(ctx, lbl, visLeftEdge, py, "#D97706", opacity, "left");
+      drawEdgeLabel(ctx, `${lbl} ₹${thirdPrice.toLocaleString("en-IN")}`, visLeftEdge, py, "#D97706", opacity, "left");
     }
 
     // Vertical Third (Time)
@@ -605,6 +660,27 @@ export function renderTransparentOverlaySheet(params: {
       ctx.moveTo(cx, cy);
       ctx.lineTo(cx + Math.cos(rad) * rx, cy - Math.sin(rad) * ry);
       ctx.stroke();
+    }
+
+    // Optional Square-Root (√P) Angular Price Levels (45°=0.25, 90°=0.50, 180°=1.00, 360°=2.00)
+    if (config.circleSqrtLevels !== false) {
+      const sqrtLevels = computeCircle360SqrtLevels(anchor.anchorPrice, anchor.direction);
+      ctx.setLineDash([4, 3]);
+      ctx.strokeStyle = "#4338CA";
+      ctx.lineWidth = 1.15;
+      ctx.globalAlpha = Math.min(0.90, opacity * 1.65);
+      for (const lv of sqrtLevels) {
+        if (lv.price < 0) continue;
+        const lvY = worldToScreen(colStart * baseUnit, priceToWorldY(lv.price)).y;
+        if (lvY < rectTop || lvY > rectBottom) continue;
+        ctx.beginPath();
+        ctx.moveTo(rectLeft, lvY);
+        ctx.lineTo(rectRight, lvY);
+        ctx.stroke();
+        if (lvY >= q1ClipTop + 14 && lvY <= q1ClipBottom - 10) {
+          drawEdgeLabel(ctx, lv.label, visRightEdge, lvY, "#4338CA", opacity, "right");
+        }
+      }
     }
   } else if (config.mode === "GENERAL" || config.mode === "PERMANENT") {
     // Classical Square of 52 / 90 / 144: 1×1 cross, 2×1 & 1×2 fan, 4×1 & 1×4 fan, inscribed diamond

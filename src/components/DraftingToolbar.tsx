@@ -18,6 +18,7 @@ import {
   GENERAL_SHEET_SPECS,
   GeneralSheetType,
   PERMANENT_CHART_PRESETS,
+  OVERLAY_PRICE_MULTIPLIERS,
 } from "../modules/transparent-overlay";
 
 interface DraftingToolbarProps {
@@ -101,6 +102,7 @@ export const DraftingToolbar: React.FC<DraftingToolbarProps> = ({
   const [customScaleInput, setCustomScaleInput] = useState("");
   const [customSquareN, setCustomSquareN] = useState("");
   const [customPermN, setCustomPermN] = useState("");
+  const [customOverlayMult, setCustomOverlayMult] = useState("");
   const [isSutraScaleModalOpen, setIsSutraScaleModalOpen] = useState(false);
   const [openMenu, setOpenMenu] = useState<"NONE" | "TOOLS" | "OVERLAYS" | "SHEETS" | "TIME_CYCLES" | "SCALING">("NONE");
   const menuContainerRef = useRef<HTMLDivElement | null>(null);
@@ -947,7 +949,6 @@ export const DraftingToolbar: React.FC<DraftingToolbarProps> = ({
                           enabled: true,
                           mode: "GENERAL",
                           generalType: st,
-                          priceMultiplier: 1,
                         });
                       }
                     }}
@@ -1013,7 +1014,6 @@ export const DraftingToolbar: React.FC<DraftingToolbarProps> = ({
                             enabled: true,
                             mode: "PERMANENT",
                             permanentSize: n,
-                            priceMultiplier: 1,
                           });
                         }
                       }}
@@ -1098,6 +1098,145 @@ export const DraftingToolbar: React.FC<DraftingToolbarProps> = ({
                 >
                   Custom
                 </button>
+              </div>
+
+              {/* Script-Adaptive Price-Unit Multiplier (N × ₹/sq × Multiplier) */}
+              <div
+                style={{
+                  display: "flex",
+                  flexDirection: "column",
+                  gap: "3px",
+                  paddingTop: "4px",
+                  borderTop: "1px solid rgba(15, 118, 110, 0.20)",
+                }}
+              >
+                <div
+                  style={{
+                    display: "flex",
+                    justifyContent: "space-between",
+                    alignItems: "center",
+                    fontSize: "8.5px",
+                    color: "#37474F",
+                  }}
+                >
+                  <span style={{ fontWeight: "bold" }}>Price Multiplier:</span>
+                  <span style={{ fontWeight: "bold", color: "#0F766E" }}>
+                    ×{transparentOverlay.priceMultiplier} (₹{Math.round(pricePerUnit * transparentOverlay.priceMultiplier * 10000) / 10000}/sq)
+                  </span>
+                </div>
+                <div style={{ display: "flex", flexWrap: "wrap", gap: "3px", alignItems: "center" }}>
+                  {OVERLAY_PRICE_MULTIPLIERS.map((m) => {
+                    const isActive = Math.abs(transparentOverlay.priceMultiplier - m) < 0.0001;
+                    return (
+                      <button
+                        key={m}
+                        onClick={() => updateTransparentOverlay({ priceMultiplier: m })}
+                        style={{
+                          ...buttonStyle,
+                          padding: "2px 4px",
+                          fontSize: "8.5px",
+                          backgroundColor: isActive ? "#0F766E" : "#FFFFFF",
+                          color: isActive ? "#FFFFFF" : "#1E2A24",
+                          borderColor: isActive ? "#0F766E" : "rgba(15, 118, 110, 0.35)",
+                          fontWeight: isActive ? "bold" : "normal",
+                        }}
+                      >
+                        {m}x
+                      </button>
+                    );
+                  })}
+                  <input
+                    type="number"
+                    step="any"
+                    min={0.01}
+                    placeholder="Custom"
+                    value={customOverlayMult}
+                    onChange={(e) => setCustomOverlayMult(e.target.value)}
+                    onKeyDown={(e) => {
+                      if (e.key === "Enter") {
+                        const v = parseFloat(customOverlayMult);
+                        if (Number.isFinite(v) && v > 0) {
+                          updateTransparentOverlay({ priceMultiplier: v });
+                          setCustomOverlayMult("");
+                        }
+                      }
+                    }}
+                    onBlur={() => {
+                      const v = parseFloat(customOverlayMult);
+                      if (Number.isFinite(v) && v > 0) {
+                        updateTransparentOverlay({ priceMultiplier: v });
+                        setCustomOverlayMult("");
+                      }
+                    }}
+                    style={{
+                      width: "46px",
+                      padding: "1px 3px",
+                      fontSize: "8.5px",
+                      fontFamily: "'Courier New', Courier, monospace",
+                      border: "1px solid rgba(15, 118, 110, 0.45)",
+                      borderRadius: "3px",
+                    }}
+                    title="Custom Price-Unit Multiplier (Enter)"
+                  />
+                </div>
+              </div>
+
+              {/* Compact Optional Toggles: 1/16ths + Circle 360 √P Angular Levels */}
+              <div style={{ display: "flex", gap: "4px" }}>
+                <button
+                  onClick={() =>
+                    updateTransparentOverlay({ showSixteenths: !transparentOverlay.showSixteenths })
+                  }
+                  style={{
+                    ...buttonStyle,
+                    flex: 1,
+                    display: "flex",
+                    alignItems: "center",
+                    justifyContent: "space-between",
+                    padding: "3px 6px",
+                    fontSize: "8.5px",
+                    backgroundColor: transparentOverlay.showSixteenths ? "#CCFBF1" : "#FFFFFF",
+                    borderColor: transparentOverlay.showSixteenths ? "#0F766E" : "rgba(74, 120, 102, 0.30)",
+                    color: transparentOverlay.showSixteenths ? "#0F766E" : "#555",
+                    fontWeight: transparentOverlay.showSixteenths ? "bold" : "normal",
+                  }}
+                >
+                  <span>1/16ths</span>
+                  <span>{transparentOverlay.showSixteenths ? "ON" : "OFF"}</span>
+                </button>
+                {transparentOverlay.mode === "GENERAL" &&
+                  transparentOverlay.generalType === "CIRCLE360" && (
+                    <button
+                      onClick={() =>
+                        updateTransparentOverlay({
+                          circleSqrtLevels: !(transparentOverlay.circleSqrtLevels !== false),
+                        })
+                      }
+                      title="Square-Root (√P) angular price steps: 45°=0.25, 90°=0.50, 180°=1.00, 360°=2.00"
+                      style={{
+                        ...buttonStyle,
+                        flex: 1,
+                        display: "flex",
+                        alignItems: "center",
+                        justifyContent: "space-between",
+                        padding: "3px 6px",
+                        fontSize: "8.5px",
+                        backgroundColor:
+                          transparentOverlay.circleSqrtLevels !== false ? "#EEF2FF" : "#FFFFFF",
+                        borderColor:
+                          transparentOverlay.circleSqrtLevels !== false
+                            ? "#4338CA"
+                            : "rgba(74, 120, 102, 0.30)",
+                        color:
+                          transparentOverlay.circleSqrtLevels !== false ? "#312E81" : "#555",
+                        fontWeight:
+                          transparentOverlay.circleSqrtLevels !== false ? "bold" : "normal",
+                      }}
+                    >
+                      <span>√P 45°–360°</span>
+                      <span>{transparentOverlay.circleSqrtLevels !== false ? "ON" : "OFF"}</span>
+                    </button>
+                  )}
               </div>
 
               {/* Clean Opacity Slider (15% - 60%) */}
