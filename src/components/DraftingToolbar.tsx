@@ -223,11 +223,12 @@ export const DraftingToolbar: React.FC<DraftingToolbarProps> = ({
 
   return (
     <div
+      id="gann-drafting-toolbar"
       style={{
         position: "absolute",
         top: showTopAxis ? 34 : 8,
         left: showLeftAxis ? 90 : 10,
-        maxWidth: "calc(100vw - 265px)",
+        maxWidth: `calc(100vw - ${(showLeftAxis ? 90 : 10) + (showRightAxis ? 96 : 16) + 368}px)`,
         display: "flex",
         alignItems: "center",
         flexWrap: "wrap",

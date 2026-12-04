@@ -1012,9 +1012,9 @@ export function renderTransparentOverlaySheet(params: {
     drawEdgeLabel(ctx, "◄ WEST", q1ClipLeft + 8, vpMidY, primaryStroke, Math.max(0.55, opacity), "left");
     drawEdgeLabel(ctx, "EAST ►", q1ClipRight - 8, vpMidY, primaryStroke, Math.max(0.55, opacity), "right");
 
-    // Static Diagonal Corner Bearings (top-left clear; top-right below stacked scale readouts)
+    // Static Diagonal Corner Bearings (top-left clear; top-right below equal-sized scale stack)
     drawEdgeLabel(ctx, "NW · Northwest", q1ClipLeft + 10, q1ClipTop + 14, "#4338CA", Math.max(0.55, opacity), "left");
-    drawEdgeLabel(ctx, `NE · Northeast (${unitBadge})`, q1ClipRight - 10, q1ClipTop + 178, "#4338CA", Math.max(0.55, opacity), "right");
+    drawEdgeLabel(ctx, `NE · Northeast (${unitBadge})`, q1ClipRight - 10, q1ClipTop + 162, "#4338CA", Math.max(0.55, opacity), "right");
     drawEdgeLabel(ctx, "SW · Southwest", q1ClipLeft + 10, q1ClipBottom - 14, "#4338CA", Math.max(0.55, opacity), "left");
     drawEdgeLabel(ctx, "SE · Southeast", q1ClipRight - 10, q1ClipBottom - 14, "#4338CA", Math.max(0.55, opacity), "right");
   }

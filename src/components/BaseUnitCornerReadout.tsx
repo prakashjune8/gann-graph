@@ -1,4 +1,4 @@
-import React from "react";
+import React, { useEffect, useState } from "react";
 import { useGridState } from "../store/useGridState";
 import {
   GENERAL_SHEET_SPECS,
@@ -7,19 +7,19 @@ import {
   resolveOverlayAnchor,
 } from "../modules/transparent-overlay";
 
+const SCALE_CARD_WIDTH = 352;
+const SCALE_CARD_HEIGHT = 66;
+
 /**
- * W.D. Gann Digital Drafting Desk — Top-Layer Transparent Top-Right Scale Stack
+ * W.D. Gann Digital Drafting Desk — Top-Layer Equal-Sized Transparent Top-Right Scale Stack
  * Module: src/components/BaseUnitCornerReadout.tsx
  *
- * Always renders on the top-most UI layer (zIndex: 130) above canvas candles, overlays, and angle rays,
- * locked cleanly in top-right screen coordinates so zoom in/out and pan NEVER move it.
+ * Always renders on the top-most UI layer (zIndex: 250) above canvas candles, overlays, and pattern labels,
+ * locked strictly in top-right screen coordinates so zoom in/out and pan NEVER move it.
  *
- * Contains:
- * 1. Graph Scale Card — K&E 1/8-Inch Base-Unit (X: 1 bar, Y: ₹/sq)
- * 2. Active Transparent Sheet Overlay Scale Card (stacked directly below Graph Scale)
- *
- * Both cards default to Transparent mode with pointerEvents: "none" (except the toggle button)
- * so candlesticks, wicks, and markings remain completely visible and unobstructed underneath.
+ * Both cards (Graph Scale & Active Overlay Scale) share identical pixel dimensions (352px × 66px),
+ * default to Transparent mode with pointerEvents: "none" (except the toggle button),
+ * and stay cleanly clear of the K&E 8×8 toolbar at every window width.
  */
 export const BaseUnitCornerReadout: React.FC = () => {
   const pricePerUnit = useGridState((s) => s.pricePerUnit);
@@ -37,6 +37,43 @@ export const BaseUnitCornerReadout: React.FC = () => {
   const highestSeed = useGridState((s) => s.highestSeed);
   const candles = useGridState((s) => s.candles);
 
+  // Dynamic collision guard: ensures K&E 8×8 toolbar never overlaps this scale stack even on narrow screens
+  const [safeTop, setSafeTop] = useState<number>(showTopAxis ? 34 : 8);
+
+  useEffect(() => {
+    const baseTop = showTopAxis ? 34 : 8;
+    const rightOffset = showRightAxis ? 96 : 16;
+
+    const computeSafeTop = () => {
+      const tb = document.getElementById("gann-drafting-toolbar");
+      if (!tb) {
+        setSafeTop(baseTop);
+        return;
+      }
+      const tbRect = tb.getBoundingClientRect();
+      const stackLeft = window.innerWidth - rightOffset - SCALE_CARD_WIDTH;
+      // Only push down if the toolbar actually overlaps horizontally with the top-right scale lane
+      if (tbRect.right + 8 > stackLeft) {
+        setSafeTop(Math.max(baseTop, Math.ceil(tbRect.bottom) + 8));
+      } else {
+        setSafeTop(baseTop);
+      }
+    };
+
+    computeSafeTop();
+    window.addEventListener("resize", computeSafeTop);
+    const tb = document.getElementById("gann-drafting-toolbar");
+    let ro: ResizeObserver | null = null;
+    if (tb && typeof ResizeObserver !== "undefined") {
+      ro = new ResizeObserver(computeSafeTop);
+      ro.observe(tb);
+    }
+    return () => {
+      window.removeEventListener("resize", computeSafeTop);
+      if (ro) ro.disconnect();
+    };
+  }, [showTopAxis, showRightAxis]);
+
   // Format cleanly up to 4 decimals without noisy trailing zeros (e.g. 25, 12.5, 3.125, 33.3333)
   const safePpu = Number.isFinite(pricePerUnit) && pricePerUnit > 0 ? pricePerUnit : 25;
   const formattedPrice = String(Number(safePpu.toFixed(4)));
@@ -44,18 +81,18 @@ export const BaseUnitCornerReadout: React.FC = () => {
 
   // Mode badge styling
   let badgeText = "✓ Auto-Fit";
-  let badgeBg = isTransparent ? "rgba(232, 245, 233, 0.48)" : "#E8F5E9";
+  let badgeBg = isTransparent ? "rgba(232, 245, 233, 0.42)" : "#E8F5E9";
   let badgeColor = "#1B5E20";
   let badgeBorder = "rgba(46, 125, 50, 0.65)";
 
   if (scaleLockMode === "VIBRATION_LOCKED") {
     badgeText = "⚡ SutraScale";
-    badgeBg = isTransparent ? "rgba(224, 242, 241, 0.48)" : "#E0F2F1";
+    badgeBg = isTransparent ? "rgba(224, 242, 241, 0.42)" : "#E0F2F1";
     badgeColor = "#004D40";
     badgeBorder = "rgba(0, 121, 107, 0.65)";
   } else if (scaleLockMode === "CUSTOM" || !autoFitY) {
     badgeText = "🔒 Custom";
-    badgeBg = isTransparent ? "rgba(255, 248, 225, 0.54)" : "#FFF8E1";
+    badgeBg = isTransparent ? "rgba(255, 248, 225, 0.48)" : "#FFF8E1";
     badgeColor = "#92400E";
     badgeBorder = "rgba(217, 119, 6, 0.65)";
   }
@@ -138,17 +175,33 @@ export const BaseUnitCornerReadout: React.FC = () => {
   }
 
   const crispHalo = isTransparent
-    ? "0 0 3px rgba(255, 255, 255, 0.92), 0 0 6px rgba(250, 249, 245, 0.85)"
+    ? "0 0 3px rgba(255, 255, 255, 0.94), 0 0 6px rgba(250, 249, 245, 0.88)"
     : "none";
+
+  const sharedCardBase: React.CSSProperties = {
+    width: `${SCALE_CARD_WIDTH}px`,
+    height: `${SCALE_CARD_HEIGHT}px`,
+    boxSizing: "border-box",
+    borderRadius: "7px",
+    padding: "8px 12px",
+    fontFamily: "'Courier New', Courier, monospace",
+    color: "#111827",
+    textShadow: crispHalo,
+    boxShadow: isTransparent
+      ? "0 1px 4px rgba(0, 0, 0, 0.05)"
+      : "0 5px 16px rgba(30, 42, 36, 0.20)",
+    transition: "background-color 0.18s ease, border-color 0.18s ease",
+    pointerEvents: "none",
+  };
 
   return (
     <div
       style={{
         position: "fixed",
-        top: showTopAxis ? 74 : 46,
+        top: safeTop,
         right: showRightAxis ? 96 : 16,
-        transition: "top 0.2s ease, right 0.2s ease",
-        zIndex: 130,
+        transition: "top 0.18s ease, right 0.18s ease",
+        zIndex: 250,
         display: "flex",
         flexDirection: "column",
         alignItems: "flex-end",
@@ -160,24 +213,14 @@ export const BaseUnitCornerReadout: React.FC = () => {
       {/* 1. GRAPH SCALE CARD — Top-Layer 1/8-Inch Base-Unit (x, y) Readout */}
       <div
         style={{
-          backgroundColor: isTransparent ? "rgba(247, 246, 240, 0.24)" : "#F7F6F0",
+          ...sharedCardBase,
+          backgroundColor: isTransparent ? "rgba(247, 246, 240, 0.22)" : "#F7F6F0",
           border: isTransparent
-            ? "1.4px solid rgba(46, 125, 50, 0.42)"
-            : "1.5px solid rgba(46, 125, 50, 0.65)",
-          borderRadius: "7px",
-          padding: "9px 13px",
-          minWidth: "294px",
-          boxShadow: isTransparent
-            ? "0 1px 4px rgba(0, 0, 0, 0.05)"
-            : "0 5px 16px rgba(30, 42, 36, 0.20)",
-          fontFamily: "'Courier New', Courier, monospace",
-          color: "#111827",
-          textShadow: crispHalo,
+            ? "1.4px solid rgba(46, 125, 50, 0.45)"
+            : "1.5px solid rgba(46, 125, 50, 0.70)",
           display: "flex",
           alignItems: "center",
-          gap: "12px",
-          transition: "background-color 0.18s ease, border-color 0.18s ease",
-          pointerEvents: "none",
+          gap: "10px",
         }}
         title="Top-Layer K&E 1/8-Inch Base-Unit Readout: 1 Minor Square = [X: 1 Bar, Y: ₹/sq]"
       >
@@ -186,7 +229,7 @@ export const BaseUnitCornerReadout: React.FC = () => {
           style={{
             width: "34px",
             height: "34px",
-            backgroundColor: isTransparent ? "rgba(250, 249, 245, 0.30)" : "#FAF9F5",
+            backgroundColor: isTransparent ? "rgba(250, 249, 245, 0.28)" : "#FAF9F5",
             border: "1.6px solid rgba(27, 94, 32, 0.78)",
             boxShadow: "inset 0 0 0 1px rgba(74, 120, 102, 0.18)",
             position: "relative",
@@ -223,7 +266,7 @@ export const BaseUnitCornerReadout: React.FC = () => {
               fontWeight: "bold",
               color: "#1B5E20",
               zIndex: 1,
-              backgroundColor: isTransparent ? "rgba(250, 249, 245, 0.50)" : "rgba(250, 249, 245, 0.95)",
+              backgroundColor: isTransparent ? "rgba(250, 249, 245, 0.48)" : "rgba(250, 249, 245, 0.95)",
               padding: "0 2px",
             }}
           >
@@ -232,48 +275,50 @@ export const BaseUnitCornerReadout: React.FC = () => {
         </div>
 
         {/* Numerical Coordinate Data & Transparent/Opaque Toggle */}
-        <div style={{ display: "flex", flexDirection: "column", gap: "4px", flex: 1 }}>
-          <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: "8px" }}>
-            <span style={{ fontSize: "11px", fontWeight: "bold", color: "#14532D", letterSpacing: "0.3px" }}>
+        <div style={{ display: "flex", flexDirection: "column", justifyContent: "center", gap: "5px", flex: 1, minWidth: 0 }}>
+          <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: "6px" }}>
+            <span style={{ fontSize: "10.5px", fontWeight: "bold", color: "#14532D", letterSpacing: "0.2px", whiteSpace: "nowrap" }}>
               BASE-UNIT (1/8" SQ)
             </span>
-            <span
-              style={{
-                fontSize: "9.5px",
-                padding: "1.5px 6px",
-                borderRadius: "3px",
-                backgroundColor: badgeBg,
-                color: badgeColor,
-                border: `1px solid ${badgeBorder}`,
-                fontWeight: "bold",
-                whiteSpace: "nowrap",
-              }}
-            >
-              {badgeText}
-            </span>
-            <button
-              onClick={toggleTransparent}
-              style={{
-                fontSize: "9.5px",
-                padding: "1.5px 6px",
-                borderRadius: "3px",
-                border: "1px solid rgba(74, 120, 102, 0.55)",
-                backgroundColor: isTransparent ? "rgba(255, 255, 255, 0.45)" : "#FFFFFF",
-                color: "#111827",
-                fontWeight: "bold",
-                fontFamily: "'Courier New', Courier, monospace",
-                cursor: "pointer",
-                whiteSpace: "nowrap",
-                pointerEvents: "auto",
-              }}
-              title={
-                isTransparent
-                  ? "Transparent mode active (candles & grid visible behind scales). Click for solid Opaque mode."
-                  : "Opaque mode active. Click for Transparent mode."
-              }
-            >
-              {isTransparent ? "🌓 Trans" : "🌔 Opaque"}
-            </button>
+            <div style={{ display: "flex", alignItems: "center", gap: "4px" }}>
+              <span
+                style={{
+                  fontSize: "9px",
+                  padding: "1px 5px",
+                  borderRadius: "3px",
+                  backgroundColor: badgeBg,
+                  color: badgeColor,
+                  border: `1px solid ${badgeBorder}`,
+                  fontWeight: "bold",
+                  whiteSpace: "nowrap",
+                }}
+              >
+                {badgeText}
+              </span>
+              <button
+                onClick={toggleTransparent}
+                style={{
+                  fontSize: "9px",
+                  padding: "1px 5px",
+                  borderRadius: "3px",
+                  border: "1px solid rgba(74, 120, 102, 0.55)",
+                  backgroundColor: isTransparent ? "rgba(255, 255, 255, 0.42)" : "#FFFFFF",
+                  color: "#111827",
+                  fontWeight: "bold",
+                  fontFamily: "'Courier New', Courier, monospace",
+                  cursor: "pointer",
+                  whiteSpace: "nowrap",
+                  pointerEvents: "auto",
+                }}
+                title={
+                  isTransparent
+                    ? "Transparent mode active (candles & grid visible behind scales). Click for solid Opaque mode."
+                    : "Opaque mode active. Click for Transparent mode."
+                }
+              >
+                {isTransparent ? "🌓 Trans" : "🌔 Opaque"}
+              </button>
+            </div>
           </div>
 
           <div
@@ -281,48 +326,40 @@ export const BaseUnitCornerReadout: React.FC = () => {
               display: "flex",
               alignItems: "center",
               justifyContent: "space-between",
-              gap: "12px",
-              fontSize: "13px",
-              paddingTop: "2px",
-              borderTop: "1px solid rgba(74, 120, 102, 0.22)",
+              gap: "8px",
+              fontSize: "12.5px",
+              paddingTop: "3px",
+              borderTop: "1px solid rgba(74, 120, 102, 0.24)",
+              whiteSpace: "nowrap",
             }}
           >
-            <div>
+            <span>
               <span style={{ color: "#14532D", fontWeight: "bold" }}>X:</span>{" "}
               <strong style={{ color: "#111827" }}>1 bar ({cleanTime})</strong>
-            </div>
-            <div style={{ width: "1.5px", height: "15px", backgroundColor: "rgba(74, 120, 102, 0.40)" }} />
-            <div>
+            </span>
+            <div style={{ width: "1.5px", height: "14px", backgroundColor: "rgba(74, 120, 102, 0.40)" }} />
+            <span>
               <span style={{ color: "#14532D", fontWeight: "bold" }}>Y:</span>{" "}
-              <strong style={{ color: "#14532D", fontSize: "13.5px" }}>₹{formattedPrice}</strong>
-              <span style={{ fontSize: "10.5px", color: "#37474F", fontWeight: "bold" }}>/sq</span>
-            </div>
+              <strong style={{ color: "#14532D", fontSize: "13px" }}>₹{formattedPrice}</strong>
+              <span style={{ fontSize: "10px", color: "#37474F", fontWeight: "bold" }}>/sq</span>
+            </span>
           </div>
         </div>
       </div>
 
-      {/* 2. OVERLAY SCALE CARD — Stacked Directly Below Graph Scale (Top-Layer & Transparent) */}
+      {/* 2. OVERLAY SCALE CARD — Exact Same Dimensions (352×66), Stacked Below Graph Scale */}
       {overlaySummary && (
         <div
           style={{
-            backgroundColor: isTransparent ? "rgba(247, 246, 240, 0.24)" : "#FAF9F5",
+            ...sharedCardBase,
+            backgroundColor: isTransparent ? "rgba(247, 246, 240, 0.22)" : "#FAF9F5",
             border: isTransparent
-              ? `1.4px solid ${overlaySummary.accentColor}70`
+              ? `1.4px solid ${overlaySummary.accentColor}75`
               : `1.5px solid ${overlaySummary.accentColor}`,
-            borderRadius: "7px",
-            padding: "8px 13px",
-            minWidth: "294px",
-            boxShadow: isTransparent
-              ? "0 1px 4px rgba(0, 0, 0, 0.05)"
-              : "0 4px 14px rgba(30, 42, 36, 0.16)",
-            fontFamily: "'Courier New', Courier, monospace",
-            color: "#111827",
-            textShadow: crispHalo,
             display: "flex",
             flexDirection: "column",
-            gap: "4px",
-            transition: "background-color 0.18s ease, border-color 0.18s ease",
-            pointerEvents: "none",
+            justifyContent: "center",
+            gap: "5px",
           }}
         >
           <div
@@ -330,14 +367,16 @@ export const BaseUnitCornerReadout: React.FC = () => {
               display: "flex",
               alignItems: "center",
               justifyContent: "space-between",
-              gap: "8px",
+              gap: "6px",
               fontSize: "10.5px",
               fontWeight: "bold",
               color: overlaySummary.accentColor,
+              whiteSpace: "nowrap",
+              overflow: "hidden",
             }}
           >
             <span>🪟 {overlaySummary.title}</span>
-            <span style={{ color: "#37474F" }}>
+            <span style={{ color: "#37474F", fontSize: "10px", overflow: "hidden", textOverflow: "ellipsis" }}>
               {overlaySummary.opacityPct}% · {overlaySummary.anchorLabel}
             </span>
           </div>
@@ -347,11 +386,12 @@ export const BaseUnitCornerReadout: React.FC = () => {
               display: "flex",
               alignItems: "center",
               justifyContent: "space-between",
-              gap: "10px",
-              fontSize: "11.5px",
+              gap: "6px",
+              fontSize: "11px",
               paddingTop: "3px",
-              borderTop: "1px solid rgba(74, 120, 102, 0.22)",
+              borderTop: "1px solid rgba(74, 120, 102, 0.24)",
               fontWeight: "bold",
+              whiteSpace: "nowrap",
             }}
           >
             <span>
