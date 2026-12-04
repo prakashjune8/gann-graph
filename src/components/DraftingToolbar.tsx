@@ -112,7 +112,7 @@ export const DraftingToolbar: React.FC<DraftingToolbarProps> = ({
   const [customScaleInput, setCustomScaleInput] = useState("");
   const [customSquareN, setCustomSquareN] = useState("");
   const [isSutraScaleModalOpen, setIsSutraScaleModalOpen] = useState(false);
-  const [openMenu, setOpenMenu] = useState<"NONE" | "TOOLS" | "OVERLAYS" | "CYCLES_SHEETS" | "SCALING">("NONE");
+  const [openMenu, setOpenMenu] = useState<"NONE" | "TOOLS" | "OVERLAYS" | "SHEETS" | "TIME_CYCLES" | "SCALING">("NONE");
   const menuContainerRef = useRef<HTMLDivElement | null>(null);
 
   // Live matched count per Important Date category (computed only when Overlays menu is open)
@@ -124,7 +124,7 @@ export const DraftingToolbar: React.FC<DraftingToolbarProps> = ({
       LONG_DURATION: 0,
       CUSTOM_PINNED: 0,
     };
-    if (openMenu !== "CYCLES_SHEETS" || candles.length === 0) return counts;
+    if (openMenu !== "TIME_CYCLES" || candles.length === 0) return counts;
     const markers = computeImportantDateMarkers({
       candles,
       lowestSeed,
@@ -198,9 +198,7 @@ export const DraftingToolbar: React.FC<DraftingToolbarProps> = ({
     (showGannRay ? 1 : 0) +
     overlayModuleTools.filter((t) => (t.isActive ? t.isActive(GridBridge) : false)).length;
 
-  const activeCyclesSheetsCount =
-    Object.values(importantDateToggles).filter(Boolean).length +
-    (transparentOverlay.enabled ? 1 : 0);
+  const activeTimeCyclesCount = Object.values(importantDateToggles).filter(Boolean).length;
 
   const [coordinatorState, setCoordinatorState] = useState(DataDisplayCoordinator.getState());
 
@@ -871,43 +869,43 @@ export const DraftingToolbar: React.FC<DraftingToolbarProps> = ({
           )}
         </div>
 
-        {/* 2.5. DEDICATED CYCLES & SHEETS SECTION (Seasonal/Time Cycles + Transparent Overlay Sheets) */}
+        {/* 2.5. DEDICATED TRANSPARENT OVERLAY SHEET MENU */}
         <div style={{ position: "relative" }}>
           <button
             onClick={() => {
               setIsSeedModalOpen(false);
-              setOpenMenu((prev) => (prev === "CYCLES_SHEETS" ? "NONE" : "CYCLES_SHEETS"));
+              setOpenMenu((prev) => (prev === "SHEETS" ? "NONE" : "SHEETS"));
             }}
             style={{
               ...buttonStyle,
-              padding: "4px 9px",
+              padding: "4px 8px",
               whiteSpace: "nowrap",
               backgroundColor:
-                openMenu === "CYCLES_SHEETS"
+                openMenu === "SHEETS"
                   ? "#E0F2F1"
                   : transparentOverlay.enabled
-                  ? "#F0FDFA"
+                  ? "#CCFBF1"
                   : "#FFFFFF",
               borderColor:
-                openMenu === "CYCLES_SHEETS" || transparentOverlay.enabled
+                openMenu === "SHEETS" || transparentOverlay.enabled
                   ? "#0F766E"
                   : "rgba(74, 120, 102, 0.55)",
               color: "#0F766E",
               fontWeight: "bold",
             }}
-            title="Open Cycles & Sheets Menu: Seasonal & Time Cycles, X-Axis Date Mode, and Transparent Overlay Sheets (Sq 52/90/144/Circle 360 & Custom)"
+            title="Open Transparent Overlay Sheet Menu: General (Sq 52/90/144/Circle 360), Custom Sheets, Price-Unit Multiplier, 1/16ths & Opacity"
           >
-            ?? Cycles &amp; Sheets ({activeCyclesSheetsCount}) ?
+            ?? Sheets{transparentOverlay.enabled ? " ?" : ""} ?
           </button>
 
-          {openMenu === "CYCLES_SHEETS" && (
+          {openMenu === "SHEETS" && (
             <div
               style={{
                 position: "absolute",
                 top: "100%",
                 left: 0,
                 marginTop: "6px",
-                width: "328px",
+                width: "316px",
                 maxHeight: "calc(100vh - 110px)",
                 overflowY: "auto",
                 backgroundColor: "#FAF9F5",
@@ -1412,9 +1410,53 @@ export const DraftingToolbar: React.FC<DraftingToolbarProps> = ({
                   )}
                 </div>
               )}
+            </div>
+          )}
+        </div>
 
+        {/* 2.6. DEDICATED TIME PERIOD & SEASONAL CYCLES MENU */}
+        <div style={{ position: "relative" }}>
+          <button
+            onClick={() => {
+              setIsSeedModalOpen(false);
+              setOpenMenu((prev) => (prev === "TIME_CYCLES" ? "NONE" : "TIME_CYCLES"));
+            }}
+            style={{
+              ...buttonStyle,
+              padding: "4px 8px",
+              whiteSpace: "nowrap",
+              backgroundColor: openMenu === "TIME_CYCLES" ? "#E8F5E9" : "#FFFFFF",
+              borderColor: openMenu === "TIME_CYCLES" ? "#2E7D32" : "rgba(74, 120, 102, 0.55)",
+              color: "#1B5E20",
+              fontWeight: "bold",
+            }}
+            title="Open Time Period & Cycles Menu: X-Axis Time Display, Seasonal, Anniversary, Long-Duration, Short-Term & Custom Pinned Dates"
+          >
+            ?? Time Period ({activeTimeCyclesCount}) ?
+          </button>
 
-              <div style={{ borderTop: "1.5px dashed rgba(15, 118, 110, 0.25)", margin: "2px 0" }} />
+          {openMenu === "TIME_CYCLES" && (
+            <div
+              style={{
+                position: "absolute",
+                top: "100%",
+                left: 0,
+                marginTop: "6px",
+                width: "312px",
+                maxHeight: "calc(100vh - 110px)",
+                overflowY: "auto",
+                backgroundColor: "#FAF9F5",
+                border: "1.5px solid #2E7D32",
+                borderRadius: "6px",
+                padding: "9px",
+                boxShadow: "0 8px 24px rgba(30, 42, 36, 0.22)",
+                zIndex: 1000,
+                display: "flex",
+                flexDirection: "column",
+                gap: "7px",
+                fontFamily: "'Courier New', Courier, monospace",
+              }}
+            >
               {/* Sub-group D: Dual X-Axis Time Display Mode */}
               <div
                 style={{
