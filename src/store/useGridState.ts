@@ -466,6 +466,10 @@ export const useGridState = create<GridState>((set, get) => ({
           partial.priceMultiplier !== undefined
             ? clampPriceMultiplier(partial.priceMultiplier)
             : s.transparentOverlay.priceMultiplier,
+        permanentSize:
+          partial.permanentSize !== undefined
+            ? Math.max(4, Math.min(500, Math.round(partial.permanentSize)))
+            : s.transparentOverlay.permanentSize,
       },
     })),
   toggleCustomOverlayRay: (rayKey) =>

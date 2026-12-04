@@ -17,6 +17,7 @@ import {
 import {
   GENERAL_SHEET_SPECS,
   GeneralSheetType,
+  PERMANENT_CHART_PRESETS,
 } from "../modules/transparent-overlay";
 
 interface DraftingToolbarProps {
@@ -99,6 +100,7 @@ export const DraftingToolbar: React.FC<DraftingToolbarProps> = ({
   const [highestPriceInput, setHighestPriceInput] = useState("");
   const [customScaleInput, setCustomScaleInput] = useState("");
   const [customSquareN, setCustomSquareN] = useState("");
+  const [customPermN, setCustomPermN] = useState("");
   const [isSutraScaleModalOpen, setIsSutraScaleModalOpen] = useState(false);
   const [openMenu, setOpenMenu] = useState<"NONE" | "TOOLS" | "OVERLAYS" | "SHEETS" | "TIME_CYCLES" | "SCALING">("NONE");
   const menuContainerRef = useRef<HTMLDivElement | null>(null);
@@ -921,7 +923,9 @@ export const DraftingToolbar: React.FC<DraftingToolbarProps> = ({
                 <span>GENERAL OVERLAY SHEETS</span>
                 <span style={{ fontSize: "8.5px", fontWeight: "normal", color: "#546E7A" }}>
                   {transparentOverlay.enabled
-                    ? GENERAL_SHEET_SPECS[transparentOverlay.generalType].shortLabel
+                    ? transparentOverlay.mode === "PERMANENT"
+                      ? `Perm ${transparentOverlay.permanentSize}×${transparentOverlay.permanentSize}`
+                      : GENERAL_SHEET_SPECS[transparentOverlay.generalType].shortLabel
                     : "OFF"}
                 </span>
               </div>
@@ -969,6 +973,132 @@ export const DraftingToolbar: React.FC<DraftingToolbarProps> = ({
                   </button>
                 );
               })}
+
+              {/* PERMANENT CHART (N×N): 8, 9, 10, 12, 16, 19 (361), Custom */}
+              <div
+                style={{
+                  fontSize: "9.5px",
+                  fontWeight: "bold",
+                  color: "#1D4ED8",
+                  borderBottom: "1px solid rgba(29, 78, 216, 0.22)",
+                  paddingBottom: "3px",
+                  marginTop: "4px",
+                  display: "flex",
+                  justifyContent: "space-between",
+                  alignItems: "center",
+                }}
+              >
+                <span>PERMANENT CHART (N×N)</span>
+                <span style={{ fontSize: "8.5px", fontWeight: "normal", color: "#546E7A" }}>
+                  {transparentOverlay.enabled && transparentOverlay.mode === "PERMANENT"
+                    ? `${transparentOverlay.permanentSize}² = ${transparentOverlay.permanentSize * transparentOverlay.permanentSize}`
+                    : "8–19 / Custom"}
+                </span>
+              </div>
+
+              <div style={{ display: "grid", gridTemplateColumns: "repeat(3, 1fr)", gap: "4px" }}>
+                {PERMANENT_CHART_PRESETS.map((n) => {
+                  const isActive =
+                    transparentOverlay.enabled &&
+                    transparentOverlay.mode === "PERMANENT" &&
+                    transparentOverlay.permanentSize === n;
+                  return (
+                    <button
+                      key={n}
+                      onClick={() => {
+                        if (isActive) {
+                          updateTransparentOverlay({ enabled: false });
+                        } else {
+                          updateTransparentOverlay({
+                            enabled: true,
+                            mode: "PERMANENT",
+                            permanentSize: n,
+                            priceMultiplier: 1,
+                          });
+                        }
+                      }}
+                      title={`Permanent Chart ${n}×${n} = ${n * n}`}
+                      style={{
+                        ...buttonStyle,
+                        display: "flex",
+                        alignItems: "center",
+                        justifyContent: "space-between",
+                        padding: "5px 6px",
+                        fontSize: "9.5px",
+                        backgroundColor: isActive ? "#1D4ED8" : "#FFFFFF",
+                        color: isActive ? "#FFFFFF" : "#1E2A24",
+                        borderColor: isActive ? "#1D4ED8" : "rgba(29, 78, 216, 0.35)",
+                        fontWeight: isActive ? "bold" : "normal",
+                      }}
+                    >
+                      <span>{n}</span>
+                      <span style={{ fontSize: "8px", opacity: isActive ? 1 : 0.72 }}>
+                        {n * n}
+                      </span>
+                    </button>
+                  );
+                })}
+              </div>
+
+              {/* Custom Permanent Chart N×N Input */}
+              <div style={{ display: "flex", gap: "4px", alignItems: "center" }}>
+                <input
+                  type="number"
+                  min={4}
+                  max={500}
+                  step={1}
+                  placeholder="Custom N (e.g. 24)"
+                  value={customPermN}
+                  onChange={(e) => setCustomPermN(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === "Enter") {
+                      const val = parseInt(customPermN, 10);
+                      if (Number.isFinite(val) && val >= 4) {
+                        updateTransparentOverlay({
+                          enabled: true,
+                          mode: "PERMANENT",
+                          permanentSize: val,
+                          priceMultiplier: 1,
+                        });
+                        setCustomPermN("");
+                      }
+                    }
+                  }}
+                  style={{
+                    flex: 1,
+                    padding: "3px 6px",
+                    fontSize: "9.5px",
+                    fontFamily: "'Courier New', Courier, monospace",
+                    border: "1px solid rgba(29, 78, 216, 0.45)",
+                    borderRadius: "3px",
+                  }}
+                />
+                <button
+                  onClick={() => {
+                    const val = parseInt(customPermN, 10);
+                    if (Number.isFinite(val) && val >= 4) {
+                      updateTransparentOverlay({
+                        enabled: true,
+                        mode: "PERMANENT",
+                        permanentSize: val,
+                        priceMultiplier: 1,
+                      });
+                      setCustomPermN("");
+                    }
+                  }}
+                  style={{
+                    ...buttonStyle,
+                    padding: "3px 8px",
+                    fontSize: "9px",
+                    backgroundColor: "#EFF6FF",
+                    borderColor: "#1D4ED8",
+                    color: "#1D4ED8",
+                    fontWeight: "bold",
+                  }}
+                >
+                  Custom
+                </button>
+              </div>
 
               {/* Clean Opacity Slider (15% - 60%) */}
               <div

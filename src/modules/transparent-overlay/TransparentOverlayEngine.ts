@@ -1,11 +1,13 @@
 import { CandleData, ManualSeedPoint, Point2D } from "../../types/gann";
 import { parseRatioSpec, getAngleColor } from "../custom-angles";
 
-export type OverlaySheetMode = "GENERAL" | "CUSTOM";
+export type OverlaySheetMode = "GENERAL" | "PERMANENT" | "CUSTOM";
 export type GeneralSheetType = "SQ52" | "SQ90" | "SQ144" | "CIRCLE360";
 export type OverlaySubdivision = 8 | 12 | 16;
 export type OverlayAnchorSource = "AUTO_SEED" | "LOWEST_SEED" | "HIGHEST_SEED";
 export type OverlayDirection = "UP" | "DOWN";
+
+export const PERMANENT_CHART_PRESETS = [8, 9, 10, 12, 16, 19] as const;
 
 export interface CustomOverlayPreset {
   id: string;
@@ -23,6 +25,7 @@ export interface TransparentOverlayConfig {
   enabled: boolean;
   mode: OverlaySheetMode;
   generalType: GeneralSheetType;
+  permanentSize: number;      // Permanent Chart N×N (8, 9, 10, 12, 16, 19, or Custom N)
   opacity: number;            // 0.15 to 0.60 (default 0.35)
   priceMultiplier: number;    // 0.1x, 0.25x, 0.5x, 1x, 2x, 5x, 10x, or custom (> 0)
   showSixteenths: boolean;    // Optional 1/16th fine subdivisions toggle
@@ -86,6 +89,7 @@ export const DEFAULT_TRANSPARENT_OVERLAY_CONFIG: TransparentOverlayConfig = {
   enabled: false,
   mode: "GENERAL",
   generalType: "SQ144",
+  permanentSize: 19,
   opacity: 0.35,
   priceMultiplier: 1,
   showSixteenths: false,
@@ -317,7 +321,7 @@ export function renderTransparentOverlaySheet(params: {
   // Determine sheet dimensions strictly coupled to active ₹/sq scale, 1/8-inch baseUnit, and priceMultiplier
   let timeCols = 144;
   let priceSpan = 144 * safePpu * mult;
-  let subdivisions: OverlaySubdivision = 8;
+  let subdivisions: number = 8;
   let sheetTitle = "SQ 144";
   let unitBadge = "144";
   let isCircle = false;
@@ -330,6 +334,13 @@ export function renderTransparentOverlaySheet(params: {
     sheetTitle = spec.shortLabel.toUpperCase();
     unitBadge = String(spec.units);
     isCircle = config.generalType === "CIRCLE360";
+  } else if (config.mode === "PERMANENT") {
+    const permN = Math.max(4, Math.min(500, Math.round(config.permanentSize || 19)));
+    timeCols = permN;
+    priceSpan = Math.max(safePpu * 2, permN * safePpu * mult);
+    subdivisions = permN <= 24 ? permN : 8;
+    sheetTitle = `PERM ${permN}×${permN} (${permN * permN})`;
+    unitBadge = String(permN * permN);
   } else {
     timeCols = Math.max(4, Math.round(config.customTimeSpan || 90));
     priceSpan = Math.max(safePpu * 2, (Number(config.customPriceSpan) || 90 * safePpu) * mult);
@@ -387,7 +398,13 @@ export function renderTransparentOverlaySheet(params: {
   const eighthAlpha = Math.min(0.75, opacity * 1.18);
   const sixteenthAlpha = Math.min(0.58, opacity * 0.85);
 
-  const primaryStroke = isCircle ? "#0E7490" : config.mode === "CUSTOM" ? "#4338CA" : "#0F766E";
+  const primaryStroke = isCircle
+    ? "#0E7490"
+    : config.mode === "PERMANENT"
+    ? "#1D4ED8"
+    : config.mode === "CUSTOM"
+    ? "#4338CA"
+    : "#0F766E";
 
   ctx.save();
   // Clip strictly to Quadrant I plot region (never bleeds into negative X/Y or rulers)
@@ -589,7 +606,7 @@ export function renderTransparentOverlaySheet(params: {
       ctx.lineTo(cx + Math.cos(rad) * rx, cy - Math.sin(rad) * ry);
       ctx.stroke();
     }
-  } else if (config.mode === "GENERAL") {
+  } else if (config.mode === "GENERAL" || config.mode === "PERMANENT") {
     // Classical Square of 52 / 90 / 144: 1×1 cross, 2×1 & 1×2 fan, 4×1 & 1×4 fan, inscribed diamond
     const cx = rectLeft + rectW / 2;
     const cy = rectTop + rectH / 2;
