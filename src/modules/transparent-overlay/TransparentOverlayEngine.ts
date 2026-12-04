@@ -446,13 +446,14 @@ export function renderTransparentOverlaySheet(params: {
   }
 
   // Proportional alpha tiers scaled cleanly with Opacity slider (15%-60%)
-  const fillAlpha = opacity * 0.20;
-  const frameAlpha = Math.min(0.95, opacity * 1.95);
-  const halfAlpha = Math.min(0.94, opacity * 1.85);
-  const thirdAlpha = Math.min(0.88, opacity * 1.65);
-  const quarterAlpha = Math.min(0.84, opacity * 1.45);
-  const eighthAlpha = Math.min(0.75, opacity * 1.18);
-  const sixteenthAlpha = Math.min(0.58, opacity * 0.85);
+  // Tuned for ON-TOP cellophane rendering so candles & wicks remain crisp underneath
+  const fillAlpha = opacity * 0.14;
+  const frameAlpha = Math.min(0.92, opacity * 1.85);
+  const halfAlpha = Math.min(0.90, opacity * 1.75);
+  const thirdAlpha = Math.min(0.85, opacity * 1.55);
+  const quarterAlpha = Math.min(0.80, opacity * 1.35);
+  const eighthAlpha = Math.min(0.70, opacity * 1.08);
+  const sixteenthAlpha = Math.min(0.50, opacity * 0.78);
 
   const primaryStroke = isCircle
     ? "#0E7490"
@@ -821,14 +822,10 @@ export function renderTransparentOverlaySheet(params: {
 
       if (Math.abs(lastYLabel - ty) >= 22 || i === 0 || i === axisTickSteps) {
         if (showLeftEdge && rectLeft - tickLen - 44 >= q1ClipLeft) {
-          ctx.textAlign = "right";
-          ctx.textBaseline = "middle";
-          ctx.fillText(priceLabel, rectLeft - tickLen - 2, ty + 0.5);
+          drawEdgeLabel(ctx, priceLabel, rectLeft - tickLen - 2, ty, primaryStroke, opacity, "right");
         }
         if (showRightEdge && rectRight + tickLen + 44 <= q1ClipRight) {
-          ctx.textAlign = "left";
-          ctx.textBaseline = "middle";
-          ctx.fillText(priceLabel, rectRight + tickLen + 2, ty + 0.5);
+          drawEdgeLabel(ctx, priceLabel, rectRight + tickLen + 2, ty, primaryStroke, opacity, "left");
         }
         lastYLabel = ty;
       }
@@ -866,16 +863,13 @@ export function renderTransparentOverlaySheet(params: {
         ctx.stroke();
       }
 
-      if (tx - lastXLabel >= 74 || i === axisTickSteps) {
-        ctx.textAlign = "center";
-        if (showBottomEdge && rectBottom + tickLen + 10 <= q1ClipBottom) {
-          ctx.textBaseline = "top";
-          ctx.fillText(timeLabel, tx, rectBottom + tickLen + 1);
+      if (tx - lastXLabel >= 78 || i === axisTickSteps) {
+        if (showBottomEdge && rectBottom + tickLen + 12 <= q1ClipBottom) {
+          drawEdgeLabel(ctx, timeLabel, tx, rectBottom + tickLen + 6, primaryStroke, opacity, "center");
         }
         // Keep top edge time labels clear of the exterior top-left scaling box
-        if (showTopEdge && rectTop - tickLen - 10 >= q1ClipTop && tx > rectLeft + 210) {
-          ctx.textBaseline = "bottom";
-          ctx.fillText(timeLabel, tx, rectTop - tickLen - 1);
+        if (showTopEdge && rectTop - tickLen - 12 >= q1ClipTop && tx > rectLeft + 220) {
+          drawEdgeLabel(ctx, timeLabel, tx, rectTop - tickLen - 6, primaryStroke, opacity, "center");
         }
         lastXLabel = tx;
       }

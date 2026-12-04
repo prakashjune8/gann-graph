@@ -600,30 +600,6 @@ export const GannCanvas: React.FC<GannCanvasProps> = ({
       ctx.restore();
     }
 
-    // 1.5. Semi-Transparent Gann Overlay Sheet (General Sq52/90/144/Circle360 or Custom User-Defined)
-    // Rendered behind candlesticks & custom angles so price action remains crisp and unobstructed.
-    if (transparentOverlay.enabled) {
-      const ovTopClip = showTopAxis ? 30 : 0;
-      const ovLeftClip = Math.max(mainLeft, Math.round(pan.x));
-      const ovBottomClip = Math.min(mainBottom, Math.round(pan.y));
-      renderTransparentOverlaySheet({
-        ctx,
-        config: transparentOverlay,
-        lowestSeed,
-        highestSeed,
-        candles,
-        timePerUnit,
-        baseUnit,
-        pricePerUnit: safePricePerUnit,
-        q1ClipLeft: ovLeftClip,
-        q1ClipTop: ovTopClip,
-        q1ClipWidth: Math.max(0, mainRight - ovLeftClip),
-        q1ClipHeight: Math.max(0, ovBottomClip - ovTopClip),
-        worldToScreen,
-        priceToWorldY,
-      });
-    }
-
     // 2. Gann Right-Angle Swing Steps (Rendered behind candlesticks in HYBRID mode so wicks/bodies are never obscured)
     // Strictly culled to Quadrant I: gridCol >= 0, price >= 0
     const validSwings = swingPoints.filter((pt) => pt.gridCol >= 0 && pt.price >= 0);
@@ -1004,6 +980,31 @@ export const GannCanvas: React.FC<GannCanvasProps> = ({
         }
       }
       ctx.restore();
+    }
+
+    // 5a2. Semi-Transparent Gann Overlay Sheet (General Sq52/90/144/Circle360 & Permanent 8..19/Custom)
+    // Rendered ON TOP of candlesticks/wicks (like physical cellophane vellum) with controlled 15%-60% transparency,
+    // and strictly below fixed corner HUD readouts (zIndex 108/110).
+    if (transparentOverlay.enabled) {
+      const ovTopClip = showTopAxis ? 30 : 0;
+      const ovLeftClip = Math.max(mainLeft, Math.round(pan.x));
+      const ovBottomClip = Math.min(mainBottom, Math.round(pan.y));
+      renderTransparentOverlaySheet({
+        ctx,
+        config: transparentOverlay,
+        lowestSeed,
+        highestSeed,
+        candles,
+        timePerUnit,
+        baseUnit,
+        pricePerUnit: safePricePerUnit,
+        q1ClipLeft: ovLeftClip,
+        q1ClipTop: ovTopClip,
+        q1ClipWidth: Math.max(0, mainRight - ovLeftClip),
+        q1ClipHeight: Math.max(0, ovBottomClip - ovTopClip),
+        worldToScreen,
+        priceToWorldY,
+      });
     }
 
     // 5b. Individual Custom Gann Angles (Full 15 Angles: 8*1..2*1, 1*1, 1*2..1*8 + Custom P*T)
