@@ -533,7 +533,6 @@ export function renderTransparentOverlaySheet(params: {
   let timeCols = 144;
   let priceSpan = 144 * safePpu * mult;
   let subdivisions: number = 8;
-  let unitBadge = "144";
   let isCircle = false;
 
   if (config.mode === "GENERAL") {
@@ -541,19 +540,16 @@ export function renderTransparentOverlaySheet(params: {
     timeCols = spec.units;
     priceSpan = Math.max(safePpu * 2, spec.units * safePpu * mult);
     subdivisions = 8;
-    unitBadge = String(spec.units);
     isCircle = config.generalType === "CIRCLE360";
   } else if (config.mode === "PERMANENT") {
     const permN = Math.max(4, Math.min(500, Math.round(config.permanentSize || 19)));
     timeCols = permN;
     priceSpan = Math.max(safePpu * 2, permN * safePpu * mult);
     subdivisions = permN <= 24 ? permN : 8;
-    unitBadge = String(permN * permN);
   } else {
     timeCols = Math.max(4, Math.round(config.customTimeSpan || 90));
     priceSpan = Math.max(safePpu * 2, (Number(config.customPriceSpan) || 90 * safePpu) * mult);
     subdivisions = config.customSubdivisions || 8;
-    unitBadge = `${timeCols}T`;
   }
 
   const colStart = anchor.anchorCol;
@@ -1046,23 +1042,53 @@ export function renderTransparentOverlaySheet(params: {
   }
   ctx.restore();
 
-  // 8c. STATIC FIXED VIEWPORT COMPASS LABELS (North, South, East, West & NW, NE, SE, SW)
-  // Pinned strictly to Quadrant I viewport screen coordinates so zoom in/out & pan NEVER move them!
-  const vpMidX = Math.round((q1ClipLeft + q1ClipRight) / 2);
-  const vpMidY = Math.round((q1ClipTop + q1ClipBottom) / 2);
+  // 8c. FIXED PERIMETER COMPASS LABELS (North, South, East, West & NW, NE, SE, SW)
+  // Rigidly anchored around the overlay square, 1/8 inch (12px) outside its corner/scale bands
+  // so they never float across the viewport and never disturb Price (₹) or Calendar Date labels.
+  const gapEighth = Math.max(12, Math.round(baseUnit)); // 1/8-inch drafting gap (12px)
+  const ovMidX = Math.round((rectLeft + rectRight) / 2);
+  const ovMidY = Math.round((rectTop + rectBottom) / 2);
 
-  if (q1ClipWidth >= 220 && q1ClipHeight >= 160) {
-    // Static Cardinal Directions
-    drawEdgeLabel(ctx, "▲ NORTH", vpMidX, q1ClipTop + 14, primaryStroke, Math.max(0.55, opacity), "center");
-    drawEdgeLabel(ctx, "▼ SOUTH", vpMidX, q1ClipBottom - 14, primaryStroke, Math.max(0.55, opacity), "center");
-    drawEdgeLabel(ctx, "◄ WEST", q1ClipLeft + 8, vpMidY, primaryStroke, Math.max(0.55, opacity), "left");
-    drawEdgeLabel(ctx, "EAST ►", q1ClipRight - 8, vpMidY, primaryStroke, Math.max(0.55, opacity), "right");
+  const inClip = (x: number, y: number, padX = 16, padY = 10) =>
+    x >= q1ClipLeft + padX &&
+    x <= q1ClipRight - padX &&
+    y >= q1ClipTop + padY &&
+    y <= q1ClipBottom - padY;
 
-    // Static Diagonal Corner Bearings (top-left clear; top-right below equal-sized scale stack)
-    drawEdgeLabel(ctx, "NW · Northwest", q1ClipLeft + 10, q1ClipTop + 14, "#4338CA", Math.max(0.55, opacity), "left");
-    drawEdgeLabel(ctx, `NE · Northeast (${unitBadge})`, q1ClipRight - 10, q1ClipTop + 162, "#4338CA", Math.max(0.55, opacity), "right");
-    drawEdgeLabel(ctx, "SW · Southwest", q1ClipLeft + 10, q1ClipBottom - 14, "#4338CA", Math.max(0.55, opacity), "left");
-    drawEdgeLabel(ctx, "SE · Southeast", q1ClipRight - 10, q1ClipBottom - 14, "#4338CA", Math.max(0.55, opacity), "right");
+  const compassAlpha = Math.max(0.55, opacity);
+
+  // Cardinal Directions: 1/8 inch beyond the vertical calendar pills (Top/Bottom) and price pills (Left/Right)
+  const northY = rectTop - 56 - gapEighth;
+  const southY = rectBottom + 56 + gapEighth;
+  const westX = rectLeft - 68 - gapEighth;
+  const eastX = rectRight + 68 + gapEighth;
+
+  if (inClip(ovMidX, northY, 32, 8)) {
+    drawEdgeLabel(ctx, "▲ NORTH", ovMidX, northY, primaryStroke, compassAlpha, "center");
+  }
+  if (inClip(ovMidX, southY, 32, 8)) {
+    drawEdgeLabel(ctx, "▼ SOUTH", ovMidX, southY, primaryStroke, compassAlpha, "center");
+  }
+  if (inClip(westX, ovMidY, 44, 8)) {
+    drawEdgeLabel(ctx, "◄ WEST", westX, ovMidY, primaryStroke, compassAlpha, "right");
+  }
+  if (inClip(eastX, ovMidY, 44, 8)) {
+    drawEdgeLabel(ctx, "EAST ►", eastX, ovMidY, primaryStroke, compassAlpha, "left");
+  }
+
+  // Diagonal Corner Bearings: 1/8 inch outside each corner in the open corner quadrant (zero scale overlap)
+  const cornerYOffset = gapEighth + 6;
+  if (inClip(rectLeft - gapEighth, rectTop - cornerYOffset, 28, 8)) {
+    drawEdgeLabel(ctx, "NW", rectLeft - gapEighth, rectTop - cornerYOffset, "#4338CA", compassAlpha, "right");
+  }
+  if (inClip(rectRight + gapEighth, rectTop - cornerYOffset, 28, 8)) {
+    drawEdgeLabel(ctx, "NE", rectRight + gapEighth, rectTop - cornerYOffset, "#4338CA", compassAlpha, "left");
+  }
+  if (inClip(rectLeft - gapEighth, rectBottom + cornerYOffset, 28, 8)) {
+    drawEdgeLabel(ctx, "SW", rectLeft - gapEighth, rectBottom + cornerYOffset, "#4338CA", compassAlpha, "right");
+  }
+  if (inClip(rectRight + gapEighth, rectBottom + cornerYOffset, 28, 8)) {
+    drawEdgeLabel(ctx, "SE", rectRight + gapEighth, rectBottom + cornerYOffset, "#4338CA", compassAlpha, "left");
   }
 
   ctx.restore();
