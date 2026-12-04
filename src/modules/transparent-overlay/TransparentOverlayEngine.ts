@@ -893,88 +893,63 @@ export function renderTransparentOverlaySheet(params: {
   }
   ctx.restore();
 
-  // 8c. Cardinal Compass Labels (North, South, East, West) & Diagonal Bearings (NW, NE, SE, SW)
-  const visMidX = Math.max(q1ClipLeft + 44, Math.min(q1ClipRight - 44, (Math.max(q1ClipLeft, rectLeft) + Math.min(q1ClipRight, rectRight)) / 2));
-  const visMidY = Math.max(q1ClipTop + 26, Math.min(q1ClipBottom - 26, (Math.max(q1ClipTop, rectTop) + Math.min(q1ClipBottom, rectBottom)) / 2));
+  // 8c. STATIC FIXED VIEWPORT COMPASS LABELS (North, South, East, West & NW, NE, SE, SW)
+  // Pinned strictly to Quadrant I viewport screen coordinates so zoom in/out & pan NEVER move them!
+  const vpMidX = Math.round((q1ClipLeft + q1ClipRight) / 2);
+  const vpMidY = Math.round((q1ClipTop + q1ClipBottom) / 2);
 
-  if (rectW >= 95 && rectH >= 75) {
-    // Cardinal Directions (North / South / East / West)
-    if (rectTop >= q1ClipTop - 6 && rectTop <= q1ClipBottom - 20) {
-      drawEdgeLabel(ctx, "▲ NORTH", visMidX, Math.max(q1ClipTop + 8, rectTop + 9), primaryStroke, opacity, "center");
-    }
-    if (rectBottom >= q1ClipTop + 20 && rectBottom <= q1ClipBottom + 6) {
-      drawEdgeLabel(ctx, "▼ SOUTH", visMidX, Math.min(q1ClipBottom - 8, rectBottom - 9), primaryStroke, opacity, "center");
-    }
-    if (rectLeft >= q1ClipLeft - 6 && rectLeft <= q1ClipRight - 48) {
-      drawEdgeLabel(ctx, "◄ WEST", Math.max(q1ClipLeft + 4, rectLeft + 4), visMidY, primaryStroke, opacity, "left");
-    }
-    if (rectRight >= q1ClipLeft + 48 && rectRight <= q1ClipRight + 6) {
-      drawEdgeLabel(ctx, "EAST ►", Math.min(q1ClipRight - 4, rectRight - 4), visMidY, primaryStroke, opacity, "right");
-    }
+  if (q1ClipWidth >= 220 && q1ClipHeight >= 160) {
+    // Static Cardinal Directions
+    drawEdgeLabel(ctx, "▲ NORTH", vpMidX, q1ClipTop + 14, primaryStroke, Math.max(0.55, opacity), "center");
+    drawEdgeLabel(ctx, "▼ SOUTH", vpMidX, q1ClipBottom - 14, primaryStroke, Math.max(0.55, opacity), "center");
+    drawEdgeLabel(ctx, "◄ WEST", q1ClipLeft + 8, vpMidY, primaryStroke, Math.max(0.55, opacity), "left");
+    drawEdgeLabel(ctx, "EAST ►", q1ClipRight - 8, vpMidY, primaryStroke, Math.max(0.55, opacity), "right");
 
-    // Diagonal Corner Bearings (Northwest, Northeast, Southeast, Southwest)
-    if (rectW >= 150 && rectH >= 110) {
-      const topCornerY = Math.max(q1ClipTop + 10, rectTop + 10);
-      const btmCornerY = Math.min(q1ClipBottom - 10, rectBottom - 10);
-      const leftCornerX = Math.max(q1ClipLeft + 4, rectLeft + 4);
-      const rightCornerX = Math.min(q1ClipRight - 4, rectRight - 4);
-
-      if (rectTop >= q1ClipTop - 4 && rectLeft >= q1ClipLeft - 4) {
-        drawEdgeLabel(ctx, "NW · Northwest", leftCornerX, topCornerY, "#4338CA", opacity, "left");
-      }
-      if (rectTop >= q1ClipTop - 4 && rectRight <= q1ClipRight + 4) {
-        drawEdgeLabel(ctx, `NE · Northeast (${unitBadge})`, rightCornerX, topCornerY, "#4338CA", opacity, "right");
-      }
-      if (rectBottom <= q1ClipBottom + 4 && rectLeft >= q1ClipLeft - 4) {
-        drawEdgeLabel(ctx, "SW · Southwest", leftCornerX, btmCornerY, "#4338CA", opacity, "left");
-      }
-      if (rectBottom <= q1ClipBottom + 4 && rectRight <= q1ClipRight + 4) {
-        drawEdgeLabel(ctx, "SE · Southeast", rightCornerX, btmCornerY, "#4338CA", opacity, "right");
-      }
-    }
+    // Static Diagonal Corner Bearings (clear of top-left overlay card & top-right BASE-UNIT card)
+    drawEdgeLabel(ctx, "NW · Northwest", q1ClipLeft + 10, q1ClipTop + 68, "#4338CA", Math.max(0.55, opacity), "left");
+    drawEdgeLabel(ctx, `NE · Northeast (${unitBadge})`, q1ClipRight - 10, q1ClipTop + 108, "#4338CA", Math.max(0.55, opacity), "right");
+    drawEdgeLabel(ctx, "SW · Southwest", q1ClipLeft + 10, q1ClipBottom - 14, "#4338CA", Math.max(0.55, opacity), "left");
+    drawEdgeLabel(ctx, "SE · Southeast", q1ClipRight - 10, q1ClipBottom - 14, "#4338CA", Math.max(0.55, opacity), "right");
   }
 
-  // 9. Overlay Scaling Box Placed at Top-Left OUTSIDE the Overlay, Touching Its Top-Left Corner
+  // 9. STATIC FIXED OVERLAY SCALING CARD (Enhanced Dimensions & Crisp X, Y Visibility)
+  // Pinned strictly to fixed screen coordinates in the top-left of the plot so zoom/pan NEVER moves it!
   ctx.save();
   ctx.setLineDash([]);
   const multTag = mult !== 1 ? ` ×${mult}` : "";
   const effectivePpu = Math.round(safePpu * mult * 10000) / 10000;
-  const line1 = `${sheetTitle}${multTag}  |  ${Math.round(opacity * 100)}%  |  ${anchor.anchorLabel}`;
-  const line2 = `x: 0..${xUnitsTotal} (1 bar/sq)  |  y: 0..${yUnitsTotal} (₹${effectivePpu}/sq)  |  ΔP ₹${Math.round(totalPriceSpan).toLocaleString("en-IN")}`;
+  const line1 = `${sheetTitle}${multTag}  |  Opacity ${Math.round(opacity * 100)}%  |  ${anchor.anchorLabel}`;
+  const line2 = `X: 0..${xUnitsTotal} (1 bar/sq)   |   Y: 0..${yUnitsTotal} (₹${effectivePpu}/sq)   |   ΔP: ₹${Math.round(totalPriceSpan).toLocaleString("en-IN")}`;
 
-  ctx.font = "bold 8.5px 'Courier New', Courier, monospace";
+  ctx.font = "bold 11px 'Courier New', Courier, monospace";
   const w1 = ctx.measureText(line1).width;
-  ctx.font = "8px 'Courier New', Courier, monospace";
+  ctx.font = "bold 10.5px 'Courier New', Courier, monospace";
   const w2 = ctx.measureText(line2).width;
 
-  const boxW = Math.ceil(Math.max(w1, w2)) + 14;
-  const boxH = 28;
+  const boxW = Math.min(q1ClipWidth - 20, Math.ceil(Math.max(w1, w2)) + 22);
+  const boxH = 48;
+  const boxX = q1ClipLeft + 10;
+  const boxY = q1ClipTop + 10;
 
-  // Dock flush at top-left exterior corner touching rectTop (clamped inside Q1 if near viewport edge)
-  const rawBoxX = rectLeft;
-  const rawBoxY = rectTop - boxH;
-  const boxX = Math.max(q1ClipLeft + 2, Math.min(q1ClipRight - boxW - 2, rawBoxX));
-  const boxY = Math.max(q1ClipTop + 2, Math.min(q1ClipBottom - boxH - 2, rawBoxY));
-
-  ctx.globalAlpha = 0.94;
+  ctx.globalAlpha = 0.96;
   ctx.fillStyle = "#FAF9F5";
   ctx.strokeStyle = primaryStroke;
-  ctx.lineWidth = 1.3;
+  ctx.lineWidth = 1.6;
   ctx.beginPath();
-  if (ctx.roundRect) ctx.roundRect(boxX, boxY, boxW, boxH, [4, 4, 4, 0]);
+  if (ctx.roundRect) ctx.roundRect(boxX, boxY, boxW, boxH, 5);
   else ctx.rect(boxX, boxY, boxW, boxH);
   ctx.fill();
   ctx.stroke();
 
   ctx.fillStyle = primaryStroke;
-  ctx.font = "bold 8.5px 'Courier New', Courier, monospace";
+  ctx.font = "bold 11px 'Courier New', Courier, monospace";
   ctx.textAlign = "left";
   ctx.textBaseline = "middle";
-  ctx.fillText(line1, boxX + 7, boxY + 9);
+  ctx.fillText(line1, boxX + 10, boxY + 15, boxW - 20);
 
-  ctx.fillStyle = "#2C3E35";
-  ctx.font = "8px 'Courier New', Courier, monospace";
-  ctx.fillText(line2, boxX + 7, boxY + 20);
+  ctx.fillStyle = "#111827";
+  ctx.font = "bold 10.5px 'Courier New', Courier, monospace";
+  ctx.fillText(line2, boxX + 10, boxY + 34, boxW - 20);
   ctx.restore();
 
   ctx.restore();

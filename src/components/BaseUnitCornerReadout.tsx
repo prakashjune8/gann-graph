@@ -55,30 +55,31 @@ export const BaseUnitCornerReadout: React.FC = () => {
         border: isTransparent
           ? "1.5px solid rgba(74, 120, 102, 0.45)"
           : "1.5px solid rgba(46, 125, 50, 0.65)",
-        borderRadius: "6px",
-        padding: "7px 11px",
+        borderRadius: "7px",
+        padding: "10px 14px",
+        minWidth: "286px",
         boxShadow: isTransparent
-          ? "0 2px 6px rgba(0, 0, 0, 0.06)"
-          : "0 4px 14px rgba(30, 42, 36, 0.16)",
+          ? "0 2px 6px rgba(0, 0, 0, 0.08)"
+          : "0 5px 16px rgba(30, 42, 36, 0.20)",
         fontFamily: "'Courier New', Courier, monospace",
-        color: "#1E2A24",
+        color: "#111827",
         zIndex: 110,
         display: "flex",
         alignItems: "center",
-        gap: "9px",
+        gap: "12px",
         userSelect: "none",
         pointerEvents: "auto",
       }}
-      title="Top-Layer K&E 1/8-Inch Base-Unit Readout: 1 Minor Square = [x: 1 Bar, y: ₹/sq]"
+      title="Top-Layer K&E 1/8-Inch Base-Unit Readout: 1 Minor Square = [X: 1 Bar, Y: ₹/sq]"
     >
       {/* Miniature 1/8-Inch Drafting Square Representation */}
       <div
         style={{
-          width: "28px",
-          height: "28px",
-          backgroundColor: isTransparent ? "rgba(250, 249, 245, 0.45)" : "#FAF9F5",
-          border: "1.5px solid #2E7D32",
-          boxShadow: "inset 0 0 0 1px rgba(74, 120, 102, 0.2)",
+          width: "36px",
+          height: "36px",
+          backgroundColor: isTransparent ? "rgba(250, 249, 245, 0.55)" : "#FAF9F5",
+          border: "1.8px solid #1B5E20",
+          boxShadow: "inset 0 0 0 1px rgba(74, 120, 102, 0.22)",
           position: "relative",
           display: "flex",
           flexDirection: "column",
@@ -93,7 +94,7 @@ export const BaseUnitCornerReadout: React.FC = () => {
             position: "absolute",
             width: "100%",
             height: "1px",
-            backgroundColor: "rgba(46, 125, 50, 0.28)",
+            backgroundColor: "rgba(46, 125, 50, 0.30)",
             top: "50%",
             left: 0,
           }}
@@ -103,19 +104,19 @@ export const BaseUnitCornerReadout: React.FC = () => {
             position: "absolute",
             height: "100%",
             width: "1px",
-            backgroundColor: "rgba(46, 125, 50, 0.28)",
+            backgroundColor: "rgba(46, 125, 50, 0.30)",
             left: "50%",
             top: 0,
           }}
         />
         <span
           style={{
-            fontSize: "8px",
+            fontSize: "9.5px",
             fontWeight: "bold",
             color: "#1B5E20",
             zIndex: 1,
-            backgroundColor: isTransparent ? "rgba(250, 249, 245, 0.65)" : "rgba(250, 249, 245, 0.92)",
-            padding: "0 1px",
+            backgroundColor: isTransparent ? "rgba(250, 249, 245, 0.72)" : "rgba(250, 249, 245, 0.95)",
+            padding: "0 2px",
           }}
         >
           1/8"
@@ -123,15 +124,15 @@ export const BaseUnitCornerReadout: React.FC = () => {
       </div>
 
       {/* Numerical Coordinate Data & Transparent/Opaque Toggle */}
-      <div style={{ display: "flex", flexDirection: "column", gap: "3px" }}>
-        <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: "6px" }}>
-          <span style={{ fontSize: "10px", fontWeight: "bold", color: "#1B5E20", letterSpacing: "0.3px" }}>
+      <div style={{ display: "flex", flexDirection: "column", gap: "5px", flex: 1 }}>
+        <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: "8px" }}>
+          <span style={{ fontSize: "11px", fontWeight: "bold", color: "#14532D", letterSpacing: "0.3px" }}>
             BASE-UNIT (1/8" SQ)
           </span>
           <span
             style={{
-              fontSize: "8.5px",
-              padding: "1px 5px",
+              fontSize: "9.5px",
+              padding: "2px 6px",
               borderRadius: "3px",
               backgroundColor: badgeBg,
               color: badgeColor,
@@ -145,12 +146,12 @@ export const BaseUnitCornerReadout: React.FC = () => {
           <button
             onClick={toggleTransparent}
             style={{
-              fontSize: "8.5px",
-              padding: "1px 5px",
+              fontSize: "9.5px",
+              padding: "2px 6px",
               borderRadius: "3px",
-              border: "1px solid rgba(74, 120, 102, 0.55)",
-              backgroundColor: isTransparent ? "rgba(255, 255, 255, 0.60)" : "#FFFFFF",
-              color: "#1E2A24",
+              border: "1px solid rgba(74, 120, 102, 0.60)",
+              backgroundColor: isTransparent ? "rgba(255, 255, 255, 0.72)" : "#FFFFFF",
+              color: "#111827",
               fontWeight: "bold",
               fontFamily: "'Courier New', Courier, monospace",
               cursor: "pointer",
@@ -166,16 +167,26 @@ export const BaseUnitCornerReadout: React.FC = () => {
           </button>
         </div>
 
-        <div style={{ display: "flex", alignItems: "center", gap: "10px", fontSize: "11px" }}>
+        <div
+          style={{
+            display: "flex",
+            alignItems: "center",
+            justifyContent: "space-between",
+            gap: "12px",
+            fontSize: "13px",
+            paddingTop: "2px",
+            borderTop: "1px solid rgba(74, 120, 102, 0.22)",
+          }}
+        >
           <div>
-            <span style={{ color: "rgba(42, 75, 62, 0.95)", fontWeight: "bold" }}>x:</span>{" "}
-            <span style={{ color: "#1E2A24", fontWeight: "bold" }}>1 bar ({cleanTime})</span>
+            <span style={{ color: "#14532D", fontWeight: "bold" }}>X:</span>{" "}
+            <strong style={{ color: "#111827" }}>1 bar ({cleanTime})</strong>
           </div>
-          <div style={{ width: "1px", height: "12px", backgroundColor: "rgba(74, 120, 102, 0.35)" }} />
+          <div style={{ width: "1.5px", height: "15px", backgroundColor: "rgba(74, 120, 102, 0.40)" }} />
           <div>
-            <span style={{ color: "rgba(42, 75, 62, 0.95)", fontWeight: "bold" }}>y:</span>{" "}
-            <strong style={{ color: "#1B5E20" }}>₹{formattedPrice}</strong>
-            <span style={{ fontSize: "9px", color: "#4A5A52" }}>/sq</span>
+            <span style={{ color: "#14532D", fontWeight: "bold" }}>Y:</span>{" "}
+            <strong style={{ color: "#14532D", fontSize: "13.5px" }}>₹{formattedPrice}</strong>
+            <span style={{ fontSize: "10.5px", color: "#37474F", fontWeight: "bold" }}>/sq</span>
           </div>
         </div>
       </div>
