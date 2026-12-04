@@ -224,7 +224,7 @@ export function resolveOverlayAnchor(params: {
   const startIdx = Math.max(0, candles.length - 180);
   let best = candles[startIdx];
   for (let i = startIdx + 1; i < candles.length; i++) {
-    if (candles[i].low > 0 && candles[i].low < best.low) {
+    if (candles[i].low > 0 && (best.low <= 0 || candles[i].low < best.low)) {
       best = candles[i];
     }
   }

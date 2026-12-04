@@ -272,21 +272,30 @@ export function runSutraScaleVerification(
     let firstBreachBarIndex: number | null = null;
     let firstBreachDate: string | null = null;
 
+    let preBreachTouches = 0;
+
     for (let i = 0; i < forwardCandles.length; i++) {
       const c = forwardCandles[i];
       const colStep = c.gridCol - anchorCol;
       if (colStep <= 0) continue;
 
       // Calculate expected 1x1 ray price at this column
-      const rayPrice = isBull
+      const rawRayPrice = isBull
         ? anchorPrice + colStep * scale
-        : Math.max(0, anchorPrice - colStep * scale);
+        : anchorPrice - colStep * scale;
+
+      // Bear ray terminates cleanly at Quadrant I ₹0 baseline (prevents false breaches & 0/0 NaN)
+      if (!isBull && rawRayPrice <= 0) break;
+      const rayPrice = rawRayPrice;
 
       const tol = rayPrice * TOLERANCE_PCT;
       const upperBand = rayPrice + tol;
       const lowerBand = rayPrice - tol;
+      const calcDiffPct = (px: number) =>
+        rayPrice > 0 ? Math.round((Math.abs(px - rayPrice) / rayPrice) * 10000) / 100 : 0;
 
       // 0.5% Wick Collision Test
+      let touchedThisBar = false;
       if (isBull) {
         // In Bull trend, the ray is support: low wick tests support
         if (c.low >= lowerBand && c.low <= upperBand) {
@@ -295,18 +304,20 @@ export function runSutraScaleVerification(
             date: c.timestamp,
             price: c.low,
             rayPrice,
-            diffPercent: Math.round((Math.abs(c.low - rayPrice) / rayPrice) * 10000) / 100,
+            diffPercent: calcDiffPct(c.low),
             type: "WICK_LOW",
           });
+          touchedThisBar = true;
         } else if (c.open <= upperBand && c.close >= lowerBand) {
           touches.push({
             col: c.gridCol,
             date: c.timestamp,
             price: c.close,
             rayPrice,
-            diffPercent: Math.round((Math.abs(c.close - rayPrice) / rayPrice) * 10000) / 100,
+            diffPercent: calcDiffPct(c.close),
             type: "BODY",
           });
+          touchedThisBar = true;
         }
       } else {
         // In Bear trend, the ray is resistance: high wick tests resistance
@@ -316,19 +327,25 @@ export function runSutraScaleVerification(
             date: c.timestamp,
             price: c.high,
             rayPrice,
-            diffPercent: Math.round((Math.abs(c.high - rayPrice) / rayPrice) * 10000) / 100,
+            diffPercent: calcDiffPct(c.high),
             type: "WICK_HIGH",
           });
+          touchedThisBar = true;
         } else if (c.close <= upperBand && c.open >= lowerBand) {
           touches.push({
             col: c.gridCol,
             date: c.timestamp,
             price: c.close,
             rayPrice,
-            diffPercent: Math.round((Math.abs(c.close - rayPrice) / rayPrice) * 10000) / 100,
+            diffPercent: calcDiffPct(c.close),
             type: "BODY",
           });
+          touchedThisBar = true;
         }
+      }
+
+      if (touchedThisBar && firstBreachBarIndex === null) {
+        preBreachTouches += 1;
       }
 
       // Fatal Breach Check (decisive close breaking through the ray)
@@ -355,7 +372,7 @@ export function runSutraScaleVerification(
     const totalBars = forwardCandles.length;
     const barsBeforeBreach = firstBreachBarIndex !== null ? firstBreachBarIndex + 1 : totalBars;
     const isEarlyBreach = firstBreachBarIndex !== null && firstBreachBarIndex < 10;
-    const touchDensity = Math.round((touches.length / Math.max(1, barsBeforeBreach)) * 1000) / 10;
+    const touchDensity = Math.min(100, Math.round((preBreachTouches / Math.max(1, barsBeforeBreach)) * 1000) / 10);
 
     // Geometric R-Squared Score:
     // Rewards clean touches (+20 pts each), penalizes breaches (-30 pts each)
@@ -412,7 +429,7 @@ export function runSutraScaleVerification(
   const octaveLevels = OCTAVE_EIGHTHS.map((oct) => ({
     factor: oct.factor,
     name: oct.name,
-    priceScale: Math.round(baseScale * oct.factor * 100) / 100,
+    priceScale: Math.round(baseScale * oct.factor * 10000) / 10000,
   }));
 
   return {

@@ -981,14 +981,16 @@ export const useGridState = create<GridState>((set, get) => ({
     };
 
     if (maintainCenterPrice !== undefined && Number.isFinite(maintainCenterPrice)) {
-      const { pan, zoom, baseUnit, screenHeight } = get();
+      const { pan, zoom, baseUnit, screenWidth, screenHeight, showLeftAxis, showTopAxis, showBottomAxis } = get();
       const zoomVal = typeof zoom === "number" ? zoom : ((zoom as any).y ?? 1.0);
       const safeDivisor = Math.max(0.0001, closestHarmonic);
       const newWorldY = (maintainCenterPrice / safeDivisor) * baseUnit;
       const canvasH = screenHeight || (typeof window !== "undefined" ? window.innerHeight : 900);
-      const centerY = canvasH / 2;
-      const newPanY = Math.round(centerY + newWorldY * zoomVal);
-      updates.pan = { x: pan.x, y: newPanY };
+      const topOffset = showTopAxis ? 30 : 0;
+      const bottomOffset = showBottomAxis ? 32 : 0;
+      const plotCenterY = topOffset + Math.max(150, canvasH - topOffset - bottomOffset) / 2;
+      const newPanY = Math.round(plotCenterY + newWorldY * zoomVal);
+      updates.pan = clampPanToQuadrant1({ x: pan.x, y: newPanY }, screenWidth, canvasH, showLeftAxis, showBottomAxis);
     }
 
     set(updates);

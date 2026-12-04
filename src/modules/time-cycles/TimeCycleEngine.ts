@@ -209,27 +209,34 @@ export function resolveDateForGridCol(
     return baseMs !== null ? formatISODateUTC(baseMs) : baseCandle.timestamp.slice(0, 10);
   }
 
-  const tfUpper = (timePerUnit || "1D").toUpperCase();
-  const daysPerCol =
-    tfUpper.includes("1M") || tfUpper.includes("MONTH")
-      ? 30.4375
-      : tfUpper.includes("1W") || tfUpper.includes("WEEK")
-      ? 7
-      : 1.4; // ~1.4 calendar days per trading day for 1D
+  const daysPerCol = isMonthlyTimeframe(timePerUnit)
+    ? 30.4375
+    : isWeeklyTimeframe(timePerUnit)
+    ? 7
+    : 1.4; // ~1.4 calendar days per trading day for 1D / intraday
 
   return formatISODateUTC(baseMs + Math.round(diffCols * daysPerCol) * MS_PER_DAY);
 }
 
+function isMonthlyTimeframe(timePerUnit?: string): boolean {
+  const raw = (timePerUnit || "1D").trim();
+  return raw === "1M" || raw.toUpperCase().includes("MONTH");
+}
+
+function isWeeklyTimeframe(timePerUnit?: string): boolean {
+  const raw = (timePerUnit || "1D").trim().toUpperCase();
+  return raw === "1W" || raw.includes("WEEK");
+}
+
 /**
  * Determines timeframe-appropriate calendar-day snap tolerance:
- * - 1D / intraday: ±2 calendar days (exact weekend/holiday trading session snap)
+ * - 1D / intraday (including 1m, 5m, 15m, 60m): ±2 calendar days (exact weekend/holiday trading session snap)
  * - 1W: ±4 calendar days (snaps cleanly to the containing weekly bar)
  * - 1M: ±16 calendar days (snaps cleanly to the containing monthly bar)
  */
 function getSnapToleranceDays(timePerUnit?: string): number {
-  const tf = (timePerUnit || "1D").toUpperCase();
-  if (tf.includes("1M") || tf.includes("MONTH")) return 16;
-  if (tf.includes("1W") || tf.includes("WEEK")) return 4;
+  if (isMonthlyTimeframe(timePerUnit)) return 16;
+  if (isWeeklyTimeframe(timePerUnit)) return 4;
   return 2;
 }
 
