@@ -496,7 +496,6 @@ export function renderTransparentOverlaySheet(params: {
   let timeCols = 144;
   let priceSpan = 144 * safePpu * mult;
   let subdivisions: number = 8;
-  let sheetTitle = "SQ 144";
   let unitBadge = "144";
   let isCircle = false;
 
@@ -505,7 +504,6 @@ export function renderTransparentOverlaySheet(params: {
     timeCols = spec.units;
     priceSpan = Math.max(safePpu * 2, spec.units * safePpu * mult);
     subdivisions = 8;
-    sheetTitle = spec.shortLabel.toUpperCase();
     unitBadge = String(spec.units);
     isCircle = config.generalType === "CIRCLE360";
   } else if (config.mode === "PERMANENT") {
@@ -513,13 +511,11 @@ export function renderTransparentOverlaySheet(params: {
     timeCols = permN;
     priceSpan = Math.max(safePpu * 2, permN * safePpu * mult);
     subdivisions = permN <= 24 ? permN : 8;
-    sheetTitle = `PERM ${permN}×${permN} (${permN * permN})`;
     unitBadge = String(permN * permN);
   } else {
     timeCols = Math.max(4, Math.round(config.customTimeSpan || 90));
     priceSpan = Math.max(safePpu * 2, (Number(config.customPriceSpan) || 90 * safePpu) * mult);
     subdivisions = config.customSubdivisions || 8;
-    sheetTitle = `CUSTOM ${subdivisions}ths`;
     unitBadge = `${timeCols}T`;
   }
 
@@ -904,7 +900,6 @@ export function renderTransparentOverlaySheet(params: {
   ctx.globalAlpha = Math.min(0.92, opacity + 0.36);
   ctx.font = "bold 8px 'Courier New', Courier, monospace";
 
-  const yUnitsTotal = timeCols;
   const xUnitsTotal = timeCols;
   const axisTickSteps = subdivisions <= 19 ? subdivisions : 8;
   const totalPriceSpan = Math.max(0, priceHigh - priceLow);
@@ -985,8 +980,7 @@ export function renderTransparentOverlaySheet(params: {
         if (showBottomEdge && rectBottom + tickLen + 12 <= q1ClipBottom) {
           drawEdgeLabel(ctx, timeLabel, tx, rectBottom + tickLen + 6, primaryStroke, opacity, "center");
         }
-        // Keep top edge time labels clear of the exterior top-left scaling box
-        if (showTopEdge && rectTop - tickLen - 12 >= q1ClipTop && tx > rectLeft + 220) {
+        if (showTopEdge && rectTop - tickLen - 12 >= q1ClipTop) {
           drawEdgeLabel(ctx, timeLabel, tx, rectTop - tickLen - 6, primaryStroke, opacity, "center");
         }
         lastXLabel = tx;
@@ -1023,52 +1017,12 @@ export function renderTransparentOverlaySheet(params: {
     drawEdgeLabel(ctx, "◄ WEST", q1ClipLeft + 8, vpMidY, primaryStroke, Math.max(0.55, opacity), "left");
     drawEdgeLabel(ctx, "EAST ►", q1ClipRight - 8, vpMidY, primaryStroke, Math.max(0.55, opacity), "right");
 
-    // Static Diagonal Corner Bearings (clear of top-left overlay card & top-right BASE-UNIT card)
-    drawEdgeLabel(ctx, "NW · Northwest", q1ClipLeft + 10, q1ClipTop + 68, "#4338CA", Math.max(0.55, opacity), "left");
-    drawEdgeLabel(ctx, `NE · Northeast (${unitBadge})`, q1ClipRight - 10, q1ClipTop + 108, "#4338CA", Math.max(0.55, opacity), "right");
+    // Static Diagonal Corner Bearings (top-left clear; top-right below stacked scale readouts)
+    drawEdgeLabel(ctx, "NW · Northwest", q1ClipLeft + 10, q1ClipTop + 14, "#4338CA", Math.max(0.55, opacity), "left");
+    drawEdgeLabel(ctx, `NE · Northeast (${unitBadge})`, q1ClipRight - 10, q1ClipTop + 178, "#4338CA", Math.max(0.55, opacity), "right");
     drawEdgeLabel(ctx, "SW · Southwest", q1ClipLeft + 10, q1ClipBottom - 14, "#4338CA", Math.max(0.55, opacity), "left");
     drawEdgeLabel(ctx, "SE · Southeast", q1ClipRight - 10, q1ClipBottom - 14, "#4338CA", Math.max(0.55, opacity), "right");
   }
-
-  // 9. STATIC FIXED OVERLAY SCALING CARD (Enhanced Dimensions & Crisp X, Y Visibility)
-  // Pinned strictly to fixed screen coordinates in the top-left of the plot so zoom/pan NEVER moves it!
-  ctx.save();
-  ctx.setLineDash([]);
-  const multTag = mult !== 1 ? ` ×${mult}` : "";
-  const effectivePpu = Math.round(safePpu * mult * 10000) / 10000;
-  const line1 = `${sheetTitle}${multTag}  |  Opacity ${Math.round(opacity * 100)}%  |  ${anchor.anchorLabel}`;
-  const line2 = `X: 0..${xUnitsTotal} (1 bar/sq)   |   Y: 0..${yUnitsTotal} (₹${effectivePpu}/sq)   |   ΔP: ₹${Math.round(totalPriceSpan).toLocaleString("en-IN")}`;
-
-  ctx.font = "bold 11px 'Courier New', Courier, monospace";
-  const w1 = ctx.measureText(line1).width;
-  ctx.font = "bold 10.5px 'Courier New', Courier, monospace";
-  const w2 = ctx.measureText(line2).width;
-
-  const boxW = Math.min(q1ClipWidth - 20, Math.ceil(Math.max(w1, w2)) + 22);
-  const boxH = 48;
-  const boxX = q1ClipLeft + 10;
-  const boxY = q1ClipTop + 10;
-
-  ctx.globalAlpha = 0.96;
-  ctx.fillStyle = "#FAF9F5";
-  ctx.strokeStyle = primaryStroke;
-  ctx.lineWidth = 1.6;
-  ctx.beginPath();
-  if (ctx.roundRect) ctx.roundRect(boxX, boxY, boxW, boxH, 5);
-  else ctx.rect(boxX, boxY, boxW, boxH);
-  ctx.fill();
-  ctx.stroke();
-
-  ctx.fillStyle = primaryStroke;
-  ctx.font = "bold 11px 'Courier New', Courier, monospace";
-  ctx.textAlign = "left";
-  ctx.textBaseline = "middle";
-  ctx.fillText(line1, boxX + 10, boxY + 15, boxW - 20);
-
-  ctx.fillStyle = "#111827";
-  ctx.font = "bold 10.5px 'Courier New', Courier, monospace";
-  ctx.fillText(line2, boxX + 10, boxY + 34, boxW - 20);
-  ctx.restore();
 
   ctx.restore();
 }

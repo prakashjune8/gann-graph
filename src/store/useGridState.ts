@@ -413,8 +413,8 @@ export const useGridState = create<GridState>((set, get) => ({
   scaleLockMode: "AUTO_FIT",
   isBaseUnitCardTransparent:
     typeof window !== "undefined"
-      ? window.localStorage.getItem("gann_base_unit_transparent") === "true"
-      : false,
+      ? window.localStorage.getItem("gann_base_unit_transparent") !== "false"
+      : true,
   toggleBaseUnitCardTransparent: () =>
     set((s) => {
       const next = !s.isBaseUnitCardTransparent;
