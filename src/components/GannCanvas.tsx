@@ -23,7 +23,7 @@ import {
   formatShortDate,
   formatCompactDayMonth,
 } from "../modules/time-cycles";
-import { renderTransparentOverlaySheet } from "../modules/transparent-overlay";
+import { renderTransparentOverlaySheet, computeOverlayScreenBounds } from "../modules/transparent-overlay";
 
 // Classic drafting room color palette for Keuffel & Esser 8x8 engineering vellum
 const DRAFTING_THEME: GridTheme = {
@@ -178,6 +178,7 @@ export const GannCanvas: React.FC<GannCanvasProps> = ({
   // Dirty-Rectangle Tracker for Crosshair Layer (Audit 4.2 & 4.3 Optimization)
   const prevDirtyRectsRef = useRef<DirtyRect[] | null>(null);
   const prevAngleDrawModeRef = useRef<boolean>(false);
+  const prevInOverlayCursorRef = useRef<boolean>(false);
   const prevPanZoomRef = useRef<{ panX: number; panY: number; zoom: number }>({
     panX: pan.x,
     panY: pan.y,
@@ -1707,12 +1708,132 @@ export const GannCanvas: React.FC<GannCanvasProps> = ({
       return;
     }
 
+    // 1c. Independent Free-Moving Precision Cursor INSIDE Active Transparent Sheet Overlay
+    // Moves smoothly pixel-by-pixel without snapping to the outside graph grid so marking inside the overlay is effortless.
+    const { cursorScreen, cursorGrid } = useGridState.getState();
+    let handledInsideOverlay = false;
+
+    if (isHovered && !isAngleDrawMode && transparentOverlay.enabled) {
+      const ovBounds = computeOverlayScreenBounds({
+        config: transparentOverlay,
+        lowestSeed,
+        highestSeed,
+        candles,
+        baseUnit,
+        pricePerUnit: safePricePerUnit,
+        worldToScreen,
+        priceToWorldY,
+      });
+
+      if (ovBounds) {
+        const leftRulerW = showLeftAxis ? 84 : 0;
+        const rightRulerW = showRightAxis ? 88 : 0;
+        const topRulerH = showTopAxis ? 30 : 0;
+        const bottomRulerH = showBottomAxis ? 32 : 0;
+        const visLeft = Math.max(leftRulerW, Math.round(pan.x), ovBounds.rectLeft);
+        const visRight = Math.min(width - rightRulerW, ovBounds.rectRight);
+        const visTop = Math.max(topRulerH, ovBounds.rectTop);
+        const visBottom = Math.min(height - bottomRulerH, Math.round(pan.y), ovBounds.rectBottom);
+
+        const sx = cursorScreen.x;
+        const sy = cursorScreen.y;
+
+        if (sx >= visLeft && sx <= visRight && sy >= visTop && sy <= visBottom) {
+          handledInsideOverlay = true;
+          prevInOverlayCursorRef.current = true;
+          ctx.clearRect(0, 0, width, height);
+          prevDirtyRectsRef.current = null;
+
+          // Compute exact continuous free-moving local overlay (x, y), price, and calendar date
+          const ovW = Math.max(1, ovBounds.rectRight - ovBounds.rectLeft);
+          const ovH = Math.max(1, ovBounds.rectBottom - ovBounds.rectTop);
+          const fracX = Math.max(0, Math.min(1, (sx - ovBounds.rectLeft) / ovW));
+          const fracY = Math.max(0, Math.min(1, (ovBounds.rectBottom - sy) / ovH));
+          const localX = (fracX * ovBounds.xUnitsTotal).toFixed(2);
+          const localY = (fracY * ovBounds.yUnitsTotal).toFixed(2);
+          const freePrice = Math.max(0, ovBounds.priceLow + fracY * (ovBounds.priceHigh - ovBounds.priceLow));
+          const freeCol = Math.max(0, Math.round(ovBounds.colStart + fracX * ovBounds.xUnitsTotal));
+          const freeDate = resolveDateForGridCol(candles, freeCol, timePerUnit);
+
+          ctx.save();
+          // Clip strictly inside the visible overlay box
+          ctx.beginPath();
+          ctx.rect(visLeft, visTop, Math.max(0, visRight - visLeft), Math.max(0, visBottom - visTop));
+          ctx.clip();
+
+          // Smooth free-moving horizontal & vertical precision hairlines inside overlay only
+          ctx.strokeStyle = ovBounds.primaryStroke;
+          ctx.globalAlpha = 0.85;
+          ctx.lineWidth = 1.1;
+          ctx.setLineDash([3, 3]);
+          ctx.beginPath();
+          ctx.moveTo(sx, visTop);
+          ctx.lineTo(sx, visBottom);
+          ctx.moveTo(visLeft, sy);
+          ctx.lineTo(visRight, sy);
+          ctx.stroke();
+
+          // Precision free-moving marker reticle (ring + pinpoint dot)
+          ctx.setLineDash([]);
+          ctx.globalAlpha = 1.0;
+          ctx.strokeStyle = ovBounds.primaryStroke;
+          ctx.lineWidth = 1.5;
+          ctx.beginPath();
+          ctx.arc(sx, sy, 6, 0, Math.PI * 2);
+          ctx.stroke();
+
+          ctx.fillStyle = ovBounds.primaryStroke;
+          ctx.beginPath();
+          ctx.arc(sx, sy, 2, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.restore();
+
+          // Local Overlay Cursor Coordinate Readout Pill (stays clear of screen edges)
+          ctx.save();
+          const ovBadge = `[${ovBounds.sheetTitle}] x:${localX} y:${localY} | ₹${freePrice.toLocaleString("en-IN", { maximumFractionDigits: 2 })} | T+${freeCol} (${freeDate})`;
+          ctx.font = "bold 9.5px 'Courier New', Courier, monospace";
+          const txtW = ctx.measureText(ovBadge).width;
+          const bW = txtW + 12;
+          const bH = 18;
+          let bX = sx + 12;
+          let bY = sy - 24;
+          if (bX + bW > width - rightRulerW - 6) bX = Math.max(leftRulerW + 6, sx - bW - 12);
+          if (bY < topRulerH + 6) bY = sy + 12;
+
+          ctx.fillStyle = "rgba(250, 249, 245, 0.96)";
+          ctx.strokeStyle = ovBounds.primaryStroke;
+          ctx.lineWidth = 1.3;
+          ctx.beginPath();
+          if (ctx.roundRect) ctx.roundRect(bX, bY, bW, bH, 4);
+          else ctx.rect(bX, bY, bW, bH);
+          ctx.fill();
+          ctx.stroke();
+
+          ctx.fillStyle = ovBounds.primaryStroke;
+          ctx.textAlign = "left";
+          ctx.textBaseline = "middle";
+          ctx.fillText(ovBadge, bX + 6, bY + bH / 2 + 0.5);
+          ctx.restore();
+        }
+      }
+    }
+
+    if (handledInsideOverlay) {
+      return;
+    }
+
+    // If cursor just exited the overlay box, wipe Layer 4 once so zero overlay crosshair ghosts remain
+    if (prevInOverlayCursorRef.current) {
+      prevInOverlayCursorRef.current = false;
+      ctx.clearRect(0, 0, width, height);
+      prevDirtyRectsRef.current = null;
+    }
+
     // If crosshair is inactive or cursor is outside, exit cleanly
     if (!isHovered || !showCrosshair) {
       return;
     }
 
-    const { cursorGrid } = useGridState.getState();
     const snapScreen = worldToScreen(cursorGrid.col * baseUnit, cursorGrid.row * baseUnit);
     const cx = Math.round(snapScreen.x);
     const cy = Math.round(snapScreen.y);
@@ -1888,6 +2009,9 @@ export const GannCanvas: React.FC<GannCanvasProps> = ({
     candles,
     timePerUnit,
     markerByCol,
+    transparentOverlay,
+    lowestSeed,
+    highestSeed,
     priceToWorldY,
     worldToScreen,
   ]);

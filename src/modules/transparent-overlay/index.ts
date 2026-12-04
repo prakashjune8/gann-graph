@@ -10,6 +10,7 @@ export {
   clampOverlayOpacity,
   clampPriceMultiplier,
   computeCircle360SqrtLevels,
+  computeOverlayScreenBounds,
   resolveOverlayAnchor,
   renderTransparentOverlaySheet,
 } from "./TransparentOverlayEngine";
@@ -21,6 +22,7 @@ export type {
   OverlayAnchorSource,
   OverlayDirection,
   CircleSqrtPriceLevel,
+  OverlayScreenBounds,
   CustomOverlayPreset,
   TransparentOverlayConfig,
 } from "./TransparentOverlayEngine";

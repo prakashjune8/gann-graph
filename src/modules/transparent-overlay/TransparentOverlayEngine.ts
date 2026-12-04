@@ -328,6 +328,124 @@ function drawEdgeLabel(
   ctx.restore();
 }
 
+export interface OverlayScreenBounds {
+  rectLeft: number;
+  rectRight: number;
+  rectTop: number;
+  rectBottom: number;
+  colStart: number;
+  colEnd: number;
+  priceLow: number;
+  priceHigh: number;
+  xUnitsTotal: number;
+  yUnitsTotal: number;
+  primaryStroke: string;
+  sheetTitle: string;
+}
+
+/**
+ * Computes exact screen-space bounding box and local coordinate ranges for the active
+ * Transparent Sheet Overlay so Layer 4 can render an independent free-moving local cursor inside it.
+ */
+export function computeOverlayScreenBounds(params: {
+  config: TransparentOverlayConfig;
+  lowestSeed: ManualSeedPoint | null;
+  highestSeed: ManualSeedPoint | null;
+  candles: CandleData[];
+  baseUnit: number;
+  pricePerUnit: number;
+  worldToScreen: (wx: number, wy: number) => Point2D;
+  priceToWorldY: (price: number) => number;
+}): OverlayScreenBounds | null {
+  const {
+    config,
+    lowestSeed,
+    highestSeed,
+    candles,
+    baseUnit,
+    pricePerUnit,
+    worldToScreen,
+    priceToWorldY,
+  } = params;
+
+  if (!config.enabled) return null;
+  const anchor = resolveOverlayAnchor({ config, lowestSeed, highestSeed, candles });
+  if (!anchor) return null;
+
+  const safePpu = Number.isFinite(pricePerUnit) && pricePerUnit > 0 ? pricePerUnit : 25.0;
+  const mult = clampPriceMultiplier(config.priceMultiplier ?? 1);
+
+  let timeCols = 144;
+  let priceSpan = 144 * safePpu * mult;
+  let sheetTitle = "SQ 144";
+  let isCircle = false;
+
+  if (config.mode === "GENERAL") {
+    const spec = GENERAL_SHEET_SPECS[config.generalType] || GENERAL_SHEET_SPECS.SQ144;
+    timeCols = spec.units;
+    priceSpan = Math.max(safePpu * 2, spec.units * safePpu * mult);
+    sheetTitle = spec.shortLabel.toUpperCase();
+    isCircle = config.generalType === "CIRCLE360";
+  } else if (config.mode === "PERMANENT") {
+    const permN = Math.max(4, Math.min(500, Math.round(config.permanentSize || 19)));
+    timeCols = permN;
+    priceSpan = Math.max(safePpu * 2, permN * safePpu * mult);
+    sheetTitle = `PERM ${permN}×${permN}`;
+  } else {
+    timeCols = Math.max(4, Math.round(config.customTimeSpan || 90));
+    priceSpan = Math.max(safePpu * 2, (Number(config.customPriceSpan) || 90 * safePpu) * mult);
+    sheetTitle = `CUSTOM ${config.customSubdivisions || 8}ths`;
+  }
+
+  const colStart = anchor.anchorCol;
+  const colEnd = colStart + timeCols;
+
+  let priceLow: number;
+  let priceHigh: number;
+  if (anchor.direction === "UP") {
+    priceLow = Math.max(0, anchor.anchorPrice);
+    priceHigh = Math.max(priceLow + safePpu * 2, anchor.anchorPrice + priceSpan);
+  } else {
+    priceHigh = Math.max(safePpu * 2, anchor.anchorPrice);
+    priceLow = Math.max(0, priceHigh - priceSpan);
+    if (priceHigh - priceLow < safePpu * 2) {
+      priceHigh = priceLow + safePpu * 2;
+    }
+  }
+
+  const pBL = worldToScreen(colStart * baseUnit, priceToWorldY(priceLow));
+  const pTR = worldToScreen(colEnd * baseUnit, priceToWorldY(priceHigh));
+
+  const rectLeft = pBL.x;
+  const rectRight = pTR.x;
+  const rectTop = pTR.y;
+  const rectBottom = pBL.y;
+  if (rectRight - rectLeft < 4 || rectBottom - rectTop < 4) return null;
+
+  const primaryStroke = isCircle
+    ? "#0E7490"
+    : config.mode === "PERMANENT"
+    ? "#1D4ED8"
+    : config.mode === "CUSTOM"
+    ? "#4338CA"
+    : "#0F766E";
+
+  return {
+    rectLeft,
+    rectRight,
+    rectTop,
+    rectBottom,
+    colStart,
+    colEnd,
+    priceLow,
+    priceHigh,
+    xUnitsTotal: timeCols,
+    yUnitsTotal: timeCols,
+    primaryStroke,
+    sheetTitle,
+  };
+}
+
 /**
  * Renders the semi-transparent Gann Overlay Sheet strictly inside Quadrant I (+x >= 0, price >= 0),
  * behind candlesticks and individual custom angles so candles and wicks stay crisp.
