@@ -53,6 +53,7 @@ class DataDisplayCoordinatorEngine {
   private autoSyncTimer: any = null;
   private badgeDismissTimer: any = null;
   private isSyncing: boolean = false;
+  private rawBarsSourceTimeframe: string | null = null;
 
   public subscribe(listener: (state: DisplayCoordinatorState) => void): () => void {
     this.listeners.add(listener);
@@ -186,11 +187,31 @@ class DataDisplayCoordinatorEngine {
     this.notify();
 
     try {
-      const queryRes = await queryVaultCandles(symbol, request.startDate, request.endDate, request.limit);
+      const queryRes = await queryVaultCandles(
+        symbol,
+        request.startDate,
+        request.endDate,
+        request.limit,
+        timeframe
+      );
 
       if (!queryRes.success || queryRes.candles.length === 0) {
-        this.state.isLoading = false;
-        this.state.statusNotice = `Vault query returned 0 rows for ${symbol}.`;
+        const gridStore = useGridState.getState();
+        gridStore.setTimePerUnit(timeframe);
+        gridStore.setCandles([]);
+        gridStore.setSwingPoints([]);
+        this.rawBarsSourceTimeframe = null;
+        this.state = {
+          ...this.state,
+          activeSymbol: symbol,
+          activeTimeframe: timeframe,
+          rawBars: [],
+          displayCandles: [],
+          displaySwings: [],
+          metadata: null,
+          isLoading: false,
+          statusNotice: queryRes.message || `No ${timeframe} data stored in vault for ${symbol}.`,
+        };
         this.notify();
         return {
           success: false,
@@ -201,14 +222,43 @@ class DataDisplayCoordinatorEngine {
           startDate: "N/A",
           endDate: "N/A",
           source: "vault",
-          message: queryRes.message || "No records found in vault.",
+          message: queryRes.message || `No ${timeframe} records found in vault for ${symbol}.`,
         };
       }
 
       this.state.rawBars = queryRes.candles;
+      this.rawBarsSourceTimeframe = queryRes.sourceTimeframe || timeframe;
 
-      // 1. Multi-timeframe aggregation
+      // 1. Multi-timeframe aggregation (strictly blocks 1D -> intraday leakage)
       const aggregatedBars = aggregateMarketBars(queryRes.candles, timeframe);
+      if (aggregatedBars.length === 0) {
+        const gridStore = useGridState.getState();
+        gridStore.setTimePerUnit(timeframe);
+        gridStore.setCandles([]);
+        gridStore.setSwingPoints([]);
+        this.state = {
+          ...this.state,
+          activeSymbol: symbol,
+          activeTimeframe: timeframe,
+          displayCandles: [],
+          displaySwings: [],
+          metadata: null,
+          isLoading: false,
+          statusNotice: `No ${timeframe} data available for ${symbol} (stored granularity is coarser).`,
+        };
+        this.notify();
+        return {
+          success: false,
+          symbol,
+          timeframe,
+          candleCount: 0,
+          swingCount: 0,
+          startDate: "N/A",
+          endDate: "N/A",
+          source: "vault",
+          message: `No ${timeframe} bars available for ${symbol}.`,
+        };
+      }
 
       // 2. K&E 8x8 Grid Formatting with True Natural Calendar Time
       const displayCandles = formatBarsForDisplay(aggregatedBars, timeframe, request.columnSpacing || 2);
@@ -318,8 +368,9 @@ class DataDisplayCoordinatorEngine {
   }
 
   /**
-   * Changes active display timeframe (1D, 1W, 1M, intraday) on the
-   * currently loaded raw bars without re-fetching from disk.
+   * Changes active display timeframe (1D, 1W, 1M, intraday).
+   * Re-queries DuckDB storage whenever switching into/out of intraday timeframes
+   * so daily (1D) data NEVER leaks into 60m / 15m / 5m / 1m charts.
    */
   public setTimeframe(newTimeframe: DisplayTimeframe): DisplayDispatchResult {
     if (typeof localStorage !== "undefined") {
@@ -327,8 +378,18 @@ class DataDisplayCoordinatorEngine {
     }
     this.state.activeTimeframe = newTimeframe;
 
-    if (this.state.rawBars.length === 0) {
-      // If no raw bars, trigger vault fetch
+    const isIntradayTarget = ["60m", "15m", "5m", "1m"].includes(newTimeframe);
+    const isDailySource =
+      this.rawBarsSourceTimeframe === "1D" ||
+      this.rawBarsSourceTimeframe === "1W" ||
+      this.rawBarsSourceTimeframe === "1M";
+
+    const needsVaultRequery =
+      this.state.rawBars.length === 0 ||
+      isIntradayTarget ||
+      (!isIntradayTarget && !isDailySource);
+
+    if (needsVaultRequery) {
       this.displayVaultSeries({ symbol: this.state.activeSymbol, timeframe: newTimeframe });
       return {
         success: true,
@@ -339,11 +400,38 @@ class DataDisplayCoordinatorEngine {
         startDate: "N/A",
         endDate: "N/A",
         source: "vault",
-        message: `Triggered vault fetch on ${newTimeframe}.`,
+        message: `Querying vault for ${this.state.activeSymbol} (${newTimeframe})...`,
       };
     }
 
     const aggregatedBars = aggregateMarketBars(this.state.rawBars, newTimeframe);
+    if (aggregatedBars.length === 0) {
+      const gridStore = useGridState.getState();
+      gridStore.setTimePerUnit(newTimeframe);
+      gridStore.setCandles([]);
+      gridStore.setSwingPoints([]);
+      this.state = {
+        ...this.state,
+        activeTimeframe: newTimeframe,
+        displayCandles: [],
+        displaySwings: [],
+        metadata: null,
+        statusNotice: `No ${newTimeframe} data available for ${this.state.activeSymbol}.`,
+      };
+      this.notify();
+      return {
+        success: false,
+        symbol: this.state.activeSymbol,
+        timeframe: newTimeframe,
+        candleCount: 0,
+        swingCount: 0,
+        startDate: "N/A",
+        endDate: "N/A",
+        source: "vault",
+        message: `No ${newTimeframe} data available for ${this.state.activeSymbol}.`,
+      };
+    }
+
     const displayCandles = formatBarsForDisplay(aggregatedBars, newTimeframe);
     const gridStore = useGridState.getState();
     const swings = extractDisplaySwings(displayCandles, gridStore.basePrice, gridStore.pricePerUnit, newTimeframe);

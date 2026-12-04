@@ -138,6 +138,7 @@ def init_duckdb(db_path: Optional[str] = None, max_retries: int = 5) -> duckdb.D
             oi BIGINT DEFAULT 0,
             asset_class VARCHAR DEFAULT 'INDEX',
             segment VARCHAR DEFAULT 'INDICES',
+            timeframe VARCHAR DEFAULT '1D',
             PRIMARY KEY (instrument_token, timestamp)
         );
     """)
@@ -155,6 +156,9 @@ def init_duckdb(db_path: Optional[str] = None, max_retries: int = 5) -> duckdb.D
             conn.execute("ALTER TABLE market_data ADD COLUMN asset_class VARCHAR DEFAULT 'INDEX'")
         if "segment" not in cols:
             conn.execute("ALTER TABLE market_data ADD COLUMN segment VARCHAR DEFAULT 'INDICES'")
+        if "timeframe" not in cols:
+            conn.execute("ALTER TABLE market_data ADD COLUMN timeframe VARCHAR DEFAULT '1D'")
+            conn.execute("UPDATE market_data SET timeframe = '1D' WHERE timeframe IS NULL")
     except Exception:
         pass
 

@@ -142,10 +142,10 @@ class VaultJsApi:
             return {"success": False, "message": "Vault manager backend is offline."}
         return vault_manager.initialize_fresh_vault()
 
-    def query_vault_candles(self, symbol="NIFTY 50", start_date=None, end_date=None, limit=None):
+    def query_vault_candles(self, symbol="NIFTY 50", start_date=None, end_date=None, limit=None, timeframe="1D"):
         if not vault_manager:
-            return {"success": False, "candles": [], "totalCount": 0, "message": "Vault manager backend is offline."}
-        return vault_manager.query_vault_candles(symbol, start_date, end_date, limit)
+            return {"success": False, "candles": [], "totalCount": 0, "timeframe": timeframe, "message": "Vault manager backend is offline."}
+        return vault_manager.query_vault_candles(symbol, start_date, end_date, limit, timeframe)
 
     def list_vault_series(self):
         if not vault_manager:

@@ -24,14 +24,77 @@ function getIsoWeekKey(d: Date): string {
   return `${date.getUTCFullYear()}-W${String(weekNo).padStart(2, "0")}`;
 }
 
+const TIMEFRAME_MINUTES: Record<DisplayTimeframe, number> = {
+  "1m": 1,
+  "5m": 5,
+  "15m": 15,
+  "60m": 60,
+  "1D": 1440,
+  "1W": 10080,
+  "1M": 43200,
+};
+
+/**
+ * Detects the native granularity (in minutes) of raw bars so coarser data (e.g., 1D)
+ * can NEVER leak into finer intraday timeframes (60m, 15m, 5m, 1m).
+ */
+export function detectSourceGranularityMinutes(bars: RawMarketBar[]): number {
+  if (!bars || bars.length === 0) return 1440;
+
+  let hasIntradayClock = false;
+  const sampleLimit = Math.min(bars.length, 250);
+  const diffs: number[] = [];
+  let prevMs = 0;
+
+  for (let i = 0; i < sampleLimit; i++) {
+    const ts = bars[i].timestamp;
+    if (typeof ts === "string" && /\d{2}:\d{2}/.test(ts) && !/00:00(:00)?$/.test(ts.trim())) {
+      hasIntradayClock = true;
+    }
+    const ms = parseDateToEpochMs(ts);
+    if (ms > 0) {
+      const d = new Date(ms);
+      if (d.getUTCHours() !== 0 || d.getUTCMinutes() !== 0) {
+        hasIntradayClock = true;
+      }
+      if (prevMs > 0 && ms > prevMs) {
+        const diffMin = Math.round((ms - prevMs) / 60000);
+        if (diffMin > 0) diffs.push(diffMin);
+      }
+      prevMs = ms;
+    }
+  }
+
+  if (!hasIntradayClock) {
+    return 1440; // Strictly date-only / midnight daily (or higher) bars
+  }
+
+  if (diffs.length === 0) return 1440;
+  diffs.sort((a, b) => a - b);
+  // Use lower-quartile spacing (ignores overnight/weekend gaps cleanly)
+  const q1 = diffs[Math.floor(diffs.length * 0.25)];
+  return q1 || 1440;
+}
+
 /**
  * Aggregates a series of daily or intraday raw bars into higher timeframe bars.
+ * Strictly blocks downward leakage (e.g., 1D bars requesting 15m returns []).
  */
 export function aggregateMarketBars(
   bars: RawMarketBar[],
   targetTimeframe: DisplayTimeframe
 ): RawMarketBar[] {
   if (!bars || bars.length === 0) return [];
+
+  const targetMinutes = TIMEFRAME_MINUTES[targetTimeframe] ?? 1440;
+  if (targetMinutes < 1440) {
+    const sourceMinutes = detectSourceGranularityMinutes(bars);
+    // Reject coarser bars leaking into a finer intraday timeframe
+    if (sourceMinutes > targetMinutes) {
+      return [];
+    }
+  }
+
   if (targetTimeframe === "1D") return bars;
 
   const groups = new Map<string, RawMarketBar[]>();

@@ -11,6 +11,8 @@ import { RawMarketBar, AvailableSeriesInfo } from "./DisplayTypes";
 export interface VaultQueryResult {
   success: boolean;
   symbol: string;
+  timeframe?: string;
+  sourceTimeframe?: string | null;
   candles: RawMarketBar[];
   totalCount: number;
   startDate?: string;
@@ -147,14 +149,15 @@ export async function listVaultSeries(): Promise<VaultSeriesListResult> {
 }
 
 /**
- * Queries historical candlestick data from the local DuckDB vault.
- * Falls back gracefully to continuous sample generation when running in pure browser mode.
+ * Queries historical candlestick data from the local DuckDB vault strictly isolated by timeframe.
+ * When native PyWebView is active, NEVER falls back to fake browser sample data on 0 rows.
  */
 export async function queryVaultCandles(
   symbol: string = "NIFTY 50",
   startDate?: string,
   endDate?: string,
-  limit?: number
+  limit?: number,
+  timeframe: string = "1D"
 ): Promise<VaultQueryResult> {
   if (!isNativeVaultQueryAvailable()) {
     await waitForNativeVaultBridge(2500);
@@ -166,23 +169,61 @@ export async function queryVaultCandles(
         symbol,
         startDate || null,
         endDate || null,
-        limit || null
+        limit || null,
+        timeframe
       );
-      if (res && res.success && Array.isArray(res.candles) && res.candles.length > 0) {
-        return res;
+      if (res && typeof res === "object") {
+        return {
+          success: Boolean(res.success),
+          symbol: res.symbol || symbol,
+          timeframe: res.timeframe || timeframe,
+          sourceTimeframe: res.sourceTimeframe ?? null,
+          candles: Array.isArray(res.candles) ? res.candles : [],
+          totalCount: typeof res.totalCount === "number" ? res.totalCount : (Array.isArray(res.candles) ? res.candles.length : 0),
+          startDate: res.startDate || "N/A",
+          endDate: res.endDate || "N/A",
+          message: res.message || `No ${timeframe} data stored in vault for ${symbol}.`,
+        };
       }
     } catch (err) {
       console.error("[VaultQueryBridge] Error querying native DuckDB vault:", err);
+      return {
+        success: false,
+        symbol,
+        timeframe,
+        candles: [],
+        totalCount: 0,
+        startDate: "N/A",
+        endDate: "N/A",
+        message: `Error querying DuckDB vault for ${symbol} (${timeframe}): ${String(err)}`,
+      };
     }
   }
 
-  // Pure Web Browser Mode Fallback (Continuous Realistic Series)
+  // Pure Web Browser Mode Fallback (Continuous Realistic Daily Series only; never leaks 1D into intraday)
+  const isIntraday = ["60m", "15m", "5m", "1m"].includes(timeframe);
+  if (isIntraday) {
+    return {
+      success: true,
+      symbol,
+      timeframe,
+      sourceTimeframe: null,
+      candles: [],
+      totalCount: 0,
+      startDate: "N/A",
+      endDate: "N/A",
+      message: `No ${timeframe} intraday data stored (browser mode only has 1D fallback).`,
+    };
+  }
+
   console.info("[VaultQueryBridge] Running in browser mode without native PyWebView. Loading continuous fallback series.");
   const sampleData = generateBrowserFallbackSeries(200);
 
   return {
     success: true,
     symbol,
+    timeframe,
+    sourceTimeframe: "1D",
     candles: sampleData,
     totalCount: sampleData.length,
     startDate: String(sampleData[0].timestamp),

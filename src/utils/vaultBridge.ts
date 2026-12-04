@@ -56,7 +56,8 @@ declare global {
           symbol?: string,
           start_date?: string | null,
           end_date?: string | null,
-          limit?: number | null
+          limit?: number | null,
+          timeframe?: string | null
         ) => Promise<any>;
         list_vault_series?: () => Promise<any>;
         check_vault_update?: (

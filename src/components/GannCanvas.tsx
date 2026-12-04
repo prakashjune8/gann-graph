@@ -849,17 +849,25 @@ export const GannCanvas: React.FC<GannCanvasProps> = ({
       }
     }
 
-    // 5. Lightweight Empty State Prompt (Active when vault is empty or cleared)
+    // 5. Lightweight Empty State Prompt (Active when vault has 0 rows for selected symbol/timeframe)
     if (candles.length === 0) {
+      const coordState = DataDisplayCoordinator.getState();
+      const emptyTitle = coordState.statusNotice
+        ? coordState.statusNotice
+        : `K&E 8x8 Drafting Desk — No ${timePerUnit} Data Loaded`;
+      const emptySub = ["60m", "15m", "5m", "1m"].includes(timePerUnit)
+        ? `Only historical 1D data is stored. Switch to 1D / 1W / 1M or ingest ${timePerUnit} intraday candles into the DuckDB Vault.`
+        : "Select a series from the toolbar or load from the Master DuckDB Vault";
+
       ctx.save();
-      ctx.fillStyle = "rgba(74, 120, 102, 0.45)";
+      ctx.fillStyle = "rgba(46, 100, 78, 0.72)";
       ctx.textAlign = "center";
       ctx.textBaseline = "middle";
-      ctx.font = "italic bold 14px 'Courier New', monospace";
-      ctx.fillText("K&E 8x8 Drafting Desk — No Market Series Loaded", width / 2, height / 2 - 10);
+      ctx.font = "bold 13px 'Courier New', monospace";
+      ctx.fillText(emptyTitle, width / 2, height / 2 - 10);
       ctx.font = "11px 'Courier New', monospace";
-      ctx.fillStyle = "rgba(74, 120, 102, 0.65)";
-      ctx.fillText("Select a series from the toolbar or load from the Master DuckDB Vault", width / 2, height / 2 + 14);
+      ctx.fillStyle = "rgba(74, 120, 102, 0.78)";
+      ctx.fillText(emptySub, width / 2, height / 2 + 14);
       ctx.restore();
     }
 

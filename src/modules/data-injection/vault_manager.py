@@ -616,7 +616,8 @@ def initialize_fresh_vault(vault_root: Path = DEFAULT_VAULT_ROOT) -> Dict[str, A
                     oi BIGINT DEFAULT 0,
                     asset_class VARCHAR DEFAULT 'INDEX',
                     segment VARCHAR DEFAULT 'INDICES',
-                    PRIMARY KEY (instrument_token, timestamp)
+                    timeframe VARCHAR DEFAULT '1D',
+                    PRIMARY KEY (instrument_token, timestamp, timeframe)
                 )
             """)
             conn.execute("""
@@ -655,12 +656,13 @@ def query_vault_candles(
     start_date: Optional[str] = None,
     end_date: Optional[str] = None,
     limit: Optional[int] = None,
+    timeframe: str = "1D",
     vault_root: Path = DEFAULT_VAULT_ROOT
 ) -> Dict[str, Any]:
     """
     Queries historical candlestick rows from the DuckDB master vault
-    sorted ascending by timestamp. Handles zero-OHL normalization and
-    returns standard JSON-serializable list of candle dictionaries.
+    strictly isolated by requested timeframe so daily (1D) data NEVER leaks
+    into intraday timeframes (60m, 15m, 5m, 1m).
     """
     db_file = resolve_vault_db_path(vault_root)
 
@@ -669,6 +671,7 @@ def query_vault_candles(
             "success": False,
             "candles": [],
             "totalCount": 0,
+            "timeframe": timeframe,
             "message": f"Vault database not found at {db_file or vault_root}"
         }
 
@@ -677,6 +680,7 @@ def query_vault_candles(
             "success": False,
             "candles": [],
             "totalCount": 0,
+            "timeframe": timeframe,
             "message": "DuckDB driver not loaded in Python environment"
         }
 
@@ -686,16 +690,69 @@ def query_vault_candles(
         return {
             "success": False,
             "symbol": symbol,
+            "timeframe": timeframe,
             "candles": [],
-            "count": 0,
+            "totalCount": 0,
             "message": f"Instrument '{symbol}' is excluded under strict bullion exclusion policy.",
         }
+
+    req_tf = (timeframe or "1D").strip()
+    is_intraday_req = req_tf in ("60m", "15m", "5m", "1m")
+
+    # Allowed source timeframes in storage for each requested timeframe (strictly upward aggregation only)
+    allowed_source_tfs: Dict[str, List[str]] = {
+        "1M": ["1M", "1D"],
+        "1W": ["1W", "1D"],
+        "1D": ["1D"],
+        "60m": ["60m", "15m", "5m", "1m"],
+        "15m": ["15m", "5m", "1m"],
+        "5m": ["5m", "1m"],
+        "1m": ["1m"],
+    }
+    candidate_tfs = allowed_source_tfs.get(req_tf, ["1D"])
 
     conn = None
     try:
         conn = duckdb.connect(str(db_file), read_only=True)
+        cols = [r[0].lower() for r in conn.execute("DESCRIBE market_data").fetchall()]
+        has_tf_col = "timeframe" in cols
+
+        selected_source_tf = None
+        if has_tf_col:
+            # Pick the highest-priority stored timeframe available for this symbol that can serve req_tf
+            stored_tfs_rows = conn.execute(
+                "SELECT DISTINCT COALESCE(timeframe, '1D') FROM market_data WHERE symbol = ?",
+                [symbol]
+            ).fetchall()
+            stored_tfs = {str(r[0]) for r in stored_tfs_rows if r[0]}
+            for cand in candidate_tfs:
+                if cand in stored_tfs:
+                    selected_source_tf = cand
+                    break
+
+            if selected_source_tf is None:
+                avail_str = ", ".join(sorted(stored_tfs)) if stored_tfs else "none"
+                return {
+                    "success": True,
+                    "symbol": symbol,
+                    "timeframe": req_tf,
+                    "sourceTimeframe": None,
+                    "candles": [],
+                    "totalCount": 0,
+                    "startDate": "N/A",
+                    "endDate": "N/A",
+                    "message": f"No {req_tf} data stored in vault for {symbol} (stored: {avail_str})."
+                }
+
         query = ["SELECT timestamp, open, high, low, close, volume FROM market_data WHERE symbol = ?"]
-        params = [symbol]
+        params: List[Any] = [symbol]
+
+        if has_tf_col and selected_source_tf:
+            query.append("AND COALESCE(timeframe, '1D') = ?")
+            params.append(selected_source_tf)
+        elif is_intraday_req:
+            # Legacy table without timeframe column: reject midnight-only daily bars for intraday queries
+            query.append("AND (EXTRACT(HOUR FROM timestamp) != 0 OR EXTRACT(MINUTE FROM timestamp) != 0)")
 
         if start_date:
             query.append("AND timestamp >= ?")
@@ -713,10 +770,26 @@ def query_vault_candles(
         sql = " ".join(query)
         rows = conn.execute(sql, params).fetchall()
 
+        if len(rows) == 0:
+            return {
+                "success": True,
+                "symbol": symbol,
+                "timeframe": req_tf,
+                "sourceTimeframe": selected_source_tf,
+                "candles": [],
+                "totalCount": 0,
+                "startDate": "N/A",
+                "endDate": "N/A",
+                "message": f"No {req_tf} data stored in vault for {symbol}."
+            }
+
         candles = []
         for r in rows:
             ts_dt = r[0]
-            ts_str = ts_dt.strftime("%Y-%m-%d") if hasattr(ts_dt, "strftime") else str(ts_dt)[:10]
+            if is_intraday_req:
+                ts_str = ts_dt.strftime("%Y-%m-%d %H:%M:%S") if hasattr(ts_dt, "strftime") else str(ts_dt)[:19]
+            else:
+                ts_str = ts_dt.strftime("%Y-%m-%d") if hasattr(ts_dt, "strftime") else str(ts_dt)[:10]
             o, h, l, c, v = float(r[1]), float(r[2]), float(r[3]), float(r[4]), int(r[5] or 0)
 
             # Zero-OHL normalization
@@ -735,16 +808,20 @@ def query_vault_candles(
         return {
             "success": True,
             "symbol": symbol,
+            "timeframe": req_tf,
+            "sourceTimeframe": selected_source_tf or ("1D" if not is_intraday_req else req_tf),
             "candles": candles,
             "totalCount": len(candles),
             "startDate": candles[0]["timestamp"] if candles else "N/A",
             "endDate": candles[-1]["timestamp"] if candles else "N/A",
-            "message": f"Retrieved {len(candles)} bars for {symbol}."
+            "message": f"Retrieved {len(candles)} {req_tf} bars for {symbol}."
         }
     except Exception as e:
         logger.error(f"Error querying vault candles: {e}")
         return {
             "success": False,
+            "symbol": symbol,
+            "timeframe": req_tf,
             "candles": [],
             "totalCount": 0,
             "message": f"Query failed: {e}"
