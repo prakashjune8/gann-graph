@@ -144,21 +144,33 @@ export function aggregateMarketBars(
     let high = -Infinity;
     let low = Infinity;
     let volumeSum = 0;
+    let firstValidOpen: number | null = null;
+    let lastValidClose: number | null = null;
     let lowestBar = first;
     let highestBar = first;
 
     for (let j = 0; j < groupBars.length; j++) {
       const b = groupBars[j];
-      if (b.high > high) {
-        high = b.high;
+      if (!Number.isFinite(b.close) || b.close <= 0) continue;
+      const bOpen = Number.isFinite(b.open) && b.open > 0 ? b.open : b.close;
+      const bHigh = Math.max(bOpen, b.close, Number.isFinite(b.high) && b.high > 0 ? b.high : b.close);
+      const bLow = Math.min(bOpen, b.close, Number.isFinite(b.low) && b.low > 0 ? b.low : b.close);
+
+      if (firstValidOpen === null) firstValidOpen = bOpen;
+      lastValidClose = b.close;
+
+      if (bHigh > high) {
+        high = bHigh;
         highestBar = b;
       }
-      if (b.low < low) {
-        low = b.low;
+      if (bLow < low) {
+        low = bLow;
         lowestBar = b;
       }
-      volumeSum += b.volume || 0;
+      volumeSum += Number.isFinite(b.volume) && b.volume > 0 ? b.volume : 0;
     }
+
+    if (lastValidClose === null || firstValidOpen === null) continue;
 
     const lowestDateStr = typeof lowestBar.timestamp === "string"
       ? lowestBar.timestamp
@@ -169,17 +181,17 @@ export function aggregateMarketBars(
 
     aggregatedBars.push({
       timestamp: last.timestamp,
-      open: first.open,
-      high: Number.isFinite(high) ? high : first.open,
-      low: Number.isFinite(low) ? low : first.open,
-      close: last.close,
+      open: firstValidOpen,
+      high: Number.isFinite(high) ? high : firstValidOpen,
+      low: Number.isFinite(low) ? low : firstValidOpen,
+      close: lastValidClose,
       volume: volumeSum,
       symbol: first.symbol,
       exchange: first.exchange,
       exactLowestDate: lowestDateStr,
-      exactLowestPrice: lowestBar.low,
+      exactLowestPrice: Number.isFinite(low) ? low : firstValidOpen,
       exactHighestDate: highestDateStr,
-      exactHighestPrice: highestBar.high,
+      exactHighestPrice: Number.isFinite(high) ? high : firstValidOpen,
       underlyingBarsCount: groupBars.length,
     });
   }

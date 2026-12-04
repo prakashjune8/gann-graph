@@ -44,36 +44,29 @@ export async function waitForNativeVaultBridge(timeoutMs = 3000): Promise<boolea
 
   return new Promise((resolve) => {
     let resolved = false;
+    let interval: ReturnType<typeof setInterval> | null = null;
+    let timeoutId: ReturnType<typeof setTimeout> | null = null;
 
-    const onReady = () => {
-      if (!resolved) {
-        resolved = true;
-        window.removeEventListener("pywebviewready", onReady);
-        resolve(true);
-      }
+    const cleanupAndResolve = (value: boolean) => {
+      if (resolved) return;
+      resolved = true;
+      if (interval !== null) clearInterval(interval);
+      if (timeoutId !== null) clearTimeout(timeoutId);
+      window.removeEventListener("pywebviewready", onReady);
+      resolve(value);
     };
 
+    const onReady = () => cleanupAndResolve(true);
     window.addEventListener("pywebviewready", onReady);
 
-    // Also poll every 35ms in case the event fired prior to handler registration
-    const interval = setInterval(() => {
+    interval = setInterval(() => {
       if (isNativeVaultQueryAvailable()) {
-        if (!resolved) {
-          resolved = true;
-          clearInterval(interval);
-          window.removeEventListener("pywebviewready", onReady);
-          resolve(true);
-        }
+        cleanupAndResolve(true);
       }
     }, 35);
 
-    setTimeout(() => {
-      if (!resolved) {
-        resolved = true;
-        clearInterval(interval);
-        window.removeEventListener("pywebviewready", onReady);
-        resolve(isNativeVaultQueryAvailable());
-      }
+    timeoutId = setTimeout(() => {
+      cleanupAndResolve(isNativeVaultQueryAvailable());
     }, timeoutMs);
   });
 }
@@ -117,11 +110,22 @@ export async function listVaultSeries(): Promise<VaultSeriesListResult> {
   if (typeof window !== "undefined" && typeof window.pywebview?.api?.list_vault_series === "function") {
     try {
       const res = await window.pywebview.api.list_vault_series();
-      if (res && res.success && Array.isArray(res.series) && res.series.length > 0) {
-        return res;
+      if (res && typeof res === "object") {
+        return {
+          success: Boolean(res.success),
+          series: Array.isArray(res.series) ? res.series : [],
+          totalCount: typeof res.totalCount === "number" ? res.totalCount : (Array.isArray(res.series) ? res.series.length : 0),
+          message: res.message || "Vault series queried.",
+        };
       }
     } catch (err) {
       console.error("[VaultQueryBridge] Error listing series from native DuckDB vault:", err);
+      return {
+        success: false,
+        series: [],
+        totalCount: 0,
+        message: `Error listing DuckDB vault series: ${String(err)}`,
+      };
     }
   }
 
@@ -159,6 +163,21 @@ export async function queryVaultCandles(
   limit?: number,
   timeframe: string = "1D"
 ): Promise<VaultQueryResult> {
+  // Absolute bullion exclusion guard (enforced in both native & browser modes)
+  if (/GOLD|SILVER|BULLION|XAU|XAG/i.test(symbol || "")) {
+    return {
+      success: false,
+      symbol,
+      timeframe,
+      sourceTimeframe: null,
+      candles: [],
+      totalCount: 0,
+      startDate: "N/A",
+      endDate: "N/A",
+      message: `Instrument '${symbol}' is excluded under strict bullion exclusion policy.`,
+    };
+  }
+
   if (!isNativeVaultQueryAvailable()) {
     await waitForNativeVaultBridge(2500);
   }
@@ -250,11 +269,17 @@ export interface VaultUpdateCheckResult {
 export async function checkVaultUpdate(
   symbol: string = "NIFTY 50",
   currentCount: number = 0,
-  currentLatestTs?: string
+  currentLatestTs?: string,
+  timeframe: string = "1D"
 ): Promise<VaultUpdateCheckResult> {
   if (typeof window !== "undefined" && typeof window.pywebview?.api?.check_vault_update === "function") {
     try {
-      const res = await window.pywebview.api.check_vault_update(symbol, currentCount, currentLatestTs || null);
+      const res = await window.pywebview.api.check_vault_update(
+        symbol,
+        currentCount,
+        currentLatestTs || null,
+        timeframe
+      );
       if (res) return res;
     } catch (err) {
       console.warn("[VaultQueryBridge] Error checking vault update:", err);

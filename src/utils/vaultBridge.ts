@@ -63,10 +63,11 @@ declare global {
         check_vault_update?: (
           symbol?: string,
           current_count?: number,
-          current_latest_ts?: string | null
+          current_latest_ts?: string | null,
+          timeframe?: string | null
         ) => Promise<any>;
         process_drop_inbox?: () => Promise<any>;
-        get_series_version?: (symbol?: string) => Promise<any>;
+        get_series_version?: (symbol?: string, timeframe?: string | null) => Promise<any>;
       };
     };
   }

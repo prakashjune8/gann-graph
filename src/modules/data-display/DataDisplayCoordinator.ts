@@ -54,6 +54,7 @@ class DataDisplayCoordinatorEngine {
   private badgeDismissTimer: any = null;
   private isSyncing: boolean = false;
   private rawBarsSourceTimeframe: string | null = null;
+  private requestSeq: number = 0;
 
   public subscribe(listener: (state: DisplayCoordinatorState) => void): () => void {
     this.listeners.add(listener);
@@ -181,9 +182,10 @@ class DataDisplayCoordinatorEngine {
   ): Promise<DisplayDispatchResult> {
     const symbol = request.symbol || "NIFTY 50";
     const timeframe = request.timeframe || "1D";
+    const reqId = ++this.requestSeq;
 
     this.state.isLoading = true;
-    this.state.statusNotice = `Querying vault for ${symbol}...`;
+    this.state.statusNotice = `Querying vault for ${symbol} (${timeframe})...`;
     this.notify();
 
     try {
@@ -194,6 +196,21 @@ class DataDisplayCoordinatorEngine {
         request.limit,
         timeframe
       );
+
+      // Abort stale async response if user already switched symbol or timeframe
+      if (reqId !== this.requestSeq) {
+        return {
+          success: false,
+          symbol,
+          timeframe,
+          candleCount: 0,
+          swingCount: 0,
+          startDate: "N/A",
+          endDate: "N/A",
+          source: "vault",
+          message: "Superseded by newer timeframe/symbol request.",
+        };
+      }
 
       if (!queryRes.success || queryRes.candles.length === 0) {
         const gridStore = useGridState.getState();
@@ -277,6 +294,19 @@ class DataDisplayCoordinatorEngine {
         request.autoJumpToLatest ?? true
       );
     } catch (err) {
+      if (reqId !== this.requestSeq) {
+        return {
+          success: false,
+          symbol,
+          timeframe,
+          candleCount: 0,
+          swingCount: 0,
+          startDate: "N/A",
+          endDate: "N/A",
+          source: "vault",
+          message: "Superseded request error ignored.",
+        };
+      }
       this.state.isLoading = false;
       this.state.statusNotice = `Failed to load vault data: ${String(err)}`;
       this.notify();
@@ -404,6 +434,9 @@ class DataDisplayCoordinatorEngine {
       };
     }
 
+    // Invalidate any in-flight async vault query since we are fulfilling synchronously
+    ++this.requestSeq;
+
     const aggregatedBars = aggregateMarketBars(this.state.rawBars, newTimeframe);
     if (aggregatedBars.length === 0) {
       const gridStore = useGridState.getState();
@@ -436,14 +469,21 @@ class DataDisplayCoordinatorEngine {
     const gridStore = useGridState.getState();
     const swings = extractDisplaySwings(displayCandles, gridStore.basePrice, gridStore.pricePerUnit, newTimeframe);
 
-    // Resynchronize manual seed grid columns to newly aggregated candles if dates match
-    if (gridStore.lowestSeed && gridStore.lowestSeed.date) {
-      const match = displayCandles.find((c) =>
-        c.timestamp === gridStore.lowestSeed!.date ||
-        (c.exactLowestDate && c.exactLowestDate === gridStore.lowestSeed!.date) ||
-        gridStore.lowestSeed!.date.startsWith(c.timestamp) ||
-        c.timestamp.startsWith(gridStore.lowestSeed!.date.slice(0, 7))
+    // Two-pass manual seed gridCol resync: exact date match FIRST, month-prefix fallback ONLY if no exact match
+    const findSeedCandle = (seedDate: string, isLow: boolean) =>
+      displayCandles.find(
+        (c) =>
+          c.timestamp === seedDate ||
+          (isLow ? c.exactLowestDate === seedDate : c.exactHighestDate === seedDate)
+      ) ||
+      displayCandles.find(
+        (c) =>
+          seedDate.startsWith(c.timestamp) ||
+          c.timestamp.startsWith(seedDate.slice(0, 7))
       );
+
+    if (gridStore.lowestSeed && gridStore.lowestSeed.date) {
+      const match = findSeedCandle(gridStore.lowestSeed.date, true);
       if (match && match.gridCol !== gridStore.lowestSeed.gridCol) {
         gridStore.setLowestSeed({
           ...gridStore.lowestSeed,
@@ -452,12 +492,7 @@ class DataDisplayCoordinatorEngine {
       }
     }
     if (gridStore.highestSeed && gridStore.highestSeed.date) {
-      const match = displayCandles.find((c) =>
-        c.timestamp === gridStore.highestSeed!.date ||
-        (c.exactHighestDate && c.exactHighestDate === gridStore.highestSeed!.date) ||
-        gridStore.highestSeed!.date.startsWith(c.timestamp) ||
-        c.timestamp.startsWith(gridStore.highestSeed!.date.slice(0, 7))
-      );
+      const match = findSeedCandle(gridStore.highestSeed.date, false);
       if (match && match.gridCol !== gridStore.highestSeed.gridCol) {
         gridStore.setHighestSeed({
           ...gridStore.highestSeed,
@@ -631,7 +666,7 @@ class DataDisplayCoordinatorEngine {
 
     try {
       this.isSyncing = true;
-      const checkRes = await checkVaultUpdate(symbol, currentCount, currentLatestTs);
+      const checkRes = await checkVaultUpdate(symbol, currentCount, currentLatestTs, this.state.activeTimeframe);
       if (checkRes.hasUpdate) {
         console.info(`[AutoSync] New vault data detected for ${symbol}: +${checkRes.newBarsCount} new bars (latest: ${checkRes.latestTimestamp}).`);
         await this.applyLiveVaultUpdate(checkRes);
@@ -650,14 +685,18 @@ class DataDisplayCoordinatorEngine {
   public async applyLiveVaultUpdate(updateInfo: VaultUpdateCheckResult): Promise<void> {
     const symbol = this.state.activeSymbol;
     const timeframe = this.state.activeTimeframe;
+    const reqId = this.requestSeq;
 
-    const queryRes = await queryVaultCandles(symbol);
+    const queryRes = await queryVaultCandles(symbol, undefined, undefined, undefined, timeframe);
+    if (reqId !== this.requestSeq) return;
     if (!queryRes.success || queryRes.candles.length === 0) return;
 
     this.state.rawBars = queryRes.candles;
+    this.rawBarsSourceTimeframe = queryRes.sourceTimeframe || timeframe;
 
-    // 1. Multi-timeframe aggregation
+    // 1. Multi-timeframe aggregation (strictly blocks 1D -> intraday leakage)
     const aggregatedBars = aggregateMarketBars(queryRes.candles, timeframe);
+    if (aggregatedBars.length === 0) return;
 
     // 2. K&E 8x8 Grid Formatting
     const displayCandles = formatBarsForDisplay(aggregatedBars, timeframe, 2);
