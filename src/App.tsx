@@ -3,7 +3,6 @@ import { GannCanvas } from "./components/GannCanvas";
 import { DraftingToolbar } from "./components/DraftingToolbar";
 import { CoordinateOverlay } from "./components/CoordinateOverlay";
 import { BaseUnitCornerReadout } from "./components/BaseUnitCornerReadout";
-import { TopLeftScaleReadout } from "./components/TopLeftScaleReadout";
 import { WaterFlowViewport } from "./components/WaterFlowViewport";
 import { VaultBackupModal } from "./components/VaultBackupModal";
 import { MissingVaultModal } from "./components/MissingVaultModal";
@@ -137,9 +136,6 @@ export const App: React.FC = () => {
 
       {/* Bottom Floating Live Coordinate HUD (hidden in Zen Focus Mode) */}
       {!isZenMode && <CoordinateOverlay />}
-
-      {/* Fixed Top-Left Viewport Scale Readout (stationary during zoom/pan, explicit X & Y units) */}
-      <TopLeftScaleReadout isZenMode={isZenMode} />
 
       {/* Top-Right Live 1/8-Inch Square Base-Unit (x, y) Corner Readout */}
       <BaseUnitCornerReadout />
