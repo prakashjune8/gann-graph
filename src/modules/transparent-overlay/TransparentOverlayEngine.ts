@@ -328,6 +328,43 @@ function drawEdgeLabel(
   ctx.restore();
 }
 
+/**
+ * Helper to draw a crisp vertical (90° CCW) division + calendar date pill on Top/Bottom overlay edges
+ * so adjacent X-axis calendar dates never crowd or overlap.
+ */
+function drawVerticalEdgeLabel(
+  ctx: CanvasRenderingContext2D,
+  text: string,
+  x: number,
+  anchorY: number,
+  color: string,
+  alpha: number,
+  placement: "above" | "below"
+): void {
+  ctx.save();
+  ctx.setLineDash([]);
+  ctx.font = "bold 8.5px 'Courier New', Courier, monospace";
+  const textLen = ctx.measureText(text).width + 6;
+  const pillW = 12;
+  const centerY = placement === "above" ? anchorY - textLen / 2 : anchorY + textLen / 2;
+
+  ctx.translate(x, centerY);
+  ctx.rotate(-Math.PI / 2);
+
+  ctx.globalAlpha = Math.min(0.95, alpha + 0.30);
+  ctx.fillStyle = "rgba(250, 249, 245, 0.90)";
+  ctx.strokeStyle = color;
+  ctx.lineWidth = 0.85;
+  ctx.fillRect(-textLen / 2, -pillW / 2, textLen, pillW);
+  ctx.strokeRect(-textLen / 2, -pillW / 2, textLen, pillW);
+
+  ctx.fillStyle = color;
+  ctx.textAlign = "center";
+  ctx.textBaseline = "middle";
+  ctx.fillText(text, 0, 0.5);
+  ctx.restore();
+}
+
 export interface OverlayScreenBounds {
   rectLeft: number;
   rectRight: number;
@@ -971,12 +1008,21 @@ export function renderTransparentOverlaySheet(params: {
         ctx.stroke();
       }
 
-      if (tx - lastXLabel >= 52 || i === 0 || i === 4 || i === eighthSteps) {
-        if (showBottomEdge && rectBottom + tickLen + 12 <= q1ClipBottom) {
-          drawEdgeLabel(ctx, calLabel, tx, rectBottom + tickLen + 6, lblColor, opacity, "center");
+      // Vertical (90° CCW) calendar labels are only 12px wide, preventing X-axis crowding
+      if (tx - lastXLabel >= 15 || i === 0 || i === 4 || i === eighthSteps) {
+        if (showBottomEdge) {
+          if (rectBottom + tickLen + 54 <= q1ClipBottom) {
+            drawVerticalEdgeLabel(ctx, calLabel, tx, rectBottom + tickLen + 2, lblColor, opacity, "below");
+          } else {
+            drawVerticalEdgeLabel(ctx, calLabel, tx, rectBottom - 4, lblColor, opacity, "above");
+          }
         }
-        if (showTopEdge && rectTop - tickLen - 12 >= q1ClipTop) {
-          drawEdgeLabel(ctx, calLabel, tx, rectTop - tickLen - 6, lblColor, opacity, "center");
+        if (showTopEdge) {
+          if (rectTop - tickLen - 54 >= q1ClipTop) {
+            drawVerticalEdgeLabel(ctx, calLabel, tx, rectTop - tickLen - 2, lblColor, opacity, "above");
+          } else {
+            drawVerticalEdgeLabel(ctx, calLabel, tx, rectTop + 4, lblColor, opacity, "below");
+          }
         }
         lastXLabel = tx;
       }
