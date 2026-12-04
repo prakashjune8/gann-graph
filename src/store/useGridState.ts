@@ -16,6 +16,14 @@ import {
   ImportantDateCategory,
   CustomPinnedDate,
 } from "../modules/time-cycles";
+import {
+  TransparentOverlayConfig,
+  CustomOverlayPreset,
+  DEFAULT_TRANSPARENT_OVERLAY_CONFIG,
+  loadSavedOverlayPresets,
+  persistOverlayPresets,
+  clampOverlayOpacity,
+} from "../modules/transparent-overlay";
 
 // Hysteresis Cache Reset: Purge any persisted grid-state-storage from localStorage on reload
 if (typeof window !== "undefined") {
@@ -236,6 +244,16 @@ export interface GridState {
   importantDateToggles: Record<ImportantDateCategory, boolean>;
   customPinnedDates: CustomPinnedDate[];
 
+  // Transparent Overlay Sheet State (General Sq52/90/144/Circle360 + Custom User-Defined)
+  transparentOverlay: TransparentOverlayConfig;
+  customOverlayPresets: CustomOverlayPreset[];
+  toggleTransparentOverlay: () => void;
+  updateTransparentOverlay: (partial: Partial<TransparentOverlayConfig>) => void;
+  toggleCustomOverlayRay: (rayKey: string) => void;
+  saveCustomOverlayPreset: (name: string) => void;
+  applyCustomOverlayPreset: (id: string) => void;
+  deleteCustomOverlayPreset: (id: string) => void;
+
   // Actions
   setXAxisTimeMode: (mode: XAxisTimeMode) => void;
   toggleImportantDateCategory: (cat: ImportantDateCategory) => void;
@@ -422,6 +440,83 @@ export const useGridState = create<GridState>((set, get) => ({
 
   vaultSyncBadge: { visible: false, text: "", timestamp: 0 },
   setVaultSyncBadge: (badge) => set({ vaultSyncBadge: badge }),
+
+  // Transparent Overlay Sheet State & Actions
+  transparentOverlay: { ...DEFAULT_TRANSPARENT_OVERLAY_CONFIG },
+  customOverlayPresets: loadSavedOverlayPresets(),
+
+  toggleTransparentOverlay: () =>
+    set((s) => ({
+      transparentOverlay: {
+        ...s.transparentOverlay,
+        enabled: !s.transparentOverlay.enabled,
+      },
+    })),
+  updateTransparentOverlay: (partial) =>
+    set((s) => ({
+      transparentOverlay: {
+        ...s.transparentOverlay,
+        ...partial,
+        opacity:
+          partial.opacity !== undefined
+            ? clampOverlayOpacity(partial.opacity)
+            : s.transparentOverlay.opacity,
+      },
+    })),
+  toggleCustomOverlayRay: (rayKey) =>
+    set((s) => {
+      const curr = s.transparentOverlay.customRays || [];
+      const next = curr.includes(rayKey)
+        ? curr.filter((r) => r !== rayKey)
+        : [...curr, rayKey];
+      return {
+        transparentOverlay: {
+          ...s.transparentOverlay,
+          customRays: next,
+        },
+      };
+    }),
+  saveCustomOverlayPreset: (name) =>
+    set((s) => {
+      const cleanName = name.trim();
+      if (!cleanName) return s;
+      const cfg = s.transparentOverlay;
+      const newPreset: CustomOverlayPreset = {
+        id: `ovp-${Date.now()}-${Math.random().toString(36).slice(2, 5)}`,
+        name: cleanName,
+        priceSpan: Math.max(1, Number(cfg.customPriceSpan) || 1800),
+        timeSpan: Math.max(4, Math.round(cfg.customTimeSpan || 90)),
+        subdivisions: cfg.customSubdivisions || 8,
+        rays: [...(cfg.customRays || ["1*1"])],
+        direction: cfg.direction,
+      };
+      const updated = [...s.customOverlayPresets, newPreset];
+      persistOverlayPresets(updated);
+      return { customOverlayPresets: updated };
+    }),
+  applyCustomOverlayPreset: (id) =>
+    set((s) => {
+      const preset = s.customOverlayPresets.find((p) => p.id === id);
+      if (!preset) return s;
+      return {
+        transparentOverlay: {
+          ...s.transparentOverlay,
+          enabled: true,
+          mode: "CUSTOM",
+          customPriceSpan: preset.priceSpan,
+          customTimeSpan: preset.timeSpan,
+          customSubdivisions: preset.subdivisions,
+          customRays: [...preset.rays],
+          direction: preset.direction,
+        },
+      };
+    }),
+  deleteCustomOverlayPreset: (id) =>
+    set((s) => {
+      const updated = s.customOverlayPresets.filter((p) => p.id !== id);
+      persistOverlayPresets(updated);
+      return { customOverlayPresets: updated };
+    }),
 
   // Dual X-Axis Time Display & Color-Coded Important Dates State & Actions
   xAxisTimeMode: "T_PLUS_KEY_DATES",

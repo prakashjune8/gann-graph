@@ -23,6 +23,7 @@ import {
   formatShortDate,
   formatCompactDayMonth,
 } from "../modules/time-cycles";
+import { renderTransparentOverlaySheet } from "../modules/transparent-overlay";
 
 // Classic drafting room color palette for Keuffel & Esser 8x8 engineering vellum
 const DRAFTING_THEME: GridTheme = {
@@ -132,6 +133,7 @@ export const GannCanvas: React.FC<GannCanvasProps> = ({
   const xAxisTimeMode = useGridState((s) => s.xAxisTimeMode);
   const importantDateToggles = useGridState((s) => s.importantDateToggles);
   const customPinnedDates = useGridState((s) => s.customPinnedDates);
+  const transparentOverlay = useGridState((s) => s.transparentOverlay);
 
   // Memoized Color-Coded Important Date Markers (O(n) only when data/seeds/toggles/timeframe change)
   const importantDateMarkers = useMemo(
@@ -595,6 +597,29 @@ export const GannCanvas: React.FC<GannCanvasProps> = ({
       ctx.font = "9px 'Courier New', monospace";
       ctx.fillText("VOLUME HISTOGRAM", mainLeft + 20, volumeBaseY - volumeChartHeight - 4);
       ctx.restore();
+    }
+
+    // 1.5. Semi-Transparent Gann Overlay Sheet (General Sq52/90/144/Circle360 or Custom User-Defined)
+    // Rendered behind candlesticks & custom angles so price action remains crisp and unobstructed.
+    if (transparentOverlay.enabled) {
+      const ovTopClip = showTopAxis ? 30 : 0;
+      const ovLeftClip = Math.max(mainLeft, Math.round(pan.x));
+      const ovBottomClip = Math.min(height, Math.round(pan.y));
+      renderTransparentOverlaySheet({
+        ctx,
+        config: transparentOverlay,
+        lowestSeed,
+        highestSeed,
+        candles,
+        baseUnit,
+        pricePerUnit: safePricePerUnit,
+        q1ClipLeft: ovLeftClip,
+        q1ClipTop: ovTopClip,
+        q1ClipWidth: Math.max(0, mainRight - ovLeftClip),
+        q1ClipHeight: Math.max(0, ovBottomClip - ovTopClip),
+        worldToScreen,
+        priceToWorldY,
+      });
     }
 
     // 2. Gann Right-Angle Swing Steps (Rendered behind candlesticks in HYBRID mode so wicks/bodies are never obscured)
@@ -1106,6 +1131,9 @@ export const GannCanvas: React.FC<GannCanvasProps> = ({
     swingPoints,
     customAngles,
     importantDateMarkers,
+    transparentOverlay,
+    lowestSeed,
+    highestSeed,
     selectedAngleId,
     hoveredAngleId,
     basePrice,
