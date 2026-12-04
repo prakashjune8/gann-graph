@@ -895,7 +895,7 @@ export const DraftingToolbar: React.FC<DraftingToolbarProps> = ({
             }}
             title="Open Transparent Overlay Sheet Menu: General (Sq 52/90/144/Circle 360), Custom Sheets, Price-Unit Multiplier, 1/16ths & Opacity"
           >
-            ?? Sheets{transparentOverlay.enabled ? " ?" : ""} ?
+            🪟 Transparent Sheet Overlay{transparentOverlay.enabled ? " (1)" : ""} ▾
           </button>
 
           {openMenu === "SHEETS" && (
@@ -1432,7 +1432,7 @@ export const DraftingToolbar: React.FC<DraftingToolbarProps> = ({
             }}
             title="Open Time Period & Cycles Menu: X-Axis Time Display, Seasonal, Anniversary, Long-Duration, Short-Term & Custom Pinned Dates"
           >
-            ?? Time Period ({activeTimeCyclesCount}) ?
+            🗓 Time Period ({activeTimeCyclesCount}) ▾
           </button>
 
           {openMenu === "TIME_CYCLES" && (
