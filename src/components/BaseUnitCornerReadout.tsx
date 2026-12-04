@@ -4,6 +4,7 @@ import {
   GENERAL_SHEET_SPECS,
   clampOverlayOpacity,
   clampPriceMultiplier,
+  clampRepeatCount,
   resolveOverlayAnchor,
 } from "../modules/transparent-overlay";
 
@@ -145,28 +146,34 @@ export const BaseUnitCornerReadout: React.FC = () => {
         accentColor = "#6D28D9";
       }
 
-      // Compute clamped non-negative price span (>= ₹0)
+      const tRep = clampRepeatCount(transparentOverlay.timeRepeat ?? 1);
+      const pRep = clampRepeatCount(transparentOverlay.priceRepeat ?? 1);
+
+      // Compute clamped non-negative tiled price span (>= ₹0) without distorting ₹/sq
       let priceLow: number;
       let priceHigh: number;
+      let actualPRep = pRep;
       if (anchor.direction === "UP") {
         priceLow = Math.max(0, anchor.anchorPrice);
-        priceHigh = Math.max(priceLow + safePpu * 2, anchor.anchorPrice + priceSpan);
+        priceHigh = Math.max(priceLow + safePpu * 2, priceLow + priceSpan * pRep);
       } else {
         priceHigh = Math.max(safePpu * 2, anchor.anchorPrice);
-        priceLow = Math.max(0, priceHigh - priceSpan);
+        priceLow = Math.max(0, priceHigh - priceSpan * pRep);
         if (priceHigh - priceLow < safePpu * 2) {
           priceHigh = priceLow + safePpu * 2;
         }
+        actualPRep = Math.max(1, Math.min(pRep, Math.ceil((priceHigh - priceLow) / Math.max(1e-6, priceSpan)))) as 1 | 2 | 3;
       }
       const totalPriceSpan = Math.max(0, priceHigh - priceLow);
       const effPpuNum = Math.round(safePpu * mult * 10000) / 10000;
+      const repTag = tRep > 1 || actualPRep > 1 ? ` [${tRep}×${actualPRep}]` : "";
 
       overlaySummary = {
-        title: `${sheetTitle}${multTag}`,
+        title: `${sheetTitle}${multTag}${repTag}`,
         opacityPct: Math.round(opacity * 100),
         anchorLabel: anchor.anchorLabel,
-        xUnits: timeCols,
-        yUnits: timeCols,
+        xUnits: timeCols * tRep,
+        yUnits: timeCols * actualPRep,
         effectivePpu: String(effPpuNum),
         deltaPriceStr: Math.round(totalPriceSpan).toLocaleString("en-IN"),
         accentColor,

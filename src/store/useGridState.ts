@@ -24,6 +24,7 @@ import {
   persistOverlayPresets,
   clampOverlayOpacity,
   clampPriceMultiplier,
+  clampRepeatCount,
 } from "../modules/transparent-overlay";
 
 // Hysteresis Cache Reset: Purge any persisted grid-state-storage from localStorage on reload
@@ -470,6 +471,14 @@ export const useGridState = create<GridState>((set, get) => ({
           partial.permanentSize !== undefined
             ? Math.max(4, Math.min(500, Math.round(partial.permanentSize)))
             : s.transparentOverlay.permanentSize,
+        timeRepeat:
+          partial.timeRepeat !== undefined
+            ? clampRepeatCount(partial.timeRepeat)
+            : s.transparentOverlay.timeRepeat,
+        priceRepeat:
+          partial.priceRepeat !== undefined
+            ? clampRepeatCount(partial.priceRepeat)
+            : s.transparentOverlay.priceRepeat,
       },
     })),
   toggleCustomOverlayRay: (rayKey) =>

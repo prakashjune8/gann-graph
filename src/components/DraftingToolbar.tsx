@@ -1182,6 +1182,70 @@ export const DraftingToolbar: React.FC<DraftingToolbarProps> = ({
                 </div>
               </div>
 
+              {/* Compact W.D. Gann Edge-to-Edge Tiling Row: Time [1x 2x 3x] | Price [1x 2x 3x] */}
+              <div
+                style={{
+                  display: "flex",
+                  alignItems: "center",
+                  justifyContent: "space-between",
+                  gap: "4px",
+                  paddingTop: "4px",
+                  borderTop: "1px solid rgba(15, 118, 110, 0.18)",
+                  fontSize: "8.5px",
+                  color: "#37474F",
+                }}
+              >
+                <div style={{ display: "flex", alignItems: "center", gap: "2px" }}>
+                  <span style={{ fontWeight: "bold", marginRight: "1px" }}>Time:</span>
+                  {([1, 2, 3] as const).map((r) => {
+                    const active = (transparentOverlay.timeRepeat ?? 1) === r;
+                    return (
+                      <button
+                        key={`t-${r}`}
+                        onClick={() => updateTransparentOverlay({ timeRepeat: r })}
+                        title={`Extend overlay ${r}x East in Time (edge-to-edge identical squares)`}
+                        style={{
+                          ...buttonStyle,
+                          padding: "1.5px 4px",
+                          fontSize: "8.5px",
+                          backgroundColor: active ? "#0F766E" : "#FFFFFF",
+                          color: active ? "#FFFFFF" : "#1E2A24",
+                          borderColor: active ? "#0F766E" : "rgba(15, 118, 110, 0.35)",
+                          fontWeight: active ? "bold" : "normal",
+                        }}
+                      >
+                        {r}x
+                      </button>
+                    );
+                  })}
+                </div>
+                <span style={{ color: "rgba(74, 120, 102, 0.45)" }}>|</span>
+                <div style={{ display: "flex", alignItems: "center", gap: "2px" }}>
+                  <span style={{ fontWeight: "bold", marginRight: "1px" }}>Price:</span>
+                  {([1, 2, 3] as const).map((r) => {
+                    const active = (transparentOverlay.priceRepeat ?? 1) === r;
+                    return (
+                      <button
+                        key={`p-${r}`}
+                        onClick={() => updateTransparentOverlay({ priceRepeat: r })}
+                        title={`Extend overlay ${r}x North/South in Price (same ₹/sq, clamped >= ₹0)`}
+                        style={{
+                          ...buttonStyle,
+                          padding: "1.5px 4px",
+                          fontSize: "8.5px",
+                          backgroundColor: active ? "#1D4ED8" : "#FFFFFF",
+                          color: active ? "#FFFFFF" : "#1E2A24",
+                          borderColor: active ? "#1D4ED8" : "rgba(29, 78, 216, 0.35)",
+                          fontWeight: active ? "bold" : "normal",
+                        }}
+                      >
+                        {r}x
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+
               {/* Compact Optional Toggles: 1/16ths + Circle 360 √P Angular Levels */}
               <div style={{ display: "flex", gap: "4px" }}>
                 <button

@@ -7,6 +7,7 @@ export type GeneralSheetType = "SQ52" | "SQ90" | "SQ144" | "CIRCLE360";
 export type OverlaySubdivision = 8 | 12 | 16;
 export type OverlayAnchorSource = "AUTO_SEED" | "LOWEST_SEED" | "HIGHEST_SEED";
 export type OverlayDirection = "UP" | "DOWN";
+export type OverlayRepeatCount = 1 | 2 | 3;
 
 export const PERMANENT_CHART_PRESETS = [8, 9, 10, 12, 16, 19] as const;
 
@@ -29,6 +30,8 @@ export interface TransparentOverlayConfig {
   permanentSize: number;      // Permanent Chart N×N (8, 9, 10, 12, 16, 19, or Custom N)
   opacity: number;            // 0.15 to 0.60 (default 0.35)
   priceMultiplier: number;    // 0.1x, 0.25x, 0.5x, 1x, 2x, 5x, 10x, or custom (> 0)
+  timeRepeat: OverlayRepeatCount;  // Authentic Gann edge-to-edge Time extension (1x, 2x, 3x East)
+  priceRepeat: OverlayRepeatCount; // Authentic Gann edge-to-edge Price extension (1x, 2x, 3x North/South)
   showSixteenths: boolean;    // Optional 1/16th fine subdivisions toggle
   circleSqrtLevels: boolean;  // Optional √P angular price steps (45°/90°/180°/360°) for Circle 360
   anchorSource: OverlayAnchorSource;
@@ -94,6 +97,8 @@ export const DEFAULT_TRANSPARENT_OVERLAY_CONFIG: TransparentOverlayConfig = {
   permanentSize: 19,
   opacity: 0.35,
   priceMultiplier: 1,
+  timeRepeat: 1,
+  priceRepeat: 1,
   showSixteenths: false,
   circleSqrtLevels: true,
   anchorSource: "AUTO_SEED",
@@ -174,6 +179,14 @@ export function clampOverlayOpacity(val: number): number {
 export function clampPriceMultiplier(val: number): number {
   if (!Number.isFinite(val) || val <= 0) return 1;
   return Math.max(0.01, Math.min(100, Math.round(val * 1000) / 1000));
+}
+
+export function clampRepeatCount(val: number): OverlayRepeatCount {
+  if (!Number.isFinite(val)) return 1;
+  const r = Math.round(val);
+  if (r <= 1) return 1;
+  if (r >= 3) return 3;
+  return 2;
 }
 
 export interface CircleSqrtPriceLevel {
@@ -434,20 +447,27 @@ export function computeOverlayScreenBounds(params: {
     sheetTitle = `CUSTOM ${config.customSubdivisions || 8}ths`;
   }
 
-  const colStart = anchor.anchorCol;
-  const colEnd = colStart + timeCols;
+  const tRep = clampRepeatCount(config.timeRepeat ?? 1);
+  const pRep = clampRepeatCount(config.priceRepeat ?? 1);
 
+  const colStart = anchor.anchorCol;
+  const colEnd = colStart + timeCols * tRep;
+
+  // Overall tiled vertical span (strictly >= ₹0; never stretches Square 1)
   let priceLow: number;
   let priceHigh: number;
+  let effectivePRep = 0;
   if (anchor.direction === "UP") {
     priceLow = Math.max(0, anchor.anchorPrice);
-    priceHigh = Math.max(priceLow + safePpu * 2, anchor.anchorPrice + priceSpan);
+    priceHigh = Math.max(priceLow + safePpu * 2, priceLow + priceSpan * pRep);
+    effectivePRep = pRep;
   } else {
     priceHigh = Math.max(safePpu * 2, anchor.anchorPrice);
-    priceLow = Math.max(0, priceHigh - priceSpan);
+    priceLow = Math.max(0, priceHigh - priceSpan * pRep);
     if (priceHigh - priceLow < safePpu * 2) {
       priceHigh = priceLow + safePpu * 2;
     }
+    effectivePRep = Math.max(1, Math.min(pRep, Math.ceil((priceHigh - priceLow) / Math.max(1e-6, priceSpan))));
   }
 
   const pBL = worldToScreen(colStart * baseUnit, priceToWorldY(priceLow));
@@ -467,6 +487,8 @@ export function computeOverlayScreenBounds(params: {
     ? "#4338CA"
     : "#0F766E";
 
+  const repTag = tRep > 1 || pRep > 1 ? ` ${tRep}×${effectivePRep}` : "";
+
   return {
     rectLeft,
     rectRight,
@@ -476,10 +498,10 @@ export function computeOverlayScreenBounds(params: {
     colEnd,
     priceLow,
     priceHigh,
-    xUnitsTotal: timeCols,
-    yUnitsTotal: timeCols,
+    xUnitsTotal: timeCols * tRep,
+    yUnitsTotal: timeCols * effectivePRep,
     primaryStroke,
-    sheetTitle,
+    sheetTitle: `${sheetTitle}${repTag}`,
   };
 }
 
@@ -552,42 +574,59 @@ export function renderTransparentOverlaySheet(params: {
     subdivisions = config.customSubdivisions || 8;
   }
 
-  const colStart = anchor.anchorCol;
-  const colEnd = colStart + timeCols;
+  const tRep = clampRepeatCount(config.timeRepeat ?? 1);
+  const pRep = clampRepeatCount(config.priceRepeat ?? 1);
 
-  // Enforce strict non-negative price floor (>= 0) without collapsing box to zero
-  let priceLow: number;
-  let priceHigh: number;
+  // Build edge-to-edge tiled Time bands (East) and Price bands (North/South, strictly clamped >= ₹0)
+  // Square 1 is NEVER stretched — every repeated tile uses the exact same ₹/sq and 1/8-inch base unit.
+  const timeBands: { txIdx: number; colStart: number; colEnd: number }[] = [];
+  for (let tx = 0; tx < tRep; tx++) {
+    const cStart = anchor.anchorCol + tx * timeCols;
+    timeBands.push({ txIdx: tx, colStart: cStart, colEnd: cStart + timeCols });
+  }
+
+  const priceBands: { tyIdx: number; priceLow: number; priceHigh: number }[] = [];
   if (anchor.direction === "UP") {
-    priceLow = Math.max(0, anchor.anchorPrice);
-    priceHigh = Math.max(priceLow + safePpu * 2, anchor.anchorPrice + priceSpan);
+    const baseLow = Math.max(0, anchor.anchorPrice);
+    for (let ty = 0; ty < pRep; ty++) {
+      const pLo = baseLow + ty * priceSpan;
+      const pHi = Math.max(pLo + safePpu * 2, pLo + priceSpan);
+      priceBands.push({ tyIdx: ty, priceLow: pLo, priceHigh: pHi });
+    }
   } else {
-    priceHigh = Math.max(safePpu * 2, anchor.anchorPrice);
-    priceLow = Math.max(0, priceHigh - priceSpan);
-    if (priceHigh - priceLow < safePpu * 2) {
-      priceHigh = priceLow + safePpu * 2;
+    const baseHigh = Math.max(safePpu * 2, anchor.anchorPrice);
+    for (let ty = 0; ty < pRep; ty++) {
+      const pHi = baseHigh - ty * priceSpan;
+      if (pHi <= 0) break;
+      const pLo = Math.max(0, pHi - priceSpan);
+      if (pHi - pLo < 1e-6) break;
+      priceBands.push({ tyIdx: ty, priceLow: pLo, priceHigh: pHi });
+    }
+    if (priceBands.length === 0) {
+      priceBands.push({ tyIdx: 0, priceLow: 0, priceHigh: Math.max(safePpu * 2, priceSpan) });
     }
   }
 
-  const pBL = worldToScreen(colStart * baseUnit, priceToWorldY(priceLow));
-  const pTR = worldToScreen(colEnd * baseUnit, priceToWorldY(priceHigh));
+  const overallColStart = timeBands[0].colStart;
+  const overallColEnd = timeBands[timeBands.length - 1].colEnd;
+  const overallPriceLow = Math.min(...priceBands.map((b) => b.priceLow));
+  const overallPriceHigh = Math.max(...priceBands.map((b) => b.priceHigh));
 
-  const rectLeft = pBL.x;
-  const rectRight = pTR.x;
-  const rectTop = pTR.y;
-  const rectBottom = pBL.y;
-  const rectW = rectRight - rectLeft;
-  const rectH = rectBottom - rectTop;
+  const outerBL = worldToScreen(overallColStart * baseUnit, priceToWorldY(overallPriceLow));
+  const outerTR = worldToScreen(overallColEnd * baseUnit, priceToWorldY(overallPriceHigh));
+  const outerLeft = outerBL.x;
+  const outerRight = outerTR.x;
+  const outerTop = outerTR.y;
+  const outerBottom = outerBL.y;
 
-  if (rectW < 4 || rectH < 4) return;
-  // Frustum cull only if completely outside the Quadrant I viewport
+  if (outerRight - outerLeft < 4 || outerBottom - outerTop < 4) return;
   const q1ClipRight = q1ClipLeft + q1ClipWidth;
   const q1ClipBottom = q1ClipTop + q1ClipHeight;
   if (
-    rectRight < q1ClipLeft ||
-    rectLeft > q1ClipRight ||
-    rectBottom < q1ClipTop ||
-    rectTop > q1ClipBottom
+    outerRight < q1ClipLeft ||
+    outerLeft > q1ClipRight ||
+    outerBottom < q1ClipTop ||
+    outerTop > q1ClipBottom
   ) {
     return;
   }
@@ -616,16 +655,47 @@ export function renderTransparentOverlaySheet(params: {
   ctx.rect(q1ClipLeft, q1ClipTop, q1ClipWidth, q1ClipHeight);
   ctx.clip();
 
-  // 1. Translucent Cellophane / Vellum Sheet Fill
-  ctx.globalAlpha = fillAlpha;
-  ctx.fillStyle = primaryStroke;
-  ctx.fillRect(rectLeft, rectTop, rectW, rectH);
+  const isTiled = timeBands.length > 1 || priceBands.length > 1;
 
-  // 2. Optional 1/16th Fine Subdivisions (when toggled ON and not already in 16ths Custom mode)
-  if (config.showSixteenths && subdivisions !== 16) {
-    ctx.strokeStyle = primaryStroke;
-    ctx.globalAlpha = sixteenthAlpha;
-    ctx.lineWidth = 0.65;
+  // Render each identical edge-to-edge tile (tx, ty)
+  for (const pBand of priceBands) {
+    for (const tBand of timeBands) {
+      const colStart = tBand.colStart;
+      const colEnd = tBand.colEnd;
+      const priceLow = pBand.priceLow;
+      const priceHigh = pBand.priceHigh;
+
+      const pBL = worldToScreen(colStart * baseUnit, priceToWorldY(priceLow));
+      const pTR = worldToScreen(colEnd * baseUnit, priceToWorldY(priceHigh));
+
+      const rectLeft = pBL.x;
+      const rectRight = pTR.x;
+      const rectTop = pTR.y;
+      const rectBottom = pBL.y;
+      const rectW = rectRight - rectLeft;
+      const rectH = rectBottom - rectTop;
+
+      if (
+        rectW < 2 ||
+        rectH < 2 ||
+        rectRight < q1ClipLeft ||
+        rectLeft > q1ClipRight ||
+        rectBottom < q1ClipTop ||
+        rectTop > q1ClipBottom
+      ) {
+        continue;
+      }
+
+      // 1. Translucent Cellophane / Vellum Sheet Fill
+      ctx.globalAlpha = fillAlpha;
+      ctx.fillStyle = primaryStroke;
+      ctx.fillRect(rectLeft, rectTop, rectW, rectH);
+
+      // 2. Optional 1/16th Fine Subdivisions (when toggled ON and not already in 16ths Custom mode)
+      if (config.showSixteenths && subdivisions !== 16) {
+        ctx.strokeStyle = primaryStroke;
+        ctx.globalAlpha = sixteenthAlpha;
+        ctx.lineWidth = 0.65;
     ctx.setLineDash([1.5, 3]);
     ctx.beginPath();
     for (let i = 1; i < 16; i += 2) {
@@ -900,9 +970,29 @@ export function renderTransparentOverlaySheet(params: {
   }
   ctx.restore();
 
-  // 8. Overlay's Four-Sided Perimeter Rulers (All 8 Divisions: 0, 1/8, 2/8, 3/8, 4/8, 5/8, 6/8, 7/8, 1):
-  //    - Left (West) & Right (East): Division + Price Unit (₹, clamped >= ₹0)
-  //    - Top (North) & Bottom (South): Division + Calendar Date Unit (no T+ prefix)
+      // 7. Crisp Tile Border Frame + Subtle Tile Index Tag (when extended > 1x)
+      ctx.save();
+      ctx.setLineDash([]);
+      ctx.strokeStyle = primaryStroke;
+      ctx.globalAlpha = frameAlpha;
+      ctx.lineWidth = 1.65;
+      ctx.strokeRect(rectLeft, rectTop, rectW, rectH);
+
+      if (isTiled && rectW >= 72 && rectH >= 48) {
+        const tileTag = `T${tBand.txIdx + 1}·P${pBand.tyIdx + 1}`;
+        const tagX = Math.max(q1ClipLeft + 4, rectLeft + 5);
+        const tagY = Math.max(q1ClipTop + 10, rectTop + 10);
+        if (tagX + 36 <= rectRight && tagY + 8 <= rectBottom) {
+          drawEdgeLabel(ctx, tileTag, tagX, tagY, primaryStroke, Math.max(0.45, opacity), "left");
+        }
+      }
+      ctx.restore();
+    }
+  }
+
+  // 8. Combined Perimeter Rulers (All 8 Divisions: 0, 1/8, 2/8, 3/8, 4/8, 5/8, 6/8, 7/8, 1 per tile):
+  //    - Outer Left (West) & Right (East): Division + Price Unit (₹, clamped >= ₹0)
+  //    - Outer Top (North) & Bottom (South): Vertical Division + Calendar Date Unit (no T+ prefix)
   ctx.save();
   ctx.setLineDash([]);
   ctx.strokeStyle = primaryStroke;
@@ -910,144 +1000,161 @@ export function renderTransparentOverlaySheet(params: {
   ctx.globalAlpha = Math.min(0.92, opacity + 0.36);
   ctx.font = "bold 8px 'Courier New', Courier, monospace";
 
-  const xUnitsTotal = timeCols;
-  const totalPriceSpan = Math.max(0, priceHigh - priceLow);
   const eighthSteps = 8;
   const eighthDivLabel = (idx: number): string =>
     idx === 0 ? "0" : idx === eighthSteps ? "1" : `${idx}/8`;
 
-  // 8a. Left (West) & Right (East) Price (₹) + 1/8..1 Rulers
-  const showLeftEdge = rectLeft >= q1ClipLeft + 2 && rectLeft <= q1ClipRight - 4;
-  const showRightEdge = rectRight >= q1ClipLeft + 4 && rectRight <= q1ClipRight - 2;
+  // 8a. Outer Left (West) & Right (East) Price (₹) + 1/8..1 Rulers across every Price tile
+  const showLeftEdge = outerLeft >= q1ClipLeft + 2 && outerLeft <= q1ClipRight - 4;
+  const showRightEdge = outerRight >= q1ClipLeft + 4 && outerRight <= q1ClipRight - 2;
   if (showLeftEdge || showRightEdge) {
     ctx.lineWidth = 1.05;
     let lastYLabel = Infinity;
-    for (let i = 0; i <= eighthSteps; i++) {
-      const frac = i / eighthSteps;
-      const ty = rectBottom - frac * rectH;
-      if (ty < q1ClipTop + 8 || ty > q1ClipBottom - 8) continue;
+    for (let bIdx = 0; bIdx < priceBands.length; bIdx++) {
+      const pBand = priceBands[bIdx];
+      const bBL = worldToScreen(overallColStart * baseUnit, priceToWorldY(pBand.priceLow));
+      const bTR = worldToScreen(overallColStart * baseUnit, priceToWorldY(pBand.priceHigh));
+      const bandBottom = bBL.y;
+      const bandTop = bTR.y;
+      const bandH = bandBottom - bandTop;
+      const bandSpan = Math.max(0, pBand.priceHigh - pBand.priceLow);
+      const startI = bIdx === 0 ? 0 : 1; // avoid duplicate seam label between stacked Price tiles
 
-      const isHalf = i === 4;
-      const isMajorTick = i === 0 || i === eighthSteps || isHalf || i === 2 || i === 6;
-      const tickLen = isMajorTick ? 6 : 4;
-      const rungPrice = Math.max(0, Math.round(priceLow + frac * totalPriceSpan));
-      const divTag = eighthDivLabel(i);
-      const priceLabel = `${divTag} ₹${rungPrice.toLocaleString("en-IN")}`;
-      const lblColor = isHalf ? "#B91C1C" : primaryStroke;
+      for (let i = startI; i <= eighthSteps; i++) {
+        const frac = i / eighthSteps;
+        const ty = bandBottom - frac * bandH;
+        if (ty < q1ClipTop + 8 || ty > q1ClipBottom - 8) continue;
 
-      ctx.strokeStyle = lblColor;
-      if (showLeftEdge) {
-        ctx.beginPath();
-        ctx.moveTo(rectLeft, ty);
-        ctx.lineTo(rectLeft - tickLen, ty);
-        ctx.stroke();
-      }
-      if (showRightEdge) {
-        ctx.beginPath();
-        ctx.moveTo(rectRight, ty);
-        ctx.lineTo(rectRight + tickLen, ty);
-        ctx.stroke();
-      }
+        const isHalf = i === 4;
+        const isMajorTick = i === 0 || i === eighthSteps || isHalf || i === 2 || i === 6;
+        const tickLen = isMajorTick ? 6 : 4;
+        const rungPrice = Math.max(0, Math.round(pBand.priceLow + frac * bandSpan));
+        const divTag = eighthDivLabel(i);
+        const priceLabel = `${divTag} ₹${rungPrice.toLocaleString("en-IN")}`;
+        const lblColor = isHalf ? "#B91C1C" : primaryStroke;
 
-      if (Math.abs(lastYLabel - ty) >= 15 || i === 0 || i === 4 || i === eighthSteps) {
+        ctx.strokeStyle = lblColor;
         if (showLeftEdge) {
-          if (rectLeft - tickLen - 64 >= q1ClipLeft) {
-            drawEdgeLabel(ctx, priceLabel, rectLeft - tickLen - 2, ty, lblColor, opacity, "right");
-          } else {
-            drawEdgeLabel(ctx, priceLabel, rectLeft + 4, ty, lblColor, opacity, "left");
-          }
+          ctx.beginPath();
+          ctx.moveTo(outerLeft, ty);
+          ctx.lineTo(outerLeft - tickLen, ty);
+          ctx.stroke();
         }
         if (showRightEdge) {
-          if (rectRight + tickLen + 64 <= q1ClipRight) {
-            drawEdgeLabel(ctx, priceLabel, rectRight + tickLen + 2, ty, lblColor, opacity, "left");
-          } else {
-            drawEdgeLabel(ctx, priceLabel, rectRight - 4, ty, lblColor, opacity, "right");
-          }
+          ctx.beginPath();
+          ctx.moveTo(outerRight, ty);
+          ctx.lineTo(outerRight + tickLen, ty);
+          ctx.stroke();
         }
-        lastYLabel = ty;
+
+        if (Math.abs(lastYLabel - ty) >= 15 || i === 0 || i === 4 || i === eighthSteps) {
+          if (showLeftEdge) {
+            if (outerLeft - tickLen - 64 >= q1ClipLeft) {
+              drawEdgeLabel(ctx, priceLabel, outerLeft - tickLen - 2, ty, lblColor, opacity, "right");
+            } else {
+              drawEdgeLabel(ctx, priceLabel, outerLeft + 4, ty, lblColor, opacity, "left");
+            }
+          }
+          if (showRightEdge) {
+            if (outerRight + tickLen + 64 <= q1ClipRight) {
+              drawEdgeLabel(ctx, priceLabel, outerRight + tickLen + 2, ty, lblColor, opacity, "left");
+            } else {
+              drawEdgeLabel(ctx, priceLabel, outerRight - 4, ty, lblColor, opacity, "right");
+            }
+          }
+          lastYLabel = ty;
+        }
       }
     }
   }
 
-  // 8b. Bottom (South) & Top (North) Calendar Date + 1/8..1 Rulers (T+ removed)
-  const showBottomEdge = rectBottom >= q1ClipTop + 18 && rectBottom <= q1ClipBottom - 14;
-  const showTopEdge = rectTop >= q1ClipTop + 16 && rectTop <= q1ClipBottom - 18;
+  // 8b. Outer Bottom (South) & Top (North) Vertical Calendar Date + 1/8..1 Rulers across every Time tile
+  const showBottomEdge = outerBottom >= q1ClipTop + 18 && outerBottom <= q1ClipBottom - 14;
+  const showTopEdge = outerTop >= q1ClipTop + 16 && outerTop <= q1ClipBottom - 18;
   if (showBottomEdge || showTopEdge) {
     ctx.lineWidth = 1.05;
     let lastXLabel = -Infinity;
-    for (let i = 0; i <= eighthSteps; i++) {
-      const frac = i / eighthSteps;
-      const tx = rectLeft + frac * rectW;
-      if (tx < q1ClipLeft + 18 || tx > q1ClipRight - 18) continue;
+    for (let tIdx = 0; tIdx < timeBands.length; tIdx++) {
+      const tBand = timeBands[tIdx];
+      const tBL = worldToScreen(tBand.colStart * baseUnit, priceToWorldY(overallPriceLow));
+      const tBR = worldToScreen(tBand.colEnd * baseUnit, priceToWorldY(overallPriceLow));
+      const bandLeft = tBL.x;
+      const bandW = tBR.x - tBL.x;
+      const startI = tIdx === 0 ? 0 : 1; // avoid duplicate seam date between East Time tiles
 
-      const isHalf = i === 4;
-      const isMajorTick = i === 0 || i === eighthSteps || isHalf || i === 2 || i === 6;
-      const tickLen = isMajorTick ? 6 : 4;
-      const colAtTick = Math.round(colStart + frac * xUnitsTotal);
-      const isoDate = resolveDateForGridCol(candles, colAtTick, timePerUnit);
-      const dayMonth = formatCompactDayMonth(isoDate);
-      const divTag = eighthDivLabel(i);
-      const calLabel = `${divTag} ${dayMonth}`;
-      const lblColor = isHalf ? "#B91C1C" : primaryStroke;
+      for (let i = startI; i <= eighthSteps; i++) {
+        const frac = i / eighthSteps;
+        const tx = bandLeft + frac * bandW;
+        if (tx < q1ClipLeft + 18 || tx > q1ClipRight - 18) continue;
 
-      ctx.strokeStyle = lblColor;
-      if (showBottomEdge) {
-        ctx.beginPath();
-        ctx.moveTo(tx, rectBottom);
-        ctx.lineTo(tx, rectBottom + tickLen);
-        ctx.stroke();
-      }
-      if (showTopEdge) {
-        ctx.beginPath();
-        ctx.moveTo(tx, rectTop);
-        ctx.lineTo(tx, rectTop - tickLen);
-        ctx.stroke();
-      }
+        const isHalf = i === 4;
+        const isMajorTick = i === 0 || i === eighthSteps || isHalf || i === 2 || i === 6;
+        const tickLen = isMajorTick ? 6 : 4;
+        const colAtTick = Math.round(tBand.colStart + frac * timeCols);
+        const isoDate = resolveDateForGridCol(candles, colAtTick, timePerUnit);
+        const dayMonth = formatCompactDayMonth(isoDate);
+        const divTag = eighthDivLabel(i);
+        const calLabel = `${divTag} ${dayMonth}`;
+        const lblColor = isHalf ? "#B91C1C" : primaryStroke;
 
-      // Vertical (90° CCW) calendar labels are only 12px wide, preventing X-axis crowding
-      if (tx - lastXLabel >= 15 || i === 0 || i === 4 || i === eighthSteps) {
+        ctx.strokeStyle = lblColor;
         if (showBottomEdge) {
-          if (rectBottom + tickLen + 54 <= q1ClipBottom) {
-            drawVerticalEdgeLabel(ctx, calLabel, tx, rectBottom + tickLen + 2, lblColor, opacity, "below");
-          } else {
-            drawVerticalEdgeLabel(ctx, calLabel, tx, rectBottom - 4, lblColor, opacity, "above");
-          }
+          ctx.beginPath();
+          ctx.moveTo(tx, outerBottom);
+          ctx.lineTo(tx, outerBottom + tickLen);
+          ctx.stroke();
         }
         if (showTopEdge) {
-          if (rectTop - tickLen - 54 >= q1ClipTop) {
-            drawVerticalEdgeLabel(ctx, calLabel, tx, rectTop - tickLen - 2, lblColor, opacity, "above");
-          } else {
-            drawVerticalEdgeLabel(ctx, calLabel, tx, rectTop + 4, lblColor, opacity, "below");
-          }
+          ctx.beginPath();
+          ctx.moveTo(tx, outerTop);
+          ctx.lineTo(tx, outerTop - tickLen);
+          ctx.stroke();
         }
-        lastXLabel = tx;
+
+        // Vertical (90° CCW) calendar labels are only 12px wide, preventing X-axis crowding
+        if (tx - lastXLabel >= 15 || i === 0 || i === 4 || i === eighthSteps) {
+          if (showBottomEdge) {
+            if (outerBottom + tickLen + 54 <= q1ClipBottom) {
+              drawVerticalEdgeLabel(ctx, calLabel, tx, outerBottom + tickLen + 2, lblColor, opacity, "below");
+            } else {
+              drawVerticalEdgeLabel(ctx, calLabel, tx, outerBottom - 4, lblColor, opacity, "above");
+            }
+          }
+          if (showTopEdge) {
+            if (outerTop - tickLen - 54 >= q1ClipTop) {
+              drawVerticalEdgeLabel(ctx, calLabel, tx, outerTop - tickLen - 2, lblColor, opacity, "above");
+            } else {
+              drawVerticalEdgeLabel(ctx, calLabel, tx, outerTop + 4, lblColor, opacity, "below");
+            }
+          }
+          lastXLabel = tx;
+        }
       }
     }
   }
 
-  // Local Origin (0,0) Anchor Dot at bottom-left (SW) corner of overlay
+  // Local Origin (0,0) Anchor Dot at bottom-left (SW) corner of the tiled overlay
   if (
-    rectLeft >= q1ClipLeft &&
-    rectLeft <= q1ClipRight &&
-    rectBottom >= q1ClipTop &&
-    rectBottom <= q1ClipBottom
+    outerLeft >= q1ClipLeft &&
+    outerLeft <= q1ClipRight &&
+    outerBottom >= q1ClipTop &&
+    outerBottom <= q1ClipBottom
   ) {
     ctx.fillStyle = "#FFFFFF";
     ctx.strokeStyle = primaryStroke;
     ctx.lineWidth = 1.6;
     ctx.beginPath();
-    ctx.arc(rectLeft, rectBottom, 3.2, 0, Math.PI * 2);
+    ctx.arc(outerLeft, outerBottom, 3.2, 0, Math.PI * 2);
     ctx.fill();
     ctx.stroke();
   }
   ctx.restore();
 
   // 8c. FIXED PERIMETER COMPASS LABELS (North, South, East, West & NW, NE, SE, SW)
-  // Rigidly anchored around the overlay square, 1/8 inch (12px) outside its corner/scale bands
-  // so they never float across the viewport and never disturb Price (₹) or Calendar Date labels.
-  const gapEighth = Math.max(12, Math.round(baseUnit)); // 1/8-inch drafting gap (12px)
-  const ovMidX = Math.round((rectLeft + rectRight) / 2);
-  const ovMidY = Math.round((rectTop + rectBottom) / 2);
+  // Rigidly anchored around the combined tiled perimeter, 1/8 inch (12px) outside its corner/scale bands
+  const gapEighth = Math.max(12, Math.round(baseUnit));
+  const ovMidX = Math.round((outerLeft + outerRight) / 2);
+  const ovMidY = Math.round((outerTop + outerBottom) / 2);
 
   const inClip = (x: number, y: number, padX = 16, padY = 10) =>
     x >= q1ClipLeft + padX &&
@@ -1057,11 +1164,10 @@ export function renderTransparentOverlaySheet(params: {
 
   const compassAlpha = Math.max(0.55, opacity);
 
-  // Cardinal Directions: 1/8 inch beyond the vertical calendar pills (Top/Bottom) and price pills (Left/Right)
-  const northY = rectTop - 56 - gapEighth;
-  const southY = rectBottom + 56 + gapEighth;
-  const westX = rectLeft - 68 - gapEighth;
-  const eastX = rectRight + 68 + gapEighth;
+  const northY = outerTop - 56 - gapEighth;
+  const southY = outerBottom + 56 + gapEighth;
+  const westX = outerLeft - 68 - gapEighth;
+  const eastX = outerRight + 68 + gapEighth;
 
   if (inClip(ovMidX, northY, 32, 8)) {
     drawEdgeLabel(ctx, "▲ NORTH", ovMidX, northY, primaryStroke, compassAlpha, "center");
@@ -1076,19 +1182,18 @@ export function renderTransparentOverlaySheet(params: {
     drawEdgeLabel(ctx, "EAST ►", eastX, ovMidY, primaryStroke, compassAlpha, "left");
   }
 
-  // Diagonal Corner Bearings: 1/8 inch outside each corner in the open corner quadrant (zero scale overlap)
   const cornerYOffset = gapEighth + 6;
-  if (inClip(rectLeft - gapEighth, rectTop - cornerYOffset, 28, 8)) {
-    drawEdgeLabel(ctx, "NW", rectLeft - gapEighth, rectTop - cornerYOffset, "#4338CA", compassAlpha, "right");
+  if (inClip(outerLeft - gapEighth, outerTop - cornerYOffset, 28, 8)) {
+    drawEdgeLabel(ctx, "NW", outerLeft - gapEighth, outerTop - cornerYOffset, "#4338CA", compassAlpha, "right");
   }
-  if (inClip(rectRight + gapEighth, rectTop - cornerYOffset, 28, 8)) {
-    drawEdgeLabel(ctx, "NE", rectRight + gapEighth, rectTop - cornerYOffset, "#4338CA", compassAlpha, "left");
+  if (inClip(outerRight + gapEighth, outerTop - cornerYOffset, 28, 8)) {
+    drawEdgeLabel(ctx, "NE", outerRight + gapEighth, outerTop - cornerYOffset, "#4338CA", compassAlpha, "left");
   }
-  if (inClip(rectLeft - gapEighth, rectBottom + cornerYOffset, 28, 8)) {
-    drawEdgeLabel(ctx, "SW", rectLeft - gapEighth, rectBottom + cornerYOffset, "#4338CA", compassAlpha, "right");
+  if (inClip(outerLeft - gapEighth, outerBottom + cornerYOffset, 28, 8)) {
+    drawEdgeLabel(ctx, "SW", outerLeft - gapEighth, outerBottom + cornerYOffset, "#4338CA", compassAlpha, "right");
   }
-  if (inClip(rectRight + gapEighth, rectBottom + cornerYOffset, 28, 8)) {
-    drawEdgeLabel(ctx, "SE", rectRight + gapEighth, rectBottom + cornerYOffset, "#4338CA", compassAlpha, "left");
+  if (inClip(outerRight + gapEighth, outerBottom + cornerYOffset, 28, 8)) {
+    drawEdgeLabel(ctx, "SE", outerRight + gapEighth, outerBottom + cornerYOffset, "#4338CA", compassAlpha, "left");
   }
 
   ctx.restore();
