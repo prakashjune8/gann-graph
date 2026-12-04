@@ -167,7 +167,8 @@ export function aggregateMarketBars(
         low = bLow;
         lowestBar = b;
       }
-      volumeSum += Number.isFinite(b.volume) && b.volume > 0 ? b.volume : 0;
+      const bVol = b.volume ?? 0;
+      volumeSum += Number.isFinite(bVol) && bVol > 0 ? bVol : 0;
     }
 
     if (lastValidClose === null || firstValidOpen === null) continue;

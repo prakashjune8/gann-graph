@@ -54,16 +54,16 @@ export const CustomAnglePanel: React.FC = () => {
     }
   }, [isAnglePanelOpen, selectedAngleId]);
 
-  // Populate inline editor fields when Edit is triggered from chart pill or context menu
+  // Populate inline editor fields only when editingAngleId changes (never resets active typing on unrelated mutations)
   useEffect(() => {
     if (editingAngleId) {
-      const target = customAngles.find((a) => a.id === editingAngleId);
+      const target = useGridState.getState().customAngles.find((a) => a.id === editingAngleId);
       if (target) {
         setEditCol(String(target.anchorCol));
         setEditPrice(String(target.anchorPrice));
       }
     }
-  }, [editingAngleId, customAngles]);
+  }, [editingAngleId]);
 
   if (!isAnglePanelOpen) return null;
 

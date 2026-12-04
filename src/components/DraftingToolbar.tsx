@@ -153,14 +153,19 @@ export const DraftingToolbar: React.FC<DraftingToolbarProps> = ({
 
   // Close Tools / Overlays dropdown on outside click or Escape
   useEffect(() => {
-    if (openMenu === "NONE") return;
+    if (openMenu === "NONE" && !isSeedModalOpen) return;
     const handleOutsideClick = (e: MouseEvent) => {
       if (menuContainerRef.current && !menuContainerRef.current.contains(e.target as Node)) {
         setOpenMenu("NONE");
+        setIsSeedModalOpen(false);
       }
     };
     const handleEsc = (e: KeyboardEvent) => {
-      if (e.key === "Escape") setOpenMenu("NONE");
+      if (e.key === "Escape") {
+        e.preventDefault();
+        setOpenMenu("NONE");
+        setIsSeedModalOpen(false);
+      }
     };
     document.addEventListener("mousedown", handleOutsideClick);
     window.addEventListener("keydown", handleEsc);
@@ -168,7 +173,7 @@ export const DraftingToolbar: React.FC<DraftingToolbarProps> = ({
       document.removeEventListener("mousedown", handleOutsideClick);
       window.removeEventListener("keydown", handleEsc);
     };
-  }, [openMenu]);
+  }, [openMenu, isSeedModalOpen]);
 
   // Dynamic Modular Plugin Tools partitioned cleanly into Overlays vs Tools
   const moduleTools = useActiveModuleTools();
@@ -240,7 +245,7 @@ export const DraftingToolbar: React.FC<DraftingToolbarProps> = ({
         padding: "4px 8px",
         boxShadow: "0 3px 12px rgba(0, 0, 0, 0.10)",
         fontFamily: "'Courier New', Courier, monospace",
-        zIndex: 50,
+        zIndex: 120,
         transition: "top 0.2s ease, left 0.2s ease",
       }}
     >

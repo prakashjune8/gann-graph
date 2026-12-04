@@ -16,11 +16,11 @@ export const App: React.FC = () => {
   const [missingVaultStatus, setMissingVaultStatus] = useState<VaultStatus | null>(null);
   const [isZenMode, setIsZenMode] = useState(false);
 
-  // Exit Zen / Full-Canvas Focus Mode cleanly on Escape
+  // Exit Zen / Full-Canvas Focus Mode cleanly on Escape (only if not already consumed by a popover/tool)
   useEffect(() => {
     if (!isZenMode) return;
     const handleEsc = (e: KeyboardEvent) => {
-      if (e.key === "Escape") setIsZenMode(false);
+      if (e.key === "Escape" && !e.defaultPrevented) setIsZenMode(false);
     };
     window.addEventListener("keydown", handleEsc);
     return () => window.removeEventListener("keydown", handleEsc);

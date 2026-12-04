@@ -2,19 +2,17 @@ import React from "react";
 import { useGridState } from "../store/useGridState";
 
 export const CoordinateOverlay: React.FC = () => {
-  const {
-    pan,
-    zoom,
-    cursorWorld,
-    cursorGrid,
-    chartMode,
-    candles,
-    patternCount,
-    worldYToPrice,
-    showPatterns,
-    showBottomAxis,
-    showLeftAxis,
-  } = useGridState();
+  const pan = useGridState((s) => s.pan);
+  const zoom = useGridState((s) => s.zoom);
+  const cursorWorld = useGridState((s) => s.cursorWorld);
+  const cursorGrid = useGridState((s) => s.cursorGrid);
+  const chartMode = useGridState((s) => s.chartMode);
+  const candles = useGridState((s) => s.candles);
+  const patternCount = useGridState((s) => s.patternCount);
+  const worldYToPrice = useGridState((s) => s.worldYToPrice);
+  const showPatterns = useGridState((s) => s.showPatterns);
+  const showBottomAxis = useGridState((s) => s.showBottomAxis);
+  const showLeftAxis = useGridState((s) => s.showLeftAxis);
 
   const zoomPercent = Math.round(zoom * 100);
   const inchCol = (cursorGrid.col / 8).toFixed(3);

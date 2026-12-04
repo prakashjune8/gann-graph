@@ -177,6 +177,7 @@ export const GannCanvas: React.FC<GannCanvasProps> = ({
 
   // Dirty-Rectangle Tracker for Crosshair Layer (Audit 4.2 & 4.3 Optimization)
   const prevDirtyRectsRef = useRef<DirtyRect[] | null>(null);
+  const prevAngleDrawModeRef = useRef<boolean>(false);
   const prevPanZoomRef = useRef<{ panX: number; panY: number; zoom: number }>({
     panX: pan.x,
     panY: pan.y,
@@ -394,7 +395,7 @@ export const GannCanvas: React.FC<GannCanvasProps> = ({
       ctx.setLineDash([8, 4]);
       ctx.strokeStyle = isBullSeed ? "#00796B" : "#D32F2F";
 
-      const extent = 5000;
+      const extent = isBullSeed ? 5000 : Math.min(5000, Math.max(0, seedWorldY));
       const rayEndWorldX = seedWorldX + extent;
       const rayEndWorldY = isBullSeed
         ? seedWorldY + extent
@@ -604,7 +605,7 @@ export const GannCanvas: React.FC<GannCanvasProps> = ({
     if (transparentOverlay.enabled) {
       const ovTopClip = showTopAxis ? 30 : 0;
       const ovLeftClip = Math.max(mainLeft, Math.round(pan.x));
-      const ovBottomClip = Math.min(height, Math.round(pan.y));
+      const ovBottomClip = Math.min(mainBottom, Math.round(pan.y));
       renderTransparentOverlaySheet({
         ctx,
         config: transparentOverlay,
@@ -688,12 +689,40 @@ export const GannCanvas: React.FC<GannCanvasProps> = ({
       ctx.restore();
     }
 
-    // 3. Japanese Candlesticks
+    // 3. Japanese Candlesticks (2-Path Batched LOD when scaledBase < 3.0px)
     if (
       (chartMode === "CANDLESTICK" || chartMode === "HYBRID_CANDLE_SWING") &&
       visibleCandles.length > 0
     ) {
       ctx.save();
+      if (scaledBase < 3.0) {
+        // Batched 2-draw-call LOD pass for 8,848+ bars
+        ctx.lineWidth = 1;
+        ctx.strokeStyle = DRAFTING_THEME.bullishCandle;
+        ctx.beginPath();
+        for (let i = 0; i < visibleCandles.length; i++) {
+          const c = visibleCandles[i];
+          if (c.close < c.open) continue;
+          const sx = worldToScreen(c.gridCol * baseUnit, 0).x;
+          if (sx < -60 || sx > width + 60) continue;
+          ctx.moveTo(sx, worldToScreen(0, priceToWorldY(c.high)).y);
+          ctx.lineTo(sx, worldToScreen(0, priceToWorldY(c.low)).y);
+        }
+        ctx.stroke();
+
+        ctx.strokeStyle = DRAFTING_THEME.bearishCandle;
+        ctx.beginPath();
+        for (let i = 0; i < visibleCandles.length; i++) {
+          const c = visibleCandles[i];
+          if (c.close >= c.open) continue;
+          const sx = worldToScreen(c.gridCol * baseUnit, 0).x;
+          if (sx < -60 || sx > width + 60) continue;
+          ctx.moveTo(sx, worldToScreen(0, priceToWorldY(c.high)).y);
+          ctx.lineTo(sx, worldToScreen(0, priceToWorldY(c.low)).y);
+        }
+        ctx.stroke();
+        ctx.restore();
+      } else {
       const candleBodyWidth = Math.max(4, scaledBase * 0.72);
 
       visibleCandles.forEach((c) => {
@@ -789,6 +818,7 @@ export const GannCanvas: React.FC<GannCanvasProps> = ({
         }
       });
       ctx.restore();
+      }
     }
 
     // 3. Western OHLC Bar Graphs
@@ -843,7 +873,7 @@ export const GannCanvas: React.FC<GannCanvasProps> = ({
         ctx.lineWidth = 1.2;
         ctx.setLineDash([8, 4]);
 
-        const drawLeft = showLeftAxis ? 84 : 0;
+        const drawLeft = Math.max(showLeftAxis ? 84 : 0, Math.round(pan.x));
         const drawRight = width - (showRightAxis ? 88 : 0);
 
         ctx.beginPath();
@@ -1545,8 +1575,10 @@ export const GannCanvas: React.FC<GannCanvasProps> = ({
       prevDirtyRectsRef.current = null;
     }
 
-    // 1. Erase previous microscopic dirty rectangles (if any) or full clear during Angle Draw Mode
-    if (isAngleDrawMode) {
+    // 1. Erase previous microscopic dirty rectangles (if any) or full clear during/after Angle Draw Mode
+    const exitedAngleDrawMode = prevAngleDrawModeRef.current && !isAngleDrawMode;
+    prevAngleDrawModeRef.current = isAngleDrawMode;
+    if (isAngleDrawMode || exitedAngleDrawMode) {
       ctx.clearRect(0, 0, width, height);
       prevDirtyRectsRef.current = null;
     } else if (prevDirtyRectsRef.current && prevDirtyRectsRef.current.length > 0) {
@@ -2051,7 +2083,9 @@ export const GannCanvas: React.FC<GannCanvasProps> = ({
     const handleKeyDown = (e: KeyboardEvent) => {
       if (
         document.activeElement?.tagName === "INPUT" ||
-        document.activeElement?.tagName === "TEXTAREA"
+        document.activeElement?.tagName === "TEXTAREA" ||
+        document.activeElement?.tagName === "SELECT" ||
+        (document.activeElement as HTMLElement | null)?.isContentEditable
       ) {
         return;
       }
@@ -2071,6 +2105,10 @@ export const GannCanvas: React.FC<GannCanvasProps> = ({
             e.preventDefault();
             setAngleDrawMode(false);
             anglePreviewRef.current = null;
+          } else if (activeSeedTool !== "NONE") {
+            e.preventDefault();
+            setActiveSeedTool("NONE");
+            setHoveredSeedCandle(null);
           } else if (selectedAngleId || angleContextMenu) {
             e.preventDefault();
             setSelectedAngleId(null);
@@ -2346,7 +2384,14 @@ export const GannCanvas: React.FC<GannCanvasProps> = ({
         if (hoveredAngleId !== hit.angle.id) {
           setHoveredAngleId(hit.angle.id);
         }
-        setAngleHoverTooltip({ angle: hit.angle, x: screenX, y: screenY });
+        setAngleHoverTooltip((prev) =>
+          prev &&
+          prev.angle.id === hit.angle.id &&
+          Math.abs(prev.x - screenX) < 4 &&
+          Math.abs(prev.y - screenY) < 4
+            ? prev
+            : { angle: hit.angle, x: Math.round(screenX), y: Math.round(screenY) }
+        );
       } else {
         if (hoveredAngleId !== null) {
           setHoveredAngleId(null);
@@ -2359,24 +2404,29 @@ export const GannCanvas: React.FC<GannCanvasProps> = ({
       setAngleHoverTooltip(null);
     }
 
-    // Live inspect nearest candle during manual seed selection
-    if (activeSeedTool !== "NONE") {
+    // Live inspect nearest candle during manual seed selection (O(log N) binary search)
+    if (activeSeedTool !== "NONE" && candles.length > 0) {
       const worldX = (screenX - pan.x) / zoom;
       const col = Math.round(worldX / baseUnit);
-      let closest: CandleData | null = null;
-      let minDiff = Infinity;
-      for (const c of candles) {
-        const diff = Math.abs(c.gridCol - col);
-        if (diff < minDiff) {
-          minDiff = diff;
-          closest = c;
+      let lo = 0;
+      let hi = candles.length - 1;
+      while (lo < hi) {
+        const mid = (lo + hi) >> 1;
+        if (candles[mid].gridCol < col) lo = mid + 1;
+        else hi = mid;
+      }
+      let closest = candles[lo];
+      let minDiff = Math.abs(closest.gridCol - col);
+      if (lo > 0) {
+        const prev = candles[lo - 1];
+        const prevDiff = Math.abs(prev.gridCol - col);
+        if (prevDiff < minDiff) {
+          closest = prev;
+          minDiff = prevDiff;
         }
       }
-      if (closest && minDiff <= 6) {
-        setHoveredSeedCandle(closest);
-      } else {
-        setHoveredSeedCandle(null);
-      }
+      const nextSeedCandle = minDiff <= 6 ? closest : null;
+      setHoveredSeedCandle((prev) => (prev?.id === nextSeedCandle?.id ? prev : nextSeedCandle));
     }
 
     // Schedule Layer 4 crosshair dirty-rect redraw directly via RAF without React re-render
