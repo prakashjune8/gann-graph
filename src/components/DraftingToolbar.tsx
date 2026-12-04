@@ -950,9 +950,11 @@ export const DraftingToolbar: React.FC<DraftingToolbarProps> = ({
                     title={spec.desc}
                     style={{
                       ...buttonStyle,
+                      display: "flex",
+                      alignItems: "center",
                       width: "100%",
                       justifyContent: "space-between",
-                      padding: "6px 8px",
+                      padding: "6px 10px",
                       fontSize: "10px",
                       backgroundColor: isActive ? "#0F766E" : "#FFFFFF",
                       color: isActive ? "#FFFFFF" : "#1E2A24",
