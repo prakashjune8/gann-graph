@@ -703,12 +703,137 @@ export function renderTransparentOverlaySheet(params: {
   ctx.setLineDash([]);
   ctx.strokeRect(rectLeft, rectTop, rectW, rectH);
 
-  // 8. Corner Header Pill + Dimension Badge (always pinned inside visible region of sheet)
-  const multTag = mult !== 1 ? ` ×${mult}` : "";
-  const pillLabel = `${sheetTitle}${multTag} | ΔP ₹${Math.round(priceHigh - priceLow).toLocaleString("en-IN")} × ${timeCols}T | ${Math.round(opacity * 100)}% · ${anchor.anchorLabel}`;
-  drawEdgeLabel(ctx, pillLabel, visLeftEdge, Math.max(q1ClipTop + 10, rectTop + 10), primaryStroke, opacity, "left");
+  // 8. Overlay's Own Local (x, y) Axis Rulers Along Left (Y) and Bottom (X) Outer Edges
+  ctx.save();
+  ctx.setLineDash([]);
+  ctx.strokeStyle = primaryStroke;
+  ctx.fillStyle = primaryStroke;
+  ctx.globalAlpha = Math.min(0.95, opacity + 0.42);
+  ctx.font = "bold 8px 'Courier New', Courier, monospace";
 
-  // Top-Right Unit Badge (e.g., "144", "90", "52", "360")
+  const yUnitsTotal = timeCols; // Isotropic square units 0..N
+  const xUnitsTotal = timeCols;
+  const axisTickSteps = subdivisions <= 19 ? subdivisions : 8;
+
+  // 8a. Local Y-Axis (left outer edge, bottom 0 -> top N)
+  if (rectLeft >= q1ClipLeft + 2 && rectLeft <= q1ClipRight - 4) {
+    ctx.lineWidth = 1.1;
+    let lastYLabel = Infinity;
+    for (let i = 0; i <= axisTickSteps; i++) {
+      const frac = i / axisTickSteps;
+      const ty = rectBottom - frac * rectH;
+      if (ty < q1ClipTop + 6 || ty > q1ClipBottom - 6) continue;
+
+      const isMajorTick = i === 0 || i === axisTickSteps || i * 2 === axisTickSteps;
+      const tickLen = isMajorTick ? 6 : 4;
+      ctx.beginPath();
+      ctx.moveTo(rectLeft, ty);
+      ctx.lineTo(rectLeft - tickLen, ty);
+      ctx.stroke();
+
+      if (Math.abs(lastYLabel - ty) >= 16 || i === 0 || i === axisTickSteps) {
+        const yUnitVal = Math.round(frac * yUnitsTotal);
+        const yLabel = `y:${yUnitVal}`;
+        if (rectLeft - tickLen - 26 >= q1ClipLeft) {
+          ctx.textAlign = "right";
+          ctx.textBaseline = "middle";
+          ctx.fillText(yLabel, rectLeft - tickLen - 2, ty + 0.5);
+        }
+        lastYLabel = ty;
+      }
+    }
+  }
+
+  // 8b. Local X-Axis (bottom outer edge, left 0 -> right N)
+  if (rectBottom >= q1ClipTop + 14 && rectBottom <= q1ClipBottom - 2) {
+    ctx.lineWidth = 1.1;
+    let lastXLabel = -Infinity;
+    for (let i = 0; i <= axisTickSteps; i++) {
+      const frac = i / axisTickSteps;
+      const tx = rectLeft + frac * rectW;
+      if (tx < q1ClipLeft + 6 || tx > q1ClipRight - 6) continue;
+
+      const isMajorTick = i === 0 || i === axisTickSteps || i * 2 === axisTickSteps;
+      const tickLen = isMajorTick ? 6 : 4;
+      ctx.beginPath();
+      ctx.moveTo(tx, rectBottom);
+      ctx.lineTo(tx, rectBottom + tickLen);
+      ctx.stroke();
+
+      if (tx - lastXLabel >= 28 || i === axisTickSteps) {
+        const xUnitVal = Math.round(frac * xUnitsTotal);
+        const xLabel = `x:${xUnitVal}`;
+        if (rectBottom + tickLen + 9 <= q1ClipBottom) {
+          ctx.textAlign = "center";
+          ctx.textBaseline = "top";
+          ctx.fillText(xLabel, tx, rectBottom + tickLen + 1);
+        }
+        lastXLabel = tx;
+      }
+    }
+  }
+
+  // Local Origin (0,0) Anchor Dot at bottom-left corner of overlay
+  if (
+    rectLeft >= q1ClipLeft &&
+    rectLeft <= q1ClipRight &&
+    rectBottom >= q1ClipTop &&
+    rectBottom <= q1ClipBottom
+  ) {
+    ctx.fillStyle = "#FFFFFF";
+    ctx.strokeStyle = primaryStroke;
+    ctx.lineWidth = 1.6;
+    ctx.beginPath();
+    ctx.arc(rectLeft, rectBottom, 3.2, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.stroke();
+  }
+  ctx.restore();
+
+  // 9. Overlay Scaling Box Placed at Top-Left OUTSIDE the Overlay, Touching Its Top-Left Corner
+  ctx.save();
+  ctx.setLineDash([]);
+  const multTag = mult !== 1 ? ` ×${mult}` : "";
+  const effectivePpu = Math.round(safePpu * mult * 10000) / 10000;
+  const line1 = `${sheetTitle}${multTag}  |  ${Math.round(opacity * 100)}%  |  ${anchor.anchorLabel}`;
+  const line2 = `x: 0..${xUnitsTotal} (1 bar/sq)  |  y: 0..${yUnitsTotal} (₹${effectivePpu}/sq)  |  ΔP ₹${Math.round(priceHigh - priceLow).toLocaleString("en-IN")}`;
+
+  ctx.font = "bold 8.5px 'Courier New', Courier, monospace";
+  const w1 = ctx.measureText(line1).width;
+  ctx.font = "8px 'Courier New', Courier, monospace";
+  const w2 = ctx.measureText(line2).width;
+
+  const boxW = Math.ceil(Math.max(w1, w2)) + 14;
+  const boxH = 28;
+
+  // Dock flush at top-left exterior corner touching rectTop (clamped inside Q1 if near viewport edge)
+  const rawBoxX = rectLeft;
+  const rawBoxY = rectTop - boxH;
+  const boxX = Math.max(q1ClipLeft + 2, Math.min(q1ClipRight - boxW - 2, rawBoxX));
+  const boxY = Math.max(q1ClipTop + 2, Math.min(q1ClipBottom - boxH - 2, rawBoxY));
+
+  ctx.globalAlpha = 0.94;
+  ctx.fillStyle = "#FAF9F5";
+  ctx.strokeStyle = primaryStroke;
+  ctx.lineWidth = 1.3;
+  ctx.beginPath();
+  if (ctx.roundRect) ctx.roundRect(boxX, boxY, boxW, boxH, [4, 4, 4, 0]);
+  else ctx.rect(boxX, boxY, boxW, boxH);
+  ctx.fill();
+  ctx.stroke();
+
+  ctx.fillStyle = primaryStroke;
+  ctx.font = "bold 8.5px 'Courier New', Courier, monospace";
+  ctx.textAlign = "left";
+  ctx.textBaseline = "middle";
+  ctx.fillText(line1, boxX + 7, boxY + 9);
+
+  ctx.fillStyle = "#2C3E35";
+  ctx.font = "8px 'Courier New', Courier, monospace";
+  ctx.fillText(line2, boxX + 7, boxY + 20);
+  ctx.restore();
+
+  // Top-Right Unit Badge (e.g., "144", "90", "52", "360", "361")
   if (rectRight >= q1ClipLeft + 40 && rectRight <= q1ClipRight + 4 && rectTop >= q1ClipTop && rectTop <= q1ClipBottom - 16) {
     drawEdgeLabel(ctx, unitBadge, Math.min(q1ClipRight - 4, rectRight - 4), Math.max(q1ClipTop + 10, rectTop + 10), primaryStroke, opacity, "right");
   }
