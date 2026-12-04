@@ -1,5 +1,6 @@
 import { CandleData, ManualSeedPoint, Point2D } from "../../types/gann";
 import { parseRatioSpec, getAngleColor } from "../custom-angles";
+import { resolveDateForGridCol, formatCompactDayMonth } from "../time-cycles";
 
 export type OverlaySheetMode = "GENERAL" | "PERMANENT" | "CUSTOM";
 export type GeneralSheetType = "SQ52" | "SQ90" | "SQ144" | "CIRCLE360";
@@ -337,6 +338,7 @@ export function renderTransparentOverlaySheet(params: {
   lowestSeed: ManualSeedPoint | null;
   highestSeed: ManualSeedPoint | null;
   candles: CandleData[];
+  timePerUnit?: string;
   baseUnit: number;
   pricePerUnit: number;
   q1ClipLeft: number;
@@ -352,6 +354,7 @@ export function renderTransparentOverlaySheet(params: {
     lowestSeed,
     highestSeed,
     candles,
+    timePerUnit = "1D",
     baseUnit,
     pricePerUnit,
     q1ClipLeft,
@@ -772,84 +775,114 @@ export function renderTransparentOverlaySheet(params: {
   }
   ctx.restore();
 
-  // 7. Outer Sheet Frame (drawn crisp on top of internal lines)
-  ctx.globalAlpha = frameAlpha;
-  ctx.strokeStyle = primaryStroke;
-  ctx.lineWidth = 1.8;
-  ctx.setLineDash([]);
-  ctx.strokeRect(rectLeft, rectTop, rectW, rectH);
-
-  // 8. Overlay's Own Local (x, y) Axis Rulers Along Left (Y) and Bottom (X) Outer Edges
+  // 8. Overlay's Own Local (x, y) Axis Rulers:
+  //    - Price (₹) on BOTH Left (West) and Right (East) edges (>= ₹0)
+  //    - Calendar Day + T+no on BOTH Top (North) and Bottom (South) edges (padded above 32px bottom ruler)
   ctx.save();
   ctx.setLineDash([]);
   ctx.strokeStyle = primaryStroke;
   ctx.fillStyle = primaryStroke;
-  ctx.globalAlpha = Math.min(0.95, opacity + 0.42);
+  ctx.globalAlpha = Math.min(0.92, opacity + 0.36);
   ctx.font = "bold 8px 'Courier New', Courier, monospace";
 
-  const yUnitsTotal = timeCols; // Isotropic square units 0..N
+  const yUnitsTotal = timeCols;
   const xUnitsTotal = timeCols;
   const axisTickSteps = subdivisions <= 19 ? subdivisions : 8;
+  const totalPriceSpan = Math.max(0, priceHigh - priceLow);
 
-  // 8a. Local Y-Axis (left outer edge, bottom 0 -> top N)
-  if (rectLeft >= q1ClipLeft + 2 && rectLeft <= q1ClipRight - 4) {
-    ctx.lineWidth = 1.1;
+  // 8a. Left (West) & Right (East) Price (₹) Rulers
+  const showLeftEdge = rectLeft >= q1ClipLeft + 2 && rectLeft <= q1ClipRight - 4;
+  const showRightEdge = rectRight >= q1ClipLeft + 4 && rectRight <= q1ClipRight - 2;
+  if (showLeftEdge || showRightEdge) {
+    ctx.lineWidth = 1.05;
     let lastYLabel = Infinity;
     for (let i = 0; i <= axisTickSteps; i++) {
       const frac = i / axisTickSteps;
       const ty = rectBottom - frac * rectH;
-      if (ty < q1ClipTop + 6 || ty > q1ClipBottom - 6) continue;
+      if (ty < q1ClipTop + 8 || ty > q1ClipBottom - 8) continue;
 
       const isMajorTick = i === 0 || i === axisTickSteps || i * 2 === axisTickSteps;
       const tickLen = isMajorTick ? 6 : 4;
-      ctx.beginPath();
-      ctx.moveTo(rectLeft, ty);
-      ctx.lineTo(rectLeft - tickLen, ty);
-      ctx.stroke();
+      const rungPrice = Math.max(0, Math.round(priceLow + frac * totalPriceSpan));
+      const priceLabel = `₹${rungPrice.toLocaleString("en-IN")}`;
 
-      if (Math.abs(lastYLabel - ty) >= 16 || i === 0 || i === axisTickSteps) {
-        const yUnitVal = Math.round(frac * yUnitsTotal);
-        const yLabel = `y:${yUnitVal}`;
-        if (rectLeft - tickLen - 26 >= q1ClipLeft) {
+      if (showLeftEdge) {
+        ctx.beginPath();
+        ctx.moveTo(rectLeft, ty);
+        ctx.lineTo(rectLeft - tickLen, ty);
+        ctx.stroke();
+      }
+      if (showRightEdge) {
+        ctx.beginPath();
+        ctx.moveTo(rectRight, ty);
+        ctx.lineTo(rectRight + tickLen, ty);
+        ctx.stroke();
+      }
+
+      if (Math.abs(lastYLabel - ty) >= 22 || i === 0 || i === axisTickSteps) {
+        if (showLeftEdge && rectLeft - tickLen - 44 >= q1ClipLeft) {
           ctx.textAlign = "right";
           ctx.textBaseline = "middle";
-          ctx.fillText(yLabel, rectLeft - tickLen - 2, ty + 0.5);
+          ctx.fillText(priceLabel, rectLeft - tickLen - 2, ty + 0.5);
+        }
+        if (showRightEdge && rectRight + tickLen + 44 <= q1ClipRight) {
+          ctx.textAlign = "left";
+          ctx.textBaseline = "middle";
+          ctx.fillText(priceLabel, rectRight + tickLen + 2, ty + 0.5);
         }
         lastYLabel = ty;
       }
     }
   }
 
-  // 8b. Local X-Axis (bottom outer edge, left 0 -> right N)
-  if (rectBottom >= q1ClipTop + 14 && rectBottom <= q1ClipBottom - 2) {
-    ctx.lineWidth = 1.1;
+  // 8b. Bottom (South) & Top (North) Calendar Day + T+no Rulers
+  const showBottomEdge = rectBottom >= q1ClipTop + 18 && rectBottom <= q1ClipBottom - 14;
+  const showTopEdge = rectTop >= q1ClipTop + 16 && rectTop <= q1ClipBottom - 18;
+  if (showBottomEdge || showTopEdge) {
+    ctx.lineWidth = 1.05;
     let lastXLabel = -Infinity;
     for (let i = 0; i <= axisTickSteps; i++) {
       const frac = i / axisTickSteps;
       const tx = rectLeft + frac * rectW;
-      if (tx < q1ClipLeft + 6 || tx > q1ClipRight - 6) continue;
+      if (tx < q1ClipLeft + 18 || tx > q1ClipRight - 18) continue;
 
       const isMajorTick = i === 0 || i === axisTickSteps || i * 2 === axisTickSteps;
       const tickLen = isMajorTick ? 6 : 4;
-      ctx.beginPath();
-      ctx.moveTo(tx, rectBottom);
-      ctx.lineTo(tx, rectBottom + tickLen);
-      ctx.stroke();
+      const colAtTick = Math.round(colStart + frac * xUnitsTotal);
+      const isoDate = resolveDateForGridCol(candles, colAtTick, timePerUnit);
+      const dayMonth = formatCompactDayMonth(isoDate);
+      const timeLabel = `T+${colAtTick} ${dayMonth}`;
 
-      if (tx - lastXLabel >= 28 || i === axisTickSteps) {
-        const xUnitVal = Math.round(frac * xUnitsTotal);
-        const xLabel = `x:${xUnitVal}`;
-        if (rectBottom + tickLen + 9 <= q1ClipBottom) {
-          ctx.textAlign = "center";
+      if (showBottomEdge) {
+        ctx.beginPath();
+        ctx.moveTo(tx, rectBottom);
+        ctx.lineTo(tx, rectBottom + tickLen);
+        ctx.stroke();
+      }
+      if (showTopEdge) {
+        ctx.beginPath();
+        ctx.moveTo(tx, rectTop);
+        ctx.lineTo(tx, rectTop - tickLen);
+        ctx.stroke();
+      }
+
+      if (tx - lastXLabel >= 74 || i === axisTickSteps) {
+        ctx.textAlign = "center";
+        if (showBottomEdge && rectBottom + tickLen + 10 <= q1ClipBottom) {
           ctx.textBaseline = "top";
-          ctx.fillText(xLabel, tx, rectBottom + tickLen + 1);
+          ctx.fillText(timeLabel, tx, rectBottom + tickLen + 1);
+        }
+        // Keep top edge time labels clear of the exterior top-left scaling box
+        if (showTopEdge && rectTop - tickLen - 10 >= q1ClipTop && tx > rectLeft + 210) {
+          ctx.textBaseline = "bottom";
+          ctx.fillText(timeLabel, tx, rectTop - tickLen - 1);
         }
         lastXLabel = tx;
       }
     }
   }
 
-  // Local Origin (0,0) Anchor Dot at bottom-left corner of overlay
+  // Local Origin (0,0) Anchor Dot at bottom-left (SW) corner of overlay
   if (
     rectLeft >= q1ClipLeft &&
     rectLeft <= q1ClipRight &&
@@ -866,13 +899,54 @@ export function renderTransparentOverlaySheet(params: {
   }
   ctx.restore();
 
+  // 8c. Cardinal Compass Labels (North, South, East, West) & Diagonal Bearings (NW, NE, SE, SW)
+  const visMidX = Math.max(q1ClipLeft + 44, Math.min(q1ClipRight - 44, (Math.max(q1ClipLeft, rectLeft) + Math.min(q1ClipRight, rectRight)) / 2));
+  const visMidY = Math.max(q1ClipTop + 26, Math.min(q1ClipBottom - 26, (Math.max(q1ClipTop, rectTop) + Math.min(q1ClipBottom, rectBottom)) / 2));
+
+  if (rectW >= 95 && rectH >= 75) {
+    // Cardinal Directions (North / South / East / West)
+    if (rectTop >= q1ClipTop - 6 && rectTop <= q1ClipBottom - 20) {
+      drawEdgeLabel(ctx, "▲ NORTH", visMidX, Math.max(q1ClipTop + 8, rectTop + 9), primaryStroke, opacity, "center");
+    }
+    if (rectBottom >= q1ClipTop + 20 && rectBottom <= q1ClipBottom + 6) {
+      drawEdgeLabel(ctx, "▼ SOUTH", visMidX, Math.min(q1ClipBottom - 8, rectBottom - 9), primaryStroke, opacity, "center");
+    }
+    if (rectLeft >= q1ClipLeft - 6 && rectLeft <= q1ClipRight - 48) {
+      drawEdgeLabel(ctx, "◄ WEST", Math.max(q1ClipLeft + 4, rectLeft + 4), visMidY, primaryStroke, opacity, "left");
+    }
+    if (rectRight >= q1ClipLeft + 48 && rectRight <= q1ClipRight + 6) {
+      drawEdgeLabel(ctx, "EAST ►", Math.min(q1ClipRight - 4, rectRight - 4), visMidY, primaryStroke, opacity, "right");
+    }
+
+    // Diagonal Corner Bearings (Northwest, Northeast, Southeast, Southwest)
+    if (rectW >= 150 && rectH >= 110) {
+      const topCornerY = Math.max(q1ClipTop + 10, rectTop + 10);
+      const btmCornerY = Math.min(q1ClipBottom - 10, rectBottom - 10);
+      const leftCornerX = Math.max(q1ClipLeft + 4, rectLeft + 4);
+      const rightCornerX = Math.min(q1ClipRight - 4, rectRight - 4);
+
+      if (rectTop >= q1ClipTop - 4 && rectLeft >= q1ClipLeft - 4) {
+        drawEdgeLabel(ctx, "NW · Northwest", leftCornerX, topCornerY, "#4338CA", opacity, "left");
+      }
+      if (rectTop >= q1ClipTop - 4 && rectRight <= q1ClipRight + 4) {
+        drawEdgeLabel(ctx, `NE · Northeast (${unitBadge})`, rightCornerX, topCornerY, "#4338CA", opacity, "right");
+      }
+      if (rectBottom <= q1ClipBottom + 4 && rectLeft >= q1ClipLeft - 4) {
+        drawEdgeLabel(ctx, "SW · Southwest", leftCornerX, btmCornerY, "#4338CA", opacity, "left");
+      }
+      if (rectBottom <= q1ClipBottom + 4 && rectRight <= q1ClipRight + 4) {
+        drawEdgeLabel(ctx, "SE · Southeast", rightCornerX, btmCornerY, "#4338CA", opacity, "right");
+      }
+    }
+  }
+
   // 9. Overlay Scaling Box Placed at Top-Left OUTSIDE the Overlay, Touching Its Top-Left Corner
   ctx.save();
   ctx.setLineDash([]);
   const multTag = mult !== 1 ? ` ×${mult}` : "";
   const effectivePpu = Math.round(safePpu * mult * 10000) / 10000;
   const line1 = `${sheetTitle}${multTag}  |  ${Math.round(opacity * 100)}%  |  ${anchor.anchorLabel}`;
-  const line2 = `x: 0..${xUnitsTotal} (1 bar/sq)  |  y: 0..${yUnitsTotal} (₹${effectivePpu}/sq)  |  ΔP ₹${Math.round(priceHigh - priceLow).toLocaleString("en-IN")}`;
+  const line2 = `x: 0..${xUnitsTotal} (1 bar/sq)  |  y: 0..${yUnitsTotal} (₹${effectivePpu}/sq)  |  ΔP ₹${Math.round(totalPriceSpan).toLocaleString("en-IN")}`;
 
   ctx.font = "bold 8.5px 'Courier New', Courier, monospace";
   const w1 = ctx.measureText(line1).width;
@@ -908,11 +982,6 @@ export function renderTransparentOverlaySheet(params: {
   ctx.font = "8px 'Courier New', Courier, monospace";
   ctx.fillText(line2, boxX + 7, boxY + 20);
   ctx.restore();
-
-  // Top-Right Unit Badge (e.g., "144", "90", "52", "360", "361")
-  if (rectRight >= q1ClipLeft + 40 && rectRight <= q1ClipRight + 4 && rectTop >= q1ClipTop && rectTop <= q1ClipBottom - 16) {
-    drawEdgeLabel(ctx, unitBadge, Math.min(q1ClipRight - 4, rectRight - 4), Math.max(q1ClipTop + 10, rectTop + 10), primaryStroke, opacity, "right");
-  }
 
   ctx.restore();
 }

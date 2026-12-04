@@ -612,6 +612,7 @@ export const GannCanvas: React.FC<GannCanvasProps> = ({
         lowestSeed,
         highestSeed,
         candles,
+        timePerUnit,
         baseUnit,
         pricePerUnit: safePricePerUnit,
         q1ClipLeft: ovLeftClip,
