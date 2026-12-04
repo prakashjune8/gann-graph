@@ -23,6 +23,7 @@ import {
   loadSavedOverlayPresets,
   persistOverlayPresets,
   clampOverlayOpacity,
+  clampPriceMultiplier,
 } from "../modules/transparent-overlay";
 
 // Hysteresis Cache Reset: Purge any persisted grid-state-storage from localStorage on reload
@@ -461,6 +462,10 @@ export const useGridState = create<GridState>((set, get) => ({
           partial.opacity !== undefined
             ? clampOverlayOpacity(partial.opacity)
             : s.transparentOverlay.opacity,
+        priceMultiplier:
+          partial.priceMultiplier !== undefined
+            ? clampPriceMultiplier(partial.priceMultiplier)
+            : s.transparentOverlay.priceMultiplier,
       },
     })),
   toggleCustomOverlayRay: (rayKey) =>
@@ -489,6 +494,8 @@ export const useGridState = create<GridState>((set, get) => ({
         subdivisions: cfg.customSubdivisions || 8,
         rays: [...(cfg.customRays || ["1*1"])],
         direction: cfg.direction,
+        priceMultiplier: cfg.priceMultiplier,
+        showSixteenths: cfg.showSixteenths,
       };
       const updated = [...s.customOverlayPresets, newPreset];
       persistOverlayPresets(updated);
@@ -508,6 +515,8 @@ export const useGridState = create<GridState>((set, get) => ({
           customSubdivisions: preset.subdivisions,
           customRays: [...preset.rays],
           direction: preset.direction,
+          priceMultiplier: preset.priceMultiplier ?? 1,
+          showSixteenths: preset.showSixteenths ?? false,
         },
       };
     }),

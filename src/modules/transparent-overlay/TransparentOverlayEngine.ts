@@ -10,25 +10,31 @@ export type OverlayDirection = "UP" | "DOWN";
 export interface CustomOverlayPreset {
   id: string;
   name: string;
-  priceSpan: number;         // ΔP in ₹ (> 0)
-  timeSpan: number;          // ΔT in grid columns/bars (>= 1)
+  priceSpan: number;          // ΔP in ₹ (> 0)
+  timeSpan: number;           // ΔT in grid columns/bars (>= 1)
   subdivisions: OverlaySubdivision;
-  rays: string[];            // Subset of 8*1..1*8
+  rays: string[];             // Subset of 8*1..1*8
   direction: OverlayDirection;
+  priceMultiplier?: number;   // Optional price-unit multiplier
+  showSixteenths?: boolean;
 }
 
 export interface TransparentOverlayConfig {
   enabled: boolean;
   mode: OverlaySheetMode;
   generalType: GeneralSheetType;
-  opacity: number;           // 0.15 to 0.60 (default 0.35)
+  opacity: number;            // 0.15 to 0.60 (default 0.35)
+  priceMultiplier: number;    // 0.1x, 0.25x, 0.5x, 1x, 2x, 5x, 10x, or custom (> 0)
+  showSixteenths: boolean;    // Optional 1/16th fine subdivisions toggle
   anchorSource: OverlayAnchorSource;
   direction: OverlayDirection;
-  customPriceSpan: number;   // ΔP in ₹
-  customTimeSpan: number;    // ΔT in grid columns/bars
+  customPriceSpan: number;    // ΔP in ₹
+  customTimeSpan: number;     // ΔT in grid columns/bars
   customSubdivisions: OverlaySubdivision;
   customRays: string[];
 }
+
+export const OVERLAY_PRICE_MULTIPLIERS = [0.1, 0.25, 0.5, 1, 2, 5, 10];
 
 export const GENERAL_SHEET_SPECS: Record<
   GeneralSheetType,
@@ -39,14 +45,14 @@ export const GENERAL_SHEET_SPECS: Record<
     label: "Square of 52",
     shortLabel: "Sq 52",
     units: 52,
-    desc: "52×52 Weekly/Annual Gann Master Square (8ths + 1/3 & 2/3 + diagonals)",
+    desc: "52×52 Weekly/Annual Gann Master Square (8ths, 1/3 & 2/3, 1×1/2×1/4×1 diagonals)",
   },
   SQ90: {
     id: "SQ90",
     label: "Square of 90",
     shortLabel: "Sq 90",
     units: 90,
-    desc: "90×90 Quarterly/Daily Master Square (8ths, 1/3, 2/3, 45°/90° balance)",
+    desc: "90×90 Quarterly/Daily Master Square (8ths, 1/3 & 2/3, 45°/90° balance)",
   },
   SQ144: {
     id: "SQ144",
@@ -59,7 +65,7 @@ export const GENERAL_SHEET_SPECS: Record<
     id: "CIRCLE360",
     label: "Circle of 360",
     shortLabel: "Circle 360",
-    units: 144,
+    units: 360,
     desc: "360° Inscribed Harmonic Wheel (30°, 45°, 60°, 90°, 120°, 180° spokes & rings)",
   },
 };
@@ -81,12 +87,14 @@ export const DEFAULT_TRANSPARENT_OVERLAY_CONFIG: TransparentOverlayConfig = {
   mode: "GENERAL",
   generalType: "SQ144",
   opacity: 0.35,
+  priceMultiplier: 1,
+  showSixteenths: false,
   anchorSource: "AUTO_SEED",
   direction: "UP",
   customPriceSpan: 1800,
   customTimeSpan: 90,
   customSubdivisions: 8,
-  customRays: ["2*1", "1*1", "1*2"],
+  customRays: ["4*1", "2*1", "1*1", "1*2", "1*4"],
 };
 
 export const DEFAULT_CUSTOM_OVERLAY_PRESETS: CustomOverlayPreset[] = [
@@ -96,8 +104,10 @@ export const DEFAULT_CUSTOM_OVERLAY_PRESETS: CustomOverlayPreset[] = [
     priceSpan: 3600,
     timeSpan: 144,
     subdivisions: 8,
-    rays: ["2*1", "1*1", "1*2"],
+    rays: ["4*1", "2*1", "1*1", "1*2", "1*4"],
     direction: "UP",
+    priceMultiplier: 1,
+    showSixteenths: false,
   },
   {
     id: "preset-quarterly-90",
@@ -107,6 +117,8 @@ export const DEFAULT_CUSTOM_OVERLAY_PRESETS: CustomOverlayPreset[] = [
     subdivisions: 12,
     rays: ["3*1", "2*1", "1*1", "1*2"],
     direction: "UP",
+    priceMultiplier: 1,
+    showSixteenths: false,
   },
   {
     id: "preset-swing-64",
@@ -116,6 +128,8 @@ export const DEFAULT_CUSTOM_OVERLAY_PRESETS: CustomOverlayPreset[] = [
     subdivisions: 16,
     rays: ["4*1", "2*1", "1*1", "1*2", "1*4"],
     direction: "UP",
+    priceMultiplier: 1,
+    showSixteenths: true,
   },
 ];
 
@@ -148,6 +162,11 @@ export function persistOverlayPresets(presets: CustomOverlayPreset[]): void {
 export function clampOverlayOpacity(val: number): number {
   if (!Number.isFinite(val)) return 0.35;
   return Math.max(0.15, Math.min(0.60, Math.round(val * 100) / 100));
+}
+
+export function clampPriceMultiplier(val: number): number {
+  if (!Number.isFinite(val) || val <= 0) return 1;
+  return Math.max(0.01, Math.min(100, Math.round(val * 1000) / 1000));
 }
 
 /**
@@ -194,7 +213,7 @@ export function resolveOverlayAnchor(params: {
     return {
       anchorCol: Math.max(0, highestSeed.gridCol),
       anchorPrice: Math.max(0, highestSeed.price),
-      direction: "DOWN",
+      direction: config.direction,
       anchorLabel: `High Seed (${highestSeed.date})`,
     };
   }
@@ -215,6 +234,40 @@ export function resolveOverlayAnchor(params: {
     direction: config.direction,
     anchorLabel: `Swing Low (${best.timestamp.slice(0, 10)})`,
   };
+}
+
+/**
+ * Helper to draw a crisp compact division label pill on the overlay edge.
+ */
+function drawEdgeLabel(
+  ctx: CanvasRenderingContext2D,
+  text: string,
+  x: number,
+  y: number,
+  color: string,
+  alpha: number,
+  align: CanvasTextAlign = "left"
+): void {
+  ctx.save();
+  ctx.setLineDash([]);
+  ctx.font = "bold 8.5px 'Courier New', Courier, monospace";
+  const tw = ctx.measureText(text).width + 6;
+  const th = 12;
+  const bx = align === "right" ? x - tw : align === "center" ? x - tw / 2 : x;
+  const by = y - th / 2;
+
+  ctx.globalAlpha = Math.min(0.95, alpha + 0.30);
+  ctx.fillStyle = "rgba(250, 249, 245, 0.90)";
+  ctx.strokeStyle = color;
+  ctx.lineWidth = 0.85;
+  ctx.fillRect(bx, by, tw, th);
+  ctx.strokeRect(bx, by, tw, th);
+
+  ctx.fillStyle = color;
+  ctx.textAlign = "center";
+  ctx.textBaseline = "middle";
+  ctx.fillText(text, bx + tw / 2, y + 0.5);
+  ctx.restore();
 }
 
 /**
@@ -259,40 +312,48 @@ export function renderTransparentOverlaySheet(params: {
 
   const safePpu = Number.isFinite(pricePerUnit) && pricePerUnit > 0 ? pricePerUnit : 25.0;
   const opacity = clampOverlayOpacity(config.opacity);
+  const mult = clampPriceMultiplier(config.priceMultiplier ?? 1);
 
-  // Determine sheet dimensions strictly coupled to active ₹/sq scale & 1/8-inch baseUnit
+  // Determine sheet dimensions strictly coupled to active ₹/sq scale, 1/8-inch baseUnit, and priceMultiplier
   let timeCols = 144;
-  let priceSpan = 144 * safePpu;
+  let priceSpan = 144 * safePpu * mult;
   let subdivisions: OverlaySubdivision = 8;
   let sheetTitle = "SQ 144";
+  let unitBadge = "144";
   let isCircle = false;
 
   if (config.mode === "GENERAL") {
     const spec = GENERAL_SHEET_SPECS[config.generalType] || GENERAL_SHEET_SPECS.SQ144;
     timeCols = spec.units;
-    priceSpan = spec.units * safePpu;
-    subdivisions = config.generalType === "SQ90" ? 8 : 8;
+    priceSpan = Math.max(safePpu * 2, spec.units * safePpu * mult);
+    subdivisions = 8;
     sheetTitle = spec.shortLabel.toUpperCase();
+    unitBadge = String(spec.units);
     isCircle = config.generalType === "CIRCLE360";
   } else {
     timeCols = Math.max(4, Math.round(config.customTimeSpan || 90));
-    priceSpan = Math.max(safePpu * 2, Number(config.customPriceSpan) || 90 * safePpu);
+    priceSpan = Math.max(safePpu * 2, (Number(config.customPriceSpan) || 90 * safePpu) * mult);
     subdivisions = config.customSubdivisions || 8;
     sheetTitle = `CUSTOM ${subdivisions}ths`;
+    unitBadge = `${timeCols}T`;
   }
 
   const colStart = anchor.anchorCol;
   const colEnd = colStart + timeCols;
 
-  // Enforce non-negative price floor (>= 0)
-  const priceLow =
-    anchor.direction === "UP"
-      ? Math.max(0, anchor.anchorPrice)
-      : Math.max(0, anchor.anchorPrice - priceSpan);
-  const priceHigh =
-    anchor.direction === "UP"
-      ? Math.max(0, anchor.anchorPrice + priceSpan)
-      : Math.max(priceLow + safePpu, anchor.anchorPrice);
+  // Enforce strict non-negative price floor (>= 0) without collapsing box to zero
+  let priceLow: number;
+  let priceHigh: number;
+  if (anchor.direction === "UP") {
+    priceLow = Math.max(0, anchor.anchorPrice);
+    priceHigh = Math.max(priceLow + safePpu * 2, anchor.anchorPrice + priceSpan);
+  } else {
+    priceHigh = Math.max(safePpu * 2, anchor.anchorPrice);
+    priceLow = Math.max(0, priceHigh - priceSpan);
+    if (priceHigh - priceLow < safePpu * 2) {
+      priceHigh = priceLow + safePpu * 2;
+    }
+  }
 
   const pBL = worldToScreen(colStart * baseUnit, priceToWorldY(priceLow));
   const pTR = worldToScreen(colEnd * baseUnit, priceToWorldY(priceHigh));
@@ -305,15 +366,28 @@ export function renderTransparentOverlaySheet(params: {
   const rectH = rectBottom - rectTop;
 
   if (rectW < 4 || rectH < 4) return;
-  // Frustum cull if completely outside viewport
+  // Frustum cull only if completely outside the Quadrant I viewport
+  const q1ClipRight = q1ClipLeft + q1ClipWidth;
+  const q1ClipBottom = q1ClipTop + q1ClipHeight;
   if (
     rectRight < q1ClipLeft ||
-    rectLeft > q1ClipLeft + q1ClipWidth ||
+    rectLeft > q1ClipRight ||
     rectBottom < q1ClipTop ||
-    rectTop > q1ClipTop + q1ClipHeight
+    rectTop > q1ClipBottom
   ) {
     return;
   }
+
+  // Proportional alpha tiers scaled cleanly with Opacity slider (15%-60%)
+  const fillAlpha = opacity * 0.20;
+  const frameAlpha = Math.min(0.95, opacity * 1.95);
+  const halfAlpha = Math.min(0.94, opacity * 1.85);
+  const thirdAlpha = Math.min(0.88, opacity * 1.65);
+  const quarterAlpha = Math.min(0.84, opacity * 1.45);
+  const eighthAlpha = Math.min(0.75, opacity * 1.18);
+  const sixteenthAlpha = Math.min(0.58, opacity * 0.85);
+
+  const primaryStroke = isCircle ? "#0E7490" : config.mode === "CUSTOM" ? "#4338CA" : "#0F766E";
 
   ctx.save();
   // Clip strictly to Quadrant I plot region (never bleeds into negative X/Y or rulers)
@@ -322,18 +396,35 @@ export function renderTransparentOverlaySheet(params: {
   ctx.clip();
 
   // 1. Translucent Cellophane / Vellum Sheet Fill
-  ctx.globalAlpha = opacity * 0.24;
-  ctx.fillStyle = isCircle ? "#0E7490" : config.mode === "CUSTOM" ? "#4F46E5" : "#0F766E";
+  ctx.globalAlpha = fillAlpha;
+  ctx.fillStyle = primaryStroke;
   ctx.fillRect(rectLeft, rectTop, rectW, rectH);
 
-  // 2. Outer Sheet Frame
-  ctx.globalAlpha = Math.min(0.85, opacity * 1.45);
-  ctx.strokeStyle = isCircle ? "#0E7490" : config.mode === "CUSTOM" ? "#4338CA" : "#0F766E";
-  ctx.lineWidth = 1.6;
-  ctx.setLineDash([]);
-  ctx.strokeRect(rectLeft, rectTop, rectW, rectH);
+  // 2. Optional 1/16th Fine Subdivisions (when toggled ON and not already in 16ths Custom mode)
+  if (config.showSixteenths && subdivisions !== 16) {
+    ctx.strokeStyle = primaryStroke;
+    ctx.globalAlpha = sixteenthAlpha;
+    ctx.lineWidth = 0.65;
+    ctx.setLineDash([1.5, 3]);
+    ctx.beginPath();
+    for (let i = 1; i < 16; i += 2) {
+      const frac = i / 16;
+      const py = rectBottom - frac * rectH;
+      const px = rectLeft + frac * rectW;
+      ctx.moveTo(rectLeft, py);
+      ctx.lineTo(rectRight, py);
+      ctx.moveTo(px, rectTop);
+      ctx.lineTo(px, rectBottom);
+    }
+    ctx.stroke();
+  }
 
-  // 3. Internal Horizontal Price Divisions (8ths / 12ths / 16ths) + 50% Gravity Line
+  // 3. Internal Horizontal Price Divisions (8ths / 12ths / 16ths) + 50% (1/2) Grand Center
+  const visRightEdge = Math.min(q1ClipRight - 6, rectRight - 4);
+  const visLeftEdge = Math.max(q1ClipLeft + 4, rectLeft + 4);
+  const visTopEdge = Math.max(q1ClipTop + 22, rectTop + 6);
+  const visBottomEdge = Math.min(q1ClipBottom - 10, rectBottom - 8);
+
   for (let i = 1; i < subdivisions; i++) {
     const frac = i / subdivisions;
     const py = rectBottom - frac * rectH;
@@ -345,38 +436,37 @@ export function renderTransparentOverlaySheet(params: {
     ctx.lineTo(rectRight, py);
 
     if (isMid) {
-      ctx.globalAlpha = Math.min(0.85, opacity * 1.5);
-      ctx.strokeStyle = "#B91C1C"; // Classic Gann 50% gravity center
-      ctx.lineWidth = 1.4;
+      ctx.globalAlpha = halfAlpha;
+      ctx.strokeStyle = "#B91C1C"; // Classic Gann 50% Grand Center
+      ctx.lineWidth = 1.6;
       ctx.setLineDash([6, 3]);
     } else if (isQuarter) {
-      ctx.globalAlpha = opacity * 1.15;
-      ctx.strokeStyle = "#0F766E";
-      ctx.lineWidth = 1.05;
+      ctx.globalAlpha = quarterAlpha;
+      ctx.strokeStyle = primaryStroke;
+      ctx.lineWidth = 1.15;
       ctx.setLineDash([4, 3]);
     } else {
-      ctx.globalAlpha = opacity * 0.72;
-      ctx.strokeStyle = "#0F766E";
-      ctx.lineWidth = 0.75;
+      ctx.globalAlpha = eighthAlpha;
+      ctx.strokeStyle = primaryStroke;
+      ctx.lineWidth = 0.85;
       ctx.setLineDash([2, 3]);
     }
     ctx.stroke();
+
+    // Crisp horizontal edge labels (visible when box is tall enough)
+    if (py >= q1ClipTop + 18 && py <= q1ClipBottom - 10 && rectH >= 90) {
+      if (isMid) {
+        drawEdgeLabel(ctx, "1/2 (50%)", visRightEdge, py, "#B91C1C", opacity, "right");
+      } else if (isQuarter && rectH >= 140) {
+        const qNum = Math.round((i * 4) / subdivisions);
+        drawEdgeLabel(ctx, `${qNum}/4`, visRightEdge, py, primaryStroke, opacity, "right");
+      } else if (subdivisions === 8 && rectH >= 240) {
+        drawEdgeLabel(ctx, `${i}/8`, visRightEdge, py, primaryStroke, opacity, "right");
+      }
+    }
   }
 
-  // 3b. Rule of Thirds (1/3 & 2/3 Horizontal Harmonic Lines)
-  ctx.setLineDash([5, 4]);
-  ctx.strokeStyle = "#D97706";
-  ctx.lineWidth = 1.0;
-  ctx.globalAlpha = opacity * 1.05;
-  for (const thirdFrac of [1 / 3, 2 / 3]) {
-    const py = rectBottom - thirdFrac * rectH;
-    ctx.beginPath();
-    ctx.moveTo(rectLeft, py);
-    ctx.lineTo(rectRight, py);
-    ctx.stroke();
-  }
-
-  // 4. Internal Vertical Time-Cycle Divisions
+  // 4. Internal Vertical Time-Cycle Divisions (8ths / 12ths / 16ths) + 50% (1/2) Vertical Center
   for (let i = 1; i < subdivisions; i++) {
     const frac = i / subdivisions;
     const px = rectLeft + frac * rectW;
@@ -388,32 +478,71 @@ export function renderTransparentOverlaySheet(params: {
     ctx.lineTo(px, rectBottom);
 
     if (isMid) {
-      ctx.globalAlpha = Math.min(0.82, opacity * 1.4);
+      ctx.globalAlpha = halfAlpha;
       ctx.strokeStyle = "#B91C1C";
-      ctx.lineWidth = 1.3;
+      ctx.lineWidth = 1.5;
       ctx.setLineDash([6, 3]);
     } else if (isQuarter) {
-      ctx.globalAlpha = opacity * 1.1;
-      ctx.strokeStyle = "#0F766E";
-      ctx.lineWidth = 1.0;
+      ctx.globalAlpha = quarterAlpha;
+      ctx.strokeStyle = primaryStroke;
+      ctx.lineWidth = 1.1;
       ctx.setLineDash([4, 3]);
     } else {
-      ctx.globalAlpha = opacity * 0.68;
-      ctx.strokeStyle = "#0F766E";
-      ctx.lineWidth = 0.75;
+      ctx.globalAlpha = eighthAlpha;
+      ctx.strokeStyle = primaryStroke;
+      ctx.lineWidth = 0.85;
       ctx.setLineDash([2, 3]);
     }
     ctx.stroke();
+
+    if (px >= q1ClipLeft + 24 && px <= q1ClipRight - 24 && rectW >= 120) {
+      if (isMid) {
+        drawEdgeLabel(ctx, "1/2 T", px, visBottomEdge, "#B91C1C", opacity, "center");
+      } else if (isQuarter && rectW >= 220) {
+        const qNum = Math.round((i * 4) / subdivisions);
+        drawEdgeLabel(ctx, `${qNum}/4 T`, px, visBottomEdge, primaryStroke, opacity, "center");
+      }
+    }
   }
 
-  // 5. Internal Geometric Diagonals / Circle of 360 / Custom Selectable Rays
+  // 5. Rule of Thirds (1/3 & 2/3 — BOTH Horizontal Price & Vertical Time) in Distinct Amber Accent
+  ctx.setLineDash([6, 4]);
+  ctx.strokeStyle = "#D97706";
+  ctx.lineWidth = 1.25;
+  ctx.globalAlpha = thirdAlpha;
+  for (const [thirdFrac, lbl] of [
+    [1 / 3, "1/3"],
+    [2 / 3, "2/3"],
+  ] as const) {
+    // Horizontal Third (Price)
+    const py = rectBottom - thirdFrac * rectH;
+    ctx.beginPath();
+    ctx.moveTo(rectLeft, py);
+    ctx.lineTo(rectRight, py);
+    ctx.stroke();
+    if (py >= q1ClipTop + 18 && py <= q1ClipBottom - 10 && rectH >= 90) {
+      drawEdgeLabel(ctx, lbl, visLeftEdge, py, "#D97706", opacity, "left");
+    }
+
+    // Vertical Third (Time)
+    const px = rectLeft + thirdFrac * rectW;
+    ctx.beginPath();
+    ctx.moveTo(px, rectTop);
+    ctx.lineTo(px, rectBottom);
+    ctx.stroke();
+    if (px >= q1ClipLeft + 24 && px <= q1ClipRight - 24 && rectW >= 120) {
+      drawEdgeLabel(ctx, `${lbl} T`, px, visTopEdge + 12, "#D97706", opacity, "center");
+    }
+  }
+
+  // 6. Internal Geometric Diagonals (1x1, 2x1, 1x2, 4x1, 1x4) / Circle of 360 / Custom Selectable Rays
   ctx.save();
   ctx.beginPath();
   ctx.rect(rectLeft, rectTop, rectW, rectH);
   ctx.clip();
 
   if (config.mode === "GENERAL" && isCircle) {
-    // Inscribed Circle of 360° + 50% Inner Ring + 30°/45° Radial Spokes
+    // Inscribed Circle of 360° + 50% Inner Ring + Diamond + 30°/45° Radial Spokes
     const cx = rectLeft + rectW / 2;
     const cy = rectTop + rectH / 2;
     const rx = rectW / 2;
@@ -421,15 +550,15 @@ export function renderTransparentOverlaySheet(params: {
 
     ctx.setLineDash([]);
     ctx.strokeStyle = "#0E7490";
-    ctx.globalAlpha = Math.min(0.85, opacity * 1.45);
-    ctx.lineWidth = 1.5;
+    ctx.globalAlpha = frameAlpha;
+    ctx.lineWidth = 1.65;
     ctx.beginPath();
     ctx.ellipse(cx, cy, rx, ry, 0, 0, Math.PI * 2);
     ctx.stroke();
 
     // Inner 50% Concentric Harmonic Circle
-    ctx.globalAlpha = opacity * 1.0;
-    ctx.lineWidth = 1.0;
+    ctx.globalAlpha = quarterAlpha;
+    ctx.lineWidth = 1.1;
     ctx.setLineDash([4, 3]);
     ctx.beginPath();
     ctx.ellipse(cx, cy, rx * 0.5, ry * 0.5, 0, 0, Math.PI * 2);
@@ -437,9 +566,9 @@ export function renderTransparentOverlaySheet(params: {
 
     // Inscribed Diamond (45° cardinal tangent points)
     ctx.setLineDash([]);
-    ctx.globalAlpha = opacity * 1.05;
+    ctx.globalAlpha = quarterAlpha;
     ctx.strokeStyle = "#B45309";
-    ctx.lineWidth = 1.1;
+    ctx.lineWidth = 1.2;
     ctx.beginPath();
     ctx.moveTo(cx, rectTop);
     ctx.lineTo(rectRight, cy);
@@ -448,11 +577,11 @@ export function renderTransparentOverlaySheet(params: {
     ctx.closePath();
     ctx.stroke();
 
-    // Radial spokes at 30°, 45°, 60°, 90°, 120°, 135°, 150°...
+    // Radial spokes every 30° & 45°
     const degList = [0, 30, 45, 60, 90, 120, 135, 150, 180, 210, 225, 240, 270, 300, 315, 330];
     ctx.strokeStyle = "#0E7490";
-    ctx.globalAlpha = opacity * 0.85;
-    ctx.lineWidth = 0.9;
+    ctx.globalAlpha = eighthAlpha;
+    ctx.lineWidth = 0.95;
     for (const deg of degList) {
       const rad = (deg * Math.PI) / 180;
       ctx.beginPath();
@@ -461,15 +590,18 @@ export function renderTransparentOverlaySheet(params: {
       ctx.stroke();
     }
   } else if (config.mode === "GENERAL") {
-    // Classical Square of 52 / 90 / 144: Cross 1x1 diagonals + 2x1 / 1x2 fan + inscribed diamond
+    // Classical Square of 52 / 90 / 144: 1×1 cross, 2×1 & 1×2 fan, 4×1 & 1×4 fan, inscribed diamond
     const cx = rectLeft + rectW / 2;
     const cy = rectTop + rectH / 2;
+    const qx = rectLeft + rectW * 0.25;
+    const qyUp = rectBottom - rectH * 0.25;
+    const qyDn = rectTop + rectH * 0.25;
 
-    // Main 1×1 Cross Diagonals
+    // 1×1 Cross Diagonals
     ctx.setLineDash([]);
-    ctx.globalAlpha = Math.min(0.85, opacity * 1.45);
+    ctx.globalAlpha = frameAlpha;
     ctx.strokeStyle = "#0F766E";
-    ctx.lineWidth = 1.45;
+    ctx.lineWidth = 1.65;
     ctx.beginPath();
     ctx.moveTo(rectLeft, rectBottom);
     ctx.lineTo(rectRight, rectTop);
@@ -477,29 +609,43 @@ export function renderTransparentOverlaySheet(params: {
     ctx.lineTo(rectRight, rectBottom);
     ctx.stroke();
 
-    // Secondary 2×1 & 1×2 Fan Rays from origin corner
-    ctx.globalAlpha = opacity * 1.0;
+    // 2×1 & 1×2 Fan Rays (Blue)
+    ctx.globalAlpha = quarterAlpha;
     ctx.strokeStyle = "#1D4ED8";
-    ctx.lineWidth = 1.05;
-    ctx.setLineDash([4, 3]);
+    ctx.lineWidth = 1.15;
+    ctx.setLineDash([5, 3]);
     ctx.beginPath();
-    // Ascending 2×1 and 1×2 from bottom-left
     ctx.moveTo(rectLeft, rectBottom);
     ctx.lineTo(cx, rectTop);
     ctx.moveTo(rectLeft, rectBottom);
     ctx.lineTo(rectRight, cy);
-    // Descending 2×1 and 1×2 from top-left
     ctx.moveTo(rectLeft, rectTop);
     ctx.lineTo(cx, rectBottom);
     ctx.moveTo(rectLeft, rectTop);
     ctx.lineTo(rectRight, cy);
     ctx.stroke();
 
+    // 4×1 & 1×4 Fan Rays (Violet)
+    ctx.globalAlpha = eighthAlpha;
+    ctx.strokeStyle = "#7C3AED";
+    ctx.lineWidth = 1.0;
+    ctx.setLineDash([2, 3]);
+    ctx.beginPath();
+    ctx.moveTo(rectLeft, rectBottom);
+    ctx.lineTo(qx, rectTop);
+    ctx.moveTo(rectLeft, rectBottom);
+    ctx.lineTo(rectRight, qyUp);
+    ctx.moveTo(rectLeft, rectTop);
+    ctx.lineTo(qx, rectBottom);
+    ctx.moveTo(rectLeft, rectTop);
+    ctx.lineTo(rectRight, qyDn);
+    ctx.stroke();
+
     // Inscribed Harmonic Diamond
     ctx.setLineDash([]);
-    ctx.globalAlpha = opacity * 1.0;
+    ctx.globalAlpha = quarterAlpha;
     ctx.strokeStyle = "#B45309";
-    ctx.lineWidth = 1.1;
+    ctx.lineWidth = 1.15;
     ctx.beginPath();
     ctx.moveTo(cx, rectTop);
     ctx.lineTo(rectRight, cy);
@@ -517,15 +663,14 @@ export function renderTransparentOverlaySheet(params: {
     ctx.setLineDash([]);
     for (const rayKey of config.customRays || []) {
       const spec = parseRatioSpec(rayKey);
-      const slopePricePerCol = (spec.priceMult / spec.timeMult) * safePpu * sign;
-      // Project across the sheet's full time span (clipped cleanly by sheet rect + price >= 0)
+      const slopePricePerCol = (spec.priceMult / spec.timeMult) * safePpu * mult * sign;
       const endCol = colEnd;
       const rawEndPrice = startPrice + slopePricePerCol * (endCol - startCol);
       const endPt = worldToScreen(endCol * baseUnit, priceToWorldY(rawEndPrice));
 
       ctx.strokeStyle = getAngleColor(spec.key);
-      ctx.globalAlpha = Math.min(0.88, opacity * 1.45);
-      ctx.lineWidth = spec.key === "1*1" ? 1.6 : 1.15;
+      ctx.globalAlpha = frameAlpha;
+      ctx.lineWidth = spec.key === "1*1" ? 1.7 : 1.25;
       ctx.beginPath();
       ctx.moveTo(startPt.x, startPt.y);
       ctx.lineTo(endPt.x, endPt.y);
@@ -534,28 +679,22 @@ export function renderTransparentOverlaySheet(params: {
   }
   ctx.restore();
 
-  // 6. Compact Non-Obstructive Corner Title Pill inside top-left of sheet
-  const pillLabel = `${sheetTitle} · ${Math.round(opacity * 100)}% · ${anchor.anchorLabel}`;
+  // 7. Outer Sheet Frame (drawn crisp on top of internal lines)
+  ctx.globalAlpha = frameAlpha;
+  ctx.strokeStyle = primaryStroke;
+  ctx.lineWidth = 1.8;
   ctx.setLineDash([]);
-  ctx.globalAlpha = Math.min(0.95, opacity + 0.35);
-  ctx.font = "bold 9px 'Courier New', Courier, monospace";
-  const tw = ctx.measureText(pillLabel).width + 10;
-  const px = Math.max(q1ClipLeft + 4, rectLeft + 4);
-  const py = Math.max(q1ClipTop + 4, rectTop + 4);
+  ctx.strokeRect(rectLeft, rectTop, rectW, rectH);
 
-  ctx.fillStyle = "rgba(250, 249, 245, 0.90)";
-  ctx.strokeStyle = isCircle ? "#0E7490" : config.mode === "CUSTOM" ? "#4338CA" : "#0F766E";
-  ctx.lineWidth = 1;
-  ctx.beginPath();
-  if (ctx.roundRect) ctx.roundRect(px, py, tw, 15, 3);
-  else ctx.rect(px, py, tw, 15);
-  ctx.fill();
-  ctx.stroke();
+  // 8. Corner Header Pill + Dimension Badge (always pinned inside visible region of sheet)
+  const multTag = mult !== 1 ? ` ×${mult}` : "";
+  const pillLabel = `${sheetTitle}${multTag} | ΔP ₹${Math.round(priceHigh - priceLow).toLocaleString("en-IN")} × ${timeCols}T | ${Math.round(opacity * 100)}% · ${anchor.anchorLabel}`;
+  drawEdgeLabel(ctx, pillLabel, visLeftEdge, Math.max(q1ClipTop + 10, rectTop + 10), primaryStroke, opacity, "left");
 
-  ctx.fillStyle = isCircle ? "#0E7490" : config.mode === "CUSTOM" ? "#4338CA" : "#0F766E";
-  ctx.textAlign = "left";
-  ctx.textBaseline = "middle";
-  ctx.fillText(pillLabel, px + 5, py + 7.5);
+  // Top-Right Unit Badge (e.g., "144", "90", "52", "360")
+  if (rectRight >= q1ClipLeft + 40 && rectRight <= q1ClipRight + 4 && rectTop >= q1ClipTop && rectTop <= q1ClipBottom - 16) {
+    drawEdgeLabel(ctx, unitBadge, Math.min(q1ClipRight - 4, rectRight - 4), Math.max(q1ClipTop + 10, rectTop + 10), primaryStroke, opacity, "right");
+  }
 
   ctx.restore();
 }

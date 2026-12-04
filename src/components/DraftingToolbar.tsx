@@ -15,6 +15,7 @@ import {
   computeImportantDateMarkers,
 } from "../modules/time-cycles";
 import {
+  OVERLAY_PRICE_MULTIPLIERS,
   GENERAL_SHEET_SPECS,
   GeneralSheetType,
   OVERLAY_RAY_OPTIONS,
@@ -99,6 +100,7 @@ export const DraftingToolbar: React.FC<DraftingToolbarProps> = ({
   const deleteCustomOverlayPreset = useGridState((s) => s.deleteCustomOverlayPreset);
 
   const [presetNameInput, setPresetNameInput] = useState("");
+  const [customMultInput, setCustomMultInput] = useState("");
 
   const [isSeedModalOpen, setIsSeedModalOpen] = useState(false);
   const [pinDateInput, setPinDateInput] = useState("");
@@ -890,6 +892,100 @@ export const DraftingToolbar: React.FC<DraftingToolbarProps> = ({
                       {Math.round(transparentOverlay.opacity * 100)}%
                     </span>
                   </div>
+
+                  {/* Price-Unit Multiplier Selector (0.1x .. 10x + Custom) */}
+                  <div style={{ display: "flex", flexDirection: "column", gap: "3px" }}>
+                    <div
+                      style={{
+                        display: "flex",
+                        justifyContent: "space-between",
+                        alignItems: "center",
+                        fontSize: "8.5px",
+                        color: "#37474F",
+                      }}
+                    >
+                      <span style={{ fontWeight: "bold" }}>Price-Unit Multiplier:</span>
+                      <span style={{ fontWeight: "bold", color: "#0F766E" }}>
+                        ×{transparentOverlay.priceMultiplier}
+                      </span>
+                    </div>
+                    <div style={{ display: "flex", flexWrap: "wrap", gap: "3px", alignItems: "center" }}>
+                      {OVERLAY_PRICE_MULTIPLIERS.map((m) => {
+                        const isActive = Math.abs(transparentOverlay.priceMultiplier - m) < 0.0001;
+                        return (
+                          <button
+                            key={m}
+                            onClick={() => updateTransparentOverlay({ priceMultiplier: m })}
+                            style={{
+                              ...buttonStyle,
+                              padding: "2px 5px",
+                              fontSize: "8.5px",
+                              backgroundColor: isActive ? "#0F766E" : "#FFFFFF",
+                              color: isActive ? "#FFFFFF" : "#1E2A24",
+                              borderColor: isActive ? "#0F766E" : "rgba(15, 118, 110, 0.35)",
+                              fontWeight: isActive ? "bold" : "normal",
+                            }}
+                          >
+                            {m}x
+                          </button>
+                        );
+                      })}
+                      <input
+                        type="number"
+                        step="any"
+                        min={0.01}
+                        placeholder="Custom"
+                        value={customMultInput}
+                        onChange={(e) => setCustomMultInput(e.target.value)}
+                        onKeyDown={(e) => {
+                          if (e.key === "Enter") {
+                            const v = parseFloat(customMultInput);
+                            if (Number.isFinite(v) && v > 0) {
+                              updateTransparentOverlay({ priceMultiplier: v });
+                              setCustomMultInput("");
+                            }
+                          }
+                        }}
+                        onBlur={() => {
+                          const v = parseFloat(customMultInput);
+                          if (Number.isFinite(v) && v > 0) {
+                            updateTransparentOverlay({ priceMultiplier: v });
+                            setCustomMultInput("");
+                          }
+                        }}
+                        style={{
+                          width: "50px",
+                          padding: "1px 4px",
+                          fontSize: "8.5px",
+                          fontFamily: "'Courier New', Courier, monospace",
+                          border: "1px solid rgba(15, 118, 110, 0.45)",
+                          borderRadius: "3px",
+                        }}
+                        title="Type custom multiplier (e.g. 0.5, 1.5, 3) and press Enter"
+                      />
+                    </div>
+                  </div>
+
+                  {/* Optional 1/16th Fine Subdivisions Toggle */}
+                  <button
+                    onClick={() =>
+                      updateTransparentOverlay({ showSixteenths: !transparentOverlay.showSixteenths })
+                    }
+                    style={{
+                      ...buttonStyle,
+                      width: "100%",
+                      justifyContent: "space-between",
+                      padding: "3px 6px",
+                      fontSize: "8.5px",
+                      backgroundColor: transparentOverlay.showSixteenths ? "#CCFBF1" : "#FFFFFF",
+                      borderColor: transparentOverlay.showSixteenths ? "#0F766E" : "rgba(74, 120, 102, 0.30)",
+                      color: transparentOverlay.showSixteenths ? "#0F766E" : "#555",
+                      fontWeight: transparentOverlay.showSixteenths ? "bold" : "normal",
+                    }}
+                  >
+                    <span>1/16th Fine Subdivisions (with 1/8 + 1/3)</span>
+                    <span>{transparentOverlay.showSixteenths ? "✓ ON" : "OFF"}</span>
+                  </button>
 
                   {/* Anchor Seed Selector */}
                   <div style={{ display: "grid", gridTemplateColumns: "repeat(3, 1fr)", gap: "3px" }}>

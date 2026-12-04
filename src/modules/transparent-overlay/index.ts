@@ -1,4 +1,5 @@
 export {
+  OVERLAY_PRICE_MULTIPLIERS,
   GENERAL_SHEET_SPECS,
   OVERLAY_RAY_OPTIONS,
   DEFAULT_TRANSPARENT_OVERLAY_CONFIG,
@@ -6,6 +7,7 @@ export {
   loadSavedOverlayPresets,
   persistOverlayPresets,
   clampOverlayOpacity,
+  clampPriceMultiplier,
   resolveOverlayAnchor,
   renderTransparentOverlaySheet,
 } from "./TransparentOverlayEngine";
