@@ -92,6 +92,10 @@ export const DraftingToolbar: React.FC<DraftingToolbarProps> = ({
   const customPinnedDates = useGridState((s) => s.customPinnedDates);
   const addCustomPinnedDate = useGridState((s) => s.addCustomPinnedDate);
   const deleteCustomPinnedDate = useGridState((s) => s.deleteCustomPinnedDate);
+  const addCustomPinnedDatesBatch = useGridState((s) => s.addCustomPinnedDatesBatch);
+  const clearCustomPinnedDates = useGridState((s) => s.clearCustomPinnedDates);
+  const isCustomDatePickMode = useGridState((s) => s.isCustomDatePickMode);
+  const setCustomDatePickMode = useGridState((s) => s.setCustomDatePickMode);
   const timePerUnit = useGridState((s) => s.timePerUnit);
   const transparentOverlay = useGridState((s) => s.transparentOverlay);
   const updateTransparentOverlay = useGridState((s) => s.updateTransparentOverlay);
@@ -99,6 +103,8 @@ export const DraftingToolbar: React.FC<DraftingToolbarProps> = ({
   const [isSeedModalOpen, setIsSeedModalOpen] = useState(false);
   const [pinDateInput, setPinDateInput] = useState("");
   const [pinLabelInput, setPinLabelInput] = useState("");
+  const [customDateMode, setCustomDateMode] = useState<"MANUAL" | "FROM_GRAPH">("MANUAL");
+  const [multiDateLines, setMultiDateLines] = useState("");
   const [lowestDateInput, setLowestDateInput] = useState("");
   const [lowestPriceInput, setLowestPriceInput] = useState("");
   const [highestDateInput, setHighestDateInput] = useState("");
@@ -1550,110 +1556,304 @@ export const DraftingToolbar: React.FC<DraftingToolbarProps> = ({
                 </div>
               </div>
 
-              {/* Inline Custom Pinned Date Input */}
-              <div style={{ display: "flex", gap: "4px", marginTop: "2px" }}>
-                <input
-                  type="text"
-                  placeholder="YYYY-MM-DD"
-                  value={pinDateInput}
-                  onChange={(e) => setPinDateInput(e.target.value)}
-                  onKeyDown={(e) => {
-                    if (e.key === "Enter" && pinDateInput.trim()) {
-                      addCustomPinnedDate(pinDateInput.trim(), pinLabelInput.trim() || "Pin");
-                      setPinDateInput("");
-                      setPinLabelInput("");
-                    }
-                  }}
+              {/* Two-Mode Custom Date Insertion Control (Manual Entry | From Graph 1M -> 1W -> 1D) */}
+              <div
+                style={{
+                  marginTop: "3px",
+                  paddingTop: "5px",
+                  borderTop: "1px solid rgba(190, 24, 93, 0.25)",
+                  display: "flex",
+                  flexDirection: "column",
+                  gap: "5px",
+                }}
+              >
+                <div
                   style={{
-                    width: "96px",
-                    padding: "3px 5px",
-                    fontSize: "9.5px",
-                    fontFamily: "'Courier New', Courier, monospace",
-                    border: "1px solid rgba(13, 148, 136, 0.55)",
-                    borderRadius: "3px",
-                  }}
-                />
-                <input
-                  type="text"
-                  placeholder="Label (opt)"
-                  value={pinLabelInput}
-                  onChange={(e) => setPinLabelInput(e.target.value)}
-                  onKeyDown={(e) => {
-                    if (e.key === "Enter" && pinDateInput.trim()) {
-                      addCustomPinnedDate(pinDateInput.trim(), pinLabelInput.trim() || "Pin");
-                      setPinDateInput("");
-                      setPinLabelInput("");
-                    }
-                  }}
-                  style={{
-                    flex: 1,
-                    padding: "3px 5px",
-                    fontSize: "9.5px",
-                    fontFamily: "'Courier New', Courier, monospace",
-                    border: "1px solid rgba(13, 148, 136, 0.45)",
-                    borderRadius: "3px",
-                  }}
-                />
-                <button
-                  onClick={() => {
-                    if (pinDateInput.trim()) {
-                      addCustomPinnedDate(pinDateInput.trim(), pinLabelInput.trim() || "Pin");
-                      setPinDateInput("");
-                      setPinLabelInput("");
-                    }
-                  }}
-                  style={{
-                    ...buttonStyle,
-                    padding: "3px 7px",
-                    fontSize: "9px",
+                    display: "flex",
+                    justifyContent: "space-between",
+                    alignItems: "center",
+                    fontSize: "8.5px",
                     fontWeight: "bold",
-                    backgroundColor: "#CCFBF1",
-                    borderColor: "#0D9488",
-                    color: "#0F766E",
+                    color: "#BE185D",
                   }}
                 >
-                  Pin
-                </button>
-              </div>
-
-              {customPinnedDates.length > 0 && (
-                <div style={{ display: "flex", flexWrap: "wrap", gap: "4px", marginTop: "2px" }}>
-                  {customPinnedDates.map((pin) => (
-                    <span
-                      key={pin.id}
+                  <span>CUSTOM PINNED DATES ({customPinnedDates.length})</span>
+                  {customPinnedDates.length > 0 && (
+                    <button
+                      onClick={() => clearCustomPinnedDates()}
                       style={{
-                        display: "inline-flex",
-                        alignItems: "center",
-                        gap: "4px",
-                        padding: "2px 6px",
-                        borderRadius: "10px",
-                        backgroundColor: "rgba(13, 148, 136, 0.14)",
-                        border: "1px solid #0D9488",
-                        color: "#0F766E",
+                        background: "none",
+                        border: "none",
+                        color: "#B91C1C",
+                        cursor: "pointer",
                         fontSize: "8.5px",
                         fontWeight: "bold",
+                        fontFamily: "'Courier New', Courier, monospace",
+                        padding: 0,
+                      }}
+                      title="Remove all custom pinned dates"
+                    >
+                      Clear All
+                    </button>
+                  )}
+                </div>
+
+                {/* Mode Switch: Manual Entry vs From Graph (1M -> 1W -> 1D) */}
+                <div style={{ display: "flex", gap: "4px" }}>
+                  <button
+                    onClick={() => {
+                      setCustomDateMode("MANUAL");
+                      if (isCustomDatePickMode) setCustomDatePickMode(false);
+                    }}
+                    style={{
+                      ...buttonStyle,
+                      flex: 1,
+                      justifyContent: "center",
+                      padding: "3px 5px",
+                      fontSize: "8.5px",
+                      backgroundColor: customDateMode === "MANUAL" ? "#FFF1F2" : "#FFFFFF",
+                      borderColor: customDateMode === "MANUAL" ? "#BE185D" : "rgba(74, 120, 102, 0.30)",
+                      color: customDateMode === "MANUAL" ? "#9F1239" : "#555",
+                      fontWeight: customDateMode === "MANUAL" ? "bold" : "normal",
+                    }}
+                  >
+                    Manual Entry
+                  </button>
+                  <button
+                    onClick={() => setCustomDateMode("FROM_GRAPH")}
+                    style={{
+                      ...buttonStyle,
+                      flex: 1,
+                      justifyContent: "center",
+                      padding: "3px 5px",
+                      fontSize: "8.5px",
+                      backgroundColor: customDateMode === "FROM_GRAPH" ? "#FFF1F2" : "#FFFFFF",
+                      borderColor: customDateMode === "FROM_GRAPH" ? "#BE185D" : "rgba(74, 120, 102, 0.30)",
+                      color: customDateMode === "FROM_GRAPH" ? "#9F1239" : "#555",
+                      fontWeight: customDateMode === "FROM_GRAPH" ? "bold" : "normal",
+                    }}
+                  >
+                    From Graph (1M-&gt;1W-&gt;1D)
+                  </button>
+                </div>
+
+                {customDateMode === "MANUAL" ? (
+                  <div style={{ display: "flex", flexDirection: "column", gap: "4px" }}>
+                    {/* Single Date Entry */}
+                    <div style={{ display: "flex", gap: "4px" }}>
+                      <input
+                        type="text"
+                        placeholder="YYYY-MM-DD"
+                        value={pinDateInput}
+                        onChange={(e) => setPinDateInput(e.target.value)}
+                        onKeyDown={(e) => {
+                          if (e.key === "Enter" && pinDateInput.trim()) {
+                            addCustomPinnedDate(pinDateInput.trim(), pinLabelInput.trim() || "Pin");
+                            setPinDateInput("");
+                            setPinLabelInput("");
+                          }
+                        }}
+                        style={{
+                          width: "96px",
+                          padding: "3px 5px",
+                          fontSize: "9px",
+                          fontFamily: "'Courier New', Courier, monospace",
+                          border: "1px solid rgba(190, 24, 93, 0.45)",
+                          borderRadius: "3px",
+                        }}
+                      />
+                      <input
+                        type="text"
+                        placeholder="Label (opt)"
+                        value={pinLabelInput}
+                        onChange={(e) => setPinLabelInput(e.target.value)}
+                        onKeyDown={(e) => {
+                          if (e.key === "Enter" && pinDateInput.trim()) {
+                            addCustomPinnedDate(pinDateInput.trim(), pinLabelInput.trim() || "Pin");
+                            setPinDateInput("");
+                            setPinLabelInput("");
+                          }
+                        }}
+                        style={{
+                          flex: 1,
+                          padding: "3px 5px",
+                          fontSize: "9px",
+                          fontFamily: "'Courier New', Courier, monospace",
+                          border: "1px solid rgba(190, 24, 93, 0.35)",
+                          borderRadius: "3px",
+                        }}
+                      />
+                      <button
+                        onClick={() => {
+                          if (pinDateInput.trim()) {
+                            addCustomPinnedDate(pinDateInput.trim(), pinLabelInput.trim() || "Pin");
+                            setPinDateInput("");
+                            setPinLabelInput("");
+                          }
+                        }}
+                        style={{
+                          ...buttonStyle,
+                          padding: "3px 7px",
+                          fontSize: "9px",
+                          fontWeight: "bold",
+                          backgroundColor: "#FFF1F2",
+                          borderColor: "#BE185D",
+                          color: "#9F1239",
+                        }}
+                      >
+                        + Pin
+                      </button>
+                    </div>
+
+                    {/* Dedicated Multi-Date Column (one date per row/line, no comma splitting) */}
+                    <div style={{ display: "flex", gap: "4px", alignItems: "stretch" }}>
+                      <textarea
+                        rows={3}
+                        placeholder={"Multi-Date Column (1 per line)\n2025-03-21\n2025-06-22 Peak\n2025-09-23"}
+                        value={multiDateLines}
+                        onChange={(e) => setMultiDateLines(e.target.value)}
+                        style={{
+                          flex: 1,
+                          padding: "4px 5px",
+                          fontSize: "8.5px",
+                          fontFamily: "'Courier New', Courier, monospace",
+                          border: "1px solid rgba(190, 24, 93, 0.40)",
+                          borderRadius: "3px",
+                          resize: "vertical",
+                          lineHeight: 1.35,
+                        }}
+                      />
+                      <button
+                        onClick={() => {
+                          const rows = multiDateLines
+                            .split(/\r?\n/)
+                            .map((line) => line.trim())
+                            .filter(Boolean)
+                            .map((line) => {
+                              const parts = line.split(/\s+/);
+                              const dateToken = parts[0];
+                              const lbl = parts.slice(1).join(" ").trim() || "Pin";
+                              return { date: dateToken, label: lbl };
+                            });
+                          if (rows.length > 0) {
+                            addCustomPinnedDatesBatch(rows);
+                            setMultiDateLines("");
+                          }
+                        }}
+                        style={{
+                          ...buttonStyle,
+                          padding: "4px 7px",
+                          fontSize: "8.5px",
+                          fontWeight: "bold",
+                          backgroundColor: "#BE185D",
+                          borderColor: "#BE185D",
+                          color: "#FFFFFF",
+                          whiteSpace: "nowrap",
+                        }}
+                        title="Add every line in the multi-date column (one date per row, no commas needed)"
+                      >
+                        + Add
+                        <br />
+                        Lines
+                      </button>
+                    </div>
+                  </div>
+                ) : (
+                  /* Mode 2: From Graph (1M -> 1W -> 1D) Click-to-Capture */
+                  <div style={{ display: "flex", flexDirection: "column", gap: "4px" }}>
+                    <div style={{ display: "flex", alignItems: "center", gap: "4px" }}>
+                      <span style={{ fontSize: "8.5px", color: "#546E7A", fontWeight: "bold" }}>Step:</span>
+                      {(["1M", "1W", "1D"] as const).map((tf) => {
+                        const activeTf = (timePerUnit || "1D").toUpperCase() === tf;
+                        return (
+                          <button
+                            key={`pick-tf-${tf}`}
+                            onClick={() => DataDisplayCoordinator.setTimeframe(tf)}
+                            style={{
+                              ...buttonStyle,
+                              flex: 1,
+                              justifyContent: "center",
+                              padding: "2px 4px",
+                              fontSize: "8.5px",
+                              backgroundColor: activeTf ? "#BE185D" : "#FFFFFF",
+                              borderColor: activeTf ? "#BE185D" : "rgba(190, 24, 93, 0.35)",
+                              color: activeTf ? "#FFFFFF" : "#881337",
+                              fontWeight: activeTf ? "bold" : "normal",
+                            }}
+                          >
+                            {tf}
+                          </button>
+                        );
+                      })}
+                    </div>
+                    <button
+                      onClick={() => {
+                        const next = !isCustomDatePickMode;
+                        setCustomDatePickMode(next);
+                        if (next) setOpenMenu("NONE");
+                      }}
+                      style={{
+                        ...buttonStyle,
+                        width: "100%",
+                        justifyContent: "center",
+                        padding: "5px 8px",
+                        fontSize: "9px",
+                        fontWeight: "bold",
+                        backgroundColor: isCustomDatePickMode ? "#BE185D" : "#FFF1F2",
+                        borderColor: "#BE185D",
+                        color: isCustomDatePickMode ? "#FFFFFF" : "#9F1239",
                       }}
                     >
-                      {pin.date} ({pin.label})
-                      <button
-                        onClick={() => deleteCustomPinnedDate(pin.id)}
+                      {isCustomDatePickMode
+                        ? "Pick Mode ACTIVE (Click Chart / Esc to Stop)"
+                        : "Arm Click-to-Capture Date on Chart"}
+                    </button>
+                    <span style={{ fontSize: "8px", color: "#64748B", lineHeight: 1.3 }}>
+                      Drill 1M -&gt; 1W -&gt; 1D, then click any 1D candle to pin its exact date (leaves manual seeds untouched).
+                    </span>
+                  </div>
+                )}
+
+                {/* Removable Rose Pinned Date Chips */}
+                {customPinnedDates.length > 0 && (
+                  <div style={{ display: "flex", flexWrap: "wrap", gap: "4px", marginTop: "2px", maxHeight: "76px", overflowY: "auto" }}>
+                    {customPinnedDates.map((pin) => (
+                      <span
+                        key={pin.id}
                         style={{
-                          background: "none",
-                          border: "none",
-                          color: "#B91C1C",
-                          cursor: "pointer",
-                          fontSize: "9px",
-                          padding: 0,
+                          display: "inline-flex",
+                          alignItems: "center",
+                          gap: "4px",
+                          padding: "2px 6px",
+                          borderRadius: "10px",
+                          backgroundColor: "rgba(190, 24, 93, 0.12)",
+                          border: "1px solid #BE185D",
+                          color: "#9F1239",
+                          fontSize: "8.5px",
                           fontWeight: "bold",
                         }}
-                        title="Remove pinned date"
                       >
-                        ✕
-                      </button>
-                    </span>
-                  ))}
-                </div>
-              )}
+                        {pin.date} ({pin.label})
+                        <button
+                          onClick={() => deleteCustomPinnedDate(pin.id)}
+                          style={{
+                            background: "none",
+                            border: "none",
+                            color: "#9F1239",
+                            cursor: "pointer",
+                            fontSize: "9px",
+                            padding: 0,
+                            fontWeight: "bold",
+                          }}
+                          title="Remove pinned date"
+                        >
+                          x
+                        </button>
+                      </span>
+                    ))}
+                  </div>
+                )}
+              </div>
             </div>
           )}
         </div>

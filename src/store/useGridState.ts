@@ -16,6 +16,8 @@ import {
   ImportantDateCategory,
   ShortTermRangeId,
   CustomPinnedDate,
+  parseISODateUTC,
+  formatISODateUTC,
 } from "../modules/time-cycles";
 import {
   TransparentOverlayConfig,
@@ -247,6 +249,7 @@ export interface GridState {
   importantDateToggles: Record<ImportantDateCategory, boolean>;
   shortTermRanges: Record<ShortTermRangeId, boolean>;
   customPinnedDates: CustomPinnedDate[];
+  isCustomDatePickMode: boolean;
 
   // Transparent Overlay Sheet State (General Sq52/90/144/Circle360 + Custom User-Defined)
   transparentOverlay: TransparentOverlayConfig;
@@ -263,6 +266,9 @@ export interface GridState {
   toggleImportantDateCategory: (cat: ImportantDateCategory) => void;
   toggleShortTermRange: (id: ShortTermRangeId) => void;
   addCustomPinnedDate: (date: string, label?: string) => void;
+  addCustomPinnedDatesBatch: (entries: { date: string; label?: string }[]) => void;
+  clearCustomPinnedDates: () => void;
+  setCustomDatePickMode: (active: boolean) => void;
   deleteCustomPinnedDate: (id: string) => void;
   setSelectedAngleId: (id: string | null) => void;
   setHoveredAngleId: (id: string | null) => void;
@@ -555,6 +561,7 @@ export const useGridState = create<GridState>((set, get) => ({
   },
   shortTermRanges: { D7_14: false, D21_28: true, D28_34: false },
   customPinnedDates: [],
+  isCustomDatePickMode: false,
 
   setXAxisTimeMode: (mode) => set({ xAxisTimeMode: mode }),
   toggleShortTermRange: (id) =>
@@ -572,28 +579,73 @@ export const useGridState = create<GridState>((set, get) => ({
       },
     })),
   addCustomPinnedDate: (date, label) => {
-    const clean = date.trim();
-    if (!/^\d{4}-\d{2}-\d{2}$/.test(clean)) return;
-    set((s) => ({
-      customPinnedDates: [
-        ...s.customPinnedDates,
-        {
-          id: `pin-${Date.now()}-${Math.random().toString(36).slice(2, 5)}`,
-          date: clean,
-          label: (label && label.trim()) || "Pin",
+    const ms = parseISODateUTC(date);
+    if (ms === null) return;
+    const clean = formatISODateUTC(ms);
+    set((s) => {
+      if (s.customPinnedDates.some((p) => p.date === clean)) {
+        return {
+          importantDateToggles: {
+            ...s.importantDateToggles,
+            CUSTOM_PINNED: true,
+          },
+        };
+      }
+      return {
+        customPinnedDates: [
+          ...s.customPinnedDates,
+          {
+            id: `pin-${Date.now()}-${Math.random().toString(36).slice(2, 5)}`,
+            date: clean,
+            label: (label && label.trim()) || "Pin",
+          },
+        ],
+        importantDateToggles: {
+          ...s.importantDateToggles,
+          CUSTOM_PINNED: true,
         },
-      ],
-      importantDateToggles: {
-        ...s.importantDateToggles,
-        CUSTOM_PINNED: true,
-      },
-    }));
+      };
+    });
+  },
+  addCustomPinnedDatesBatch: (entries) => {
+    if (!entries || entries.length === 0) return;
+    set((s) => {
+      const existingDates = new Set(s.customPinnedDates.map((p) => p.date));
+      const added: CustomPinnedDate[] = [];
+      let idx = 0;
+      for (const entry of entries) {
+        const ms = parseISODateUTC(entry.date);
+        if (ms === null) continue;
+        const clean = formatISODateUTC(ms);
+        if (existingDates.has(clean)) continue;
+        existingDates.add(clean);
+        added.push({
+          id: `pin-${Date.now()}-${idx++}-${Math.random().toString(36).slice(2, 5)}`,
+          date: clean,
+          label: (entry.label && entry.label.trim()) || "Pin",
+        });
+      }
+      if (added.length === 0) return s;
+      return {
+        customPinnedDates: [...s.customPinnedDates, ...added],
+        importantDateToggles: {
+          ...s.importantDateToggles,
+          CUSTOM_PINNED: true,
+        },
+      };
+    });
   },
   deleteCustomPinnedDate: (id) =>
     set((s) => ({
       customPinnedDates: s.customPinnedDates.filter((p) => p.id !== id),
     })),
-
+  clearCustomPinnedDates: () => set({ customPinnedDates: [] }),
+  setCustomDatePickMode: (active) =>
+    set((s) => ({
+      isCustomDatePickMode: active,
+      activeSeedTool: active ? "NONE" : s.activeSeedTool,
+      isAngleDrawMode: active ? false : s.isAngleDrawMode,
+    })),
   // Individual Custom Gann Angle Drawing State & Actions (Never overwrites manual seeds)
   customAngles: [],
   selectedAngleId: null,
