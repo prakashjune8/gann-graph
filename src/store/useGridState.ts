@@ -1,5 +1,5 @@
 import { create } from "zustand";
-import { Point2D, GridCoord, SwingPoint, CandleData, ChartDisplayMode, ManualSeedPoint } from "../types/gann";
+import { Point2D, GridCoord, SwingPoint, CandleData, ChartDisplayMode, ManualSeedPoint, CustomSeedPoint, ActiveCustomSeedPick } from "../types/gann";
 import { identifyCandlestickPatterns } from "../utils/candlestickPatterns";
 import { verifyKeEAspectRatio, SentinelAuditResult } from "../utils/ratioSentinel";
 import {
@@ -202,6 +202,8 @@ export interface GridState {
   lowestSeed: ManualSeedPoint | null;
   highestSeed: ManualSeedPoint | null;
   activeSeedTool: "NONE" | "PICK_LOWEST" | "PICK_HIGHEST";
+  customSeeds: CustomSeedPoint[];
+  activeCustomSeedPick: ActiveCustomSeedPick | null;
 
   // Auto-Fit Y Mode: automatically scales and centers visible candles vertically during horizontal navigation
   autoFitY: boolean;
@@ -302,6 +304,11 @@ export interface GridState {
   setHighestSeed: (seed: ManualSeedPoint | null) => void;
   setActiveSeedTool: (tool: "NONE" | "PICK_LOWEST" | "PICK_HIGHEST") => void;
   clearManualSeeds: () => void;
+  addCustomSeed: (seed: Omit<CustomSeedPoint, "id">) => void;
+  updateCustomSeed: (id: string, partial: Partial<Omit<CustomSeedPoint, "id">>) => void;
+  toggleCustomSeedLock: (id: string) => void;
+  removeCustomSeed: (id: string) => void;
+  setActiveCustomSeedPick: (pick: ActiveCustomSeedPick | null) => void;
   setPan: (pan: Point2D) => void;
   panBy: (deltaX: number, deltaY: number) => void;
   zoomAt: (screenX: number, screenY: number, zoomFactorDelta: number) => void;
@@ -417,6 +424,8 @@ export const useGridState = create<GridState>((set, get) => ({
   lowestSeed: null,
   highestSeed: null,
   activeSeedTool: "NONE",
+  customSeeds: [],
+  activeCustomSeedPick: null,
 
   autoFitY: true,
   customScaleLocked: false,
@@ -815,7 +824,60 @@ export const useGridState = create<GridState>((set, get) => ({
       activeSeedTool: tool,
       isAngleDrawMode: tool !== "NONE" ? false : s.isAngleDrawMode,
     })),
-  clearManualSeeds: () => set({ lowestSeed: null, highestSeed: null, activeSeedTool: "NONE" }),
+  clearManualSeeds: () =>
+    set({
+      lowestSeed: null,
+      highestSeed: null,
+      customSeeds: [],
+      activeSeedTool: "NONE",
+      activeCustomSeedPick: null,
+    }),
+  addCustomSeed: (seed) =>
+    set((s) => ({
+      customSeeds: [
+        ...s.customSeeds,
+        {
+          ...seed,
+          id: `cseed-${Date.now()}-${Math.random().toString(36).slice(2, 5)}`,
+          gridCol: Math.max(0, Math.round(seed.gridCol)),
+          price: Math.max(0, seed.price),
+          label:
+            seed.label.trim() ||
+            (seed.type === "HIGHER_HIGH" ? "HH" : seed.type === "LOWER_LOW" ? "LL" : "Seed"),
+        },
+      ],
+    })),
+  updateCustomSeed: (id, partial) =>
+    set((s) => ({
+      customSeeds: s.customSeeds.map((cs) =>
+        cs.id === id
+          ? {
+              ...cs,
+              ...partial,
+              gridCol:
+                partial.gridCol !== undefined ? Math.max(0, Math.round(partial.gridCol)) : cs.gridCol,
+              price: partial.price !== undefined ? Math.max(0, partial.price) : cs.price,
+            }
+          : cs
+      ),
+    })),
+  toggleCustomSeedLock: (id) =>
+    set((s) => ({
+      customSeeds: s.customSeeds.map((cs) =>
+        cs.id === id ? { ...cs, locked: !cs.locked } : cs
+      ),
+    })),
+  removeCustomSeed: (id) =>
+    set((s) => ({
+      customSeeds: s.customSeeds.filter((cs) => cs.id !== id),
+    })),
+  setActiveCustomSeedPick: (pick) =>
+    set((s) => ({
+      activeCustomSeedPick: pick,
+      activeSeedTool: pick ? "NONE" : s.activeSeedTool,
+      isCustomDatePickMode: pick ? false : s.isCustomDatePickMode,
+      isAngleDrawMode: pick ? false : s.isAngleDrawMode,
+    })),
 
   setPan: (pan) => {
     const { screenWidth, screenHeight, showLeftAxis, showBottomAxis } = get();

@@ -46,6 +46,23 @@ export interface ManualSeedPoint {
   exactTimeframe?: string;
 }
 
+export type CustomSeedType = "HIGHER_HIGH" | "LOWER_LOW" | "CUSTOM";
+export type CustomSeedSnapMode = "CANDLE_LOW" | "CANDLE_HIGH" | "EXACT_XY";
+
+export interface CustomSeedPoint extends ManualSeedPoint {
+  id: string;
+  type: CustomSeedType;
+  label: string;
+  locked: boolean;
+}
+
+export interface ActiveCustomSeedPick {
+  seedId: string | null;
+  type: CustomSeedType;
+  label: string;
+  snapMode: CustomSeedSnapMode;
+}
+
 export type ChartDisplayMode =
   | "CANDLESTICK"
   | "OHLC_BAR"

@@ -1,6 +1,6 @@
 import React, { useState, useEffect, useRef, useMemo } from "react";
 import { useGridState } from "../store/useGridState";
-import { ChartDisplayMode } from "../types/gann";
+import { ChartDisplayMode, CustomSeedType, CustomSeedSnapMode } from "../types/gann";
 import { useActiveModuleTools } from "../ModuleRegistry";
 import { GridBridge } from "../core-bridge/GridBridge";
 import { DataDisplayCoordinator } from "../modules/data-display/DataDisplayCoordinator";
@@ -67,6 +67,12 @@ export const DraftingToolbar: React.FC<DraftingToolbarProps> = ({
   const setHighestSeed = useGridState((s) => s.setHighestSeed);
   const setActiveSeedTool = useGridState((s) => s.setActiveSeedTool);
   const clearManualSeeds = useGridState((s) => s.clearManualSeeds);
+  const customSeeds = useGridState((s) => s.customSeeds);
+  const activeCustomSeedPick = useGridState((s) => s.activeCustomSeedPick);
+  const addCustomSeed = useGridState((s) => s.addCustomSeed);
+  const toggleCustomSeedLock = useGridState((s) => s.toggleCustomSeedLock);
+  const removeCustomSeed = useGridState((s) => s.removeCustomSeed);
+  const setActiveCustomSeedPick = useGridState((s) => s.setActiveCustomSeedPick);
   const candles = useGridState((s) => s.candles);
   const hasCandles = useGridState((s) => s.candles.length > 0);
   const autoFitY = useGridState((s) => s.autoFitY);
@@ -105,6 +111,11 @@ export const DraftingToolbar: React.FC<DraftingToolbarProps> = ({
   const [pinLabelInput, setPinLabelInput] = useState("");
   const [customDateMode, setCustomDateMode] = useState<"MANUAL" | "FROM_GRAPH">("MANUAL");
   const [multiDateLines, setMultiDateLines] = useState("");
+  const [newSeedType, setNewSeedType] = useState<CustomSeedType>("HIGHER_HIGH");
+  const [newSeedLabel, setNewSeedLabel] = useState("");
+  const [newSeedSnap, setNewSeedSnap] = useState<CustomSeedSnapMode>("CANDLE_HIGH");
+  const [newSeedDate, setNewSeedDate] = useState("");
+  const [newSeedPrice, setNewSeedPrice] = useState("");
   const [lowestDateInput, setLowestDateInput] = useState("");
   const [lowestPriceInput, setLowestPriceInput] = useState("");
   const [highestDateInput, setHighestDateInput] = useState("");
@@ -189,6 +200,10 @@ export const DraftingToolbar: React.FC<DraftingToolbarProps> = ({
     overlayModuleTools.filter((t) => (t.isActive ? t.isActive(GridBridge) : false)).length;
 
   const activeTimeCyclesCount = Object.values(importantDateToggles).filter(Boolean).length;
+  const lockedSeedCount =
+    (lowestSeed ? 1 : 0) +
+    (highestSeed ? 1 : 0) +
+    customSeeds.filter((cs) => cs.locked).length;
 
   const [coordinatorState, setCoordinatorState] = useState(DataDisplayCoordinator.getState());
 
@@ -497,7 +512,7 @@ export const DraftingToolbar: React.FC<DraftingToolbarProps> = ({
                   {activeSeedTool !== "NONE"
                     ? "Picking..."
                     : lowestSeed || highestSeed
-                    ? [lowestSeed ? "L" : "", highestSeed ? "H" : ""].filter(Boolean).join("+")
+                    ? [lowestSeed ? "L" : "", highestSeed ? "H" : "", customSeeds.length > 0 ? `+${customSeeds.length}` : ""].filter(Boolean).join(" ")
                     : "None"}
                 </span>
               </button>
@@ -590,6 +605,38 @@ export const DraftingToolbar: React.FC<DraftingToolbarProps> = ({
             </div>
           )}
         </div>
+
+        {/* Compact Top-Bar Manual Seeds Quick Button (reflects locked primary + custom seeds) */}
+        <button
+          onClick={() => {
+            setOpenMenu("NONE");
+            setIsSeedModalOpen((prev) => !prev);
+          }}
+          style={{
+            ...buttonStyle,
+            padding: "4px 8px",
+            fontWeight: "bold",
+            backgroundColor:
+              activeSeedTool !== "NONE" || activeCustomSeedPick
+                ? "#FFF8E1"
+                : isSeedModalOpen || lockedSeedCount > 0
+                ? "#E8F5E9"
+                : "#FFFFFF",
+            borderColor:
+              activeSeedTool !== "NONE" || activeCustomSeedPick
+                ? "#FFA000"
+                : isSeedModalOpen || lockedSeedCount > 0
+                ? "#2E7D32"
+                : "rgba(74, 120, 102, 0.50)",
+            color:
+              activeSeedTool !== "NONE" || activeCustomSeedPick
+                ? "#B78103"
+                : "#1B5E20",
+          }}
+          title="Manual Seeds (Primary Lowest/Highest + Custom Higher High / Lower Low / Custom Seeds)"
+        >
+          Seeds{lockedSeedCount > 0 ? ` (${lockedSeedCount})` : ""} ▾
+        </button>
 
         {/* 2. DEDICATED OVERLAYS SECTION */}
         <div style={{ position: "relative" }}>
@@ -2587,6 +2634,306 @@ export const DraftingToolbar: React.FC<DraftingToolbarProps> = ({
                   🎯 Pick on Chart
                 </button>
               </div>
+            </div>
+
+            {/* Additional Custom Seeds (+ Add Custom Seed: Higher High / Lower Low / Custom) */}
+            <div
+              style={{
+                padding: "8px",
+                backgroundColor: "rgba(194, 65, 12, 0.05)",
+                border: "1px solid rgba(194, 65, 12, 0.28)",
+                borderRadius: "4px",
+                display: "flex",
+                flexDirection: "column",
+                gap: "6px",
+              }}
+            >
+              <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
+                <span style={{ fontSize: "10.5px", fontWeight: "bold", color: "#9A3412" }}>
+                  + ADD CUSTOM SEED (HH / LL / CUSTOM)
+                </span>
+                <span style={{ fontSize: "9px", color: "#7C2D12", fontWeight: "bold" }}>
+                  {customSeeds.length} Added
+                </span>
+              </div>
+
+              {/* Type Selector: Higher High | Lower Low | Custom */}
+              <div style={{ display: "flex", gap: "4px" }}>
+                {(
+                  [
+                    { id: "HIGHER_HIGH", lbl: "Higher High", defaultSnap: "CANDLE_HIGH" },
+                    { id: "LOWER_LOW", lbl: "Lower Low", defaultSnap: "CANDLE_LOW" },
+                    { id: "CUSTOM", lbl: "Custom", defaultSnap: "EXACT_XY" },
+                  ] as const
+                ).map((t) => {
+                  const active = newSeedType === t.id;
+                  return (
+                    <button
+                      key={t.id}
+                      onClick={() => {
+                        setNewSeedType(t.id);
+                        setNewSeedSnap(t.defaultSnap);
+                      }}
+                      style={{
+                        flex: 1,
+                        padding: "3px 4px",
+                        fontSize: "9px",
+                        fontWeight: active ? "bold" : "normal",
+                        fontFamily: "'Courier New', Courier, monospace",
+                        borderRadius: "3px",
+                        cursor: "pointer",
+                        backgroundColor: active ? "#C2410C" : "#FFFFFF",
+                        color: active ? "#FFFFFF" : "#7C2D12",
+                        border: "1px solid rgba(194, 65, 12, 0.45)",
+                      }}
+                    >
+                      {t.lbl}
+                    </button>
+                  );
+                })}
+              </div>
+
+              {/* Optional Custom Label + Snap Mode Selector */}
+              <div style={{ display: "flex", gap: "4px", alignItems: "center" }}>
+                <input
+                  type="text"
+                  placeholder="Label (opt, e.g. HH2, LL1)"
+                  value={newSeedLabel}
+                  onChange={(e) => setNewSeedLabel(e.target.value)}
+                  style={{
+                    flex: 1,
+                    padding: "3px 6px",
+                    fontSize: "9.5px",
+                    fontFamily: "'Courier New', Courier, monospace",
+                    border: "1px solid rgba(194, 65, 12, 0.35)",
+                    borderRadius: "3px",
+                  }}
+                />
+                <select
+                  value={newSeedSnap}
+                  onChange={(e) => setNewSeedSnap(e.target.value as CustomSeedSnapMode)}
+                  style={{
+                    padding: "3px 4px",
+                    fontSize: "9px",
+                    fontFamily: "'Courier New', Courier, monospace",
+                    border: "1px solid rgba(194, 65, 12, 0.35)",
+                    borderRadius: "3px",
+                    backgroundColor: "#FFFFFF",
+                    color: "#7C2D12",
+                    fontWeight: "bold",
+                  }}
+                  title="Graph Pick Snap Mode"
+                >
+                  <option value="CANDLE_LOW">Candle Low</option>
+                  <option value="CANDLE_HIGH">Candle High</option>
+                  <option value="EXACT_XY">Exact (x, y)</option>
+                </select>
+              </div>
+
+              {/* Direct Entry: Date + Price + Apply */}
+              <div style={{ display: "flex", gap: "4px" }}>
+                <input
+                  type="text"
+                  placeholder="YYYY-MM-DD"
+                  value={newSeedDate}
+                  onChange={(e) => setNewSeedDate(e.target.value)}
+                  style={{
+                    width: "92px",
+                    padding: "3px 5px",
+                    fontSize: "9.5px",
+                    fontFamily: "'Courier New', Courier, monospace",
+                    border: "1px solid rgba(194, 65, 12, 0.35)",
+                    borderRadius: "3px",
+                  }}
+                />
+                <input
+                  type="number"
+                  min={0}
+                  step="any"
+                  placeholder="Price"
+                  value={newSeedPrice}
+                  onChange={(e) => setNewSeedPrice(e.target.value)}
+                  style={{
+                    flex: 1,
+                    padding: "3px 5px",
+                    fontSize: "9.5px",
+                    fontFamily: "'Courier New', Courier, monospace",
+                    border: "1px solid rgba(194, 65, 12, 0.35)",
+                    borderRadius: "3px",
+                  }}
+                />
+                <button
+                  onClick={() => {
+                    const pVal = parseFloat(newSeedPrice);
+                    if (!Number.isFinite(pVal) || pVal < 0) return;
+                    const dtClean = newSeedDate.trim();
+                    let matchedCol = 0;
+                    if (dtClean && candles.length > 0) {
+                      const exact = candles.find((c) => c.timestamp.startsWith(dtClean));
+                      if (exact) matchedCol = exact.gridCol;
+                    }
+                    const resolvedLabel =
+                      newSeedLabel.trim() ||
+                      (newSeedType === "HIGHER_HIGH"
+                        ? "HH"
+                        : newSeedType === "LOWER_LOW"
+                        ? "LL"
+                        : "Custom");
+                    addCustomSeed({
+                      type: newSeedType,
+                      label: resolvedLabel,
+                      date: dtClean || (candles[matchedCol]?.timestamp.slice(0, 10) ?? ""),
+                      gridCol: Math.max(0, matchedCol),
+                      price: Math.max(0, pVal),
+                      exactTimeframe: timePerUnit || "1D",
+                      locked: true,
+                    });
+                    setNewSeedLabel("");
+                    setNewSeedDate("");
+                    setNewSeedPrice("");
+                  }}
+                  style={{
+                    padding: "3px 8px",
+                    backgroundColor: "#C2410C",
+                    color: "#FFFFFF",
+                    border: "none",
+                    borderRadius: "3px",
+                    fontSize: "9.5px",
+                    fontWeight: "bold",
+                    fontFamily: "'Courier New', Courier, monospace",
+                    cursor: "pointer",
+                  }}
+                >
+                  Apply
+                </button>
+              </div>
+
+              {/* 1M -> 1W -> 1D Graph Pick Button */}
+              <button
+                onClick={() => {
+                  const resolvedLabel =
+                    newSeedLabel.trim() ||
+                    (newSeedType === "HIGHER_HIGH"
+                      ? "HH"
+                      : newSeedType === "LOWER_LOW"
+                      ? "LL"
+                      : "Custom");
+                  setActiveCustomSeedPick({
+                    seedId: null,
+                    type: newSeedType,
+                    label: resolvedLabel,
+                    snapMode: newSeedSnap,
+                  });
+                  setIsSeedModalOpen(false);
+                }}
+                style={{
+                  width: "100%",
+                  padding: "4px 8px",
+                  backgroundColor: "#FFF7ED",
+                  border: "1px solid #C2410C",
+                  borderRadius: "3px",
+                  fontSize: "9.5px",
+                  fontWeight: "bold",
+                  fontFamily: "'Courier New', Courier, monospace",
+                  color: "#9A3412",
+                  cursor: "pointer",
+                }}
+              >
+                1M -&gt; 1W -&gt; 1D Graph Pick ({newSeedSnap.replace("_", " ")})
+              </button>
+
+              {/* List of Added Custom Seeds with Lock/Unlock, Re-pick, and Remove */}
+              {customSeeds.length > 0 && (
+                <div style={{ display: "flex", flexDirection: "column", gap: "4px", marginTop: "2px" }}>
+                  {customSeeds.map((cs) => {
+                    const color =
+                      cs.type === "HIGHER_HIGH"
+                        ? "#C2410C"
+                        : cs.type === "LOWER_LOW"
+                        ? "#4338CA"
+                        : "#0F766E";
+                    return (
+                      <div
+                        key={cs.id}
+                        style={{
+                          display: "flex",
+                          alignItems: "center",
+                          justifyContent: "space-between",
+                          gap: "4px",
+                          padding: "3px 6px",
+                          backgroundColor: "#FFFFFF",
+                          border: `1px solid ${color}55`,
+                          borderRadius: "3px",
+                          fontSize: "9px",
+                        }}
+                      >
+                        <span style={{ color, fontWeight: "bold", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
+                          {cs.label}: {cs.date || `T+${cs.gridCol}`} @ {cs.price.toLocaleString("en-IN")}
+                        </span>
+                        <div style={{ display: "flex", alignItems: "center", gap: "3px", flexShrink: 0 }}>
+                          <button
+                            onClick={() => toggleCustomSeedLock(cs.id)}
+                            style={{
+                              padding: "1px 4px",
+                              fontSize: "8.5px",
+                              fontWeight: "bold",
+                              borderRadius: "3px",
+                              border: `1px solid ${cs.locked ? "#2E7D32" : "#94A3B8"}`,
+                              backgroundColor: cs.locked ? "#E8F5E9" : "#F8FAFC",
+                              color: cs.locked ? "#1B5E20" : "#475569",
+                              cursor: "pointer",
+                            }}
+                            title={cs.locked ? "Locked (click to unlock for Re-pick)" : "Unlocked (click to lock)"}
+                          >
+                            {cs.locked ? "Lock" : "Open"}
+                          </button>
+                          <button
+                            disabled={cs.locked}
+                            onClick={() => {
+                              if (cs.locked) return;
+                              setActiveCustomSeedPick({
+                                seedId: cs.id,
+                                type: cs.type,
+                                label: cs.label,
+                                snapMode: cs.type === "HIGHER_HIGH" ? "CANDLE_HIGH" : cs.type === "LOWER_LOW" ? "CANDLE_LOW" : "EXACT_XY",
+                              });
+                              setIsSeedModalOpen(false);
+                            }}
+                            style={{
+                              padding: "1px 4px",
+                              fontSize: "8.5px",
+                              fontWeight: "bold",
+                              borderRadius: "3px",
+                              border: "1px solid #C2410C",
+                              backgroundColor: cs.locked ? "#F1F5F9" : "#FFF7ED",
+                              color: cs.locked ? "#94A3B8" : "#9A3412",
+                              cursor: cs.locked ? "not-allowed" : "pointer",
+                            }}
+                            title={cs.locked ? "Unlock seed first to re-pick" : "Re-pick on chart (1M -> 1W -> 1D)"}
+                          >
+                            Re-pick
+                          </button>
+                          <button
+                            onClick={() => removeCustomSeed(cs.id)}
+                            style={{
+                              background: "none",
+                              border: "none",
+                              color: "#B91C1C",
+                              cursor: "pointer",
+                              fontSize: "9.5px",
+                              fontWeight: "bold",
+                              padding: "0 2px",
+                            }}
+                            title="Remove custom seed"
+                          >
+                            x
+                          </button>
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
             </div>
 
             {/* Actions */}

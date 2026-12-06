@@ -140,6 +140,11 @@ export const GannCanvas: React.FC<GannCanvasProps> = ({
   const isCustomDatePickMode = useGridState((s) => s.isCustomDatePickMode);
   const setCustomDatePickMode = useGridState((s) => s.setCustomDatePickMode);
   const addCustomPinnedDate = useGridState((s) => s.addCustomPinnedDate);
+  const customSeeds = useGridState((s) => s.customSeeds);
+  const activeCustomSeedPick = useGridState((s) => s.activeCustomSeedPick);
+  const addCustomSeed = useGridState((s) => s.addCustomSeed);
+  const updateCustomSeed = useGridState((s) => s.updateCustomSeed);
+  const setActiveCustomSeedPick = useGridState((s) => s.setActiveCustomSeedPick);
   const transparentOverlay = useGridState((s) => s.transparentOverlay);
 
   const activeSymbol = DataDisplayCoordinator.getState().activeSymbol || "NIFTY 50";
@@ -1115,6 +1120,93 @@ export const GannCanvas: React.FC<GannCanvasProps> = ({
       });
     }
 
+    // 5a3. Additional Custom Seed Point Highlighters (Higher High / Lower Low / Custom)
+    // Distinct Diamond + Outer Ring + Compact Date/₹ Badge, clipped cleanly inside Quadrant I
+    if (customSeeds.length > 0) {
+      ctx.save();
+      const topRulerClip = showTopAxis ? 30 : 0;
+      const q1ClipLeft = Math.max(mainLeft, Math.round(pan.x));
+      const q1ClipBottom = Math.min(mainBottom, Math.round(pan.y));
+      const q1ClipW = Math.max(0, mainRight - q1ClipLeft);
+      const q1ClipH = Math.max(0, q1ClipBottom - topRulerClip);
+
+      if (q1ClipW > 0 && q1ClipH > 0) {
+        ctx.beginPath();
+        ctx.rect(q1ClipLeft, topRulerClip, q1ClipW, q1ClipH);
+        ctx.clip();
+
+        for (const cs of customSeeds) {
+          const sx = Math.round(pan.x + cs.gridCol * scaledBase) + 0.5;
+          const sy = worldToScreen(cs.gridCol * baseUnit, priceToWorldY(cs.price)).y;
+          if (sx < q1ClipLeft - 4 || sx > mainRight + 4 || sy < topRulerClip - 4 || sy > q1ClipBottom + 4) {
+            continue;
+          }
+
+          const seedColor =
+            cs.type === "HIGHER_HIGH"
+              ? "#C2410C"
+              : cs.type === "LOWER_LOW"
+              ? "#4338CA"
+              : "#0F766E";
+
+          // Outer halo ring (solid when locked, dashed when unlocked)
+          ctx.save();
+          ctx.strokeStyle = seedColor;
+          ctx.lineWidth = 1.4;
+          ctx.setLineDash(cs.locked ? [] : [3, 2]);
+          ctx.beginPath();
+          ctx.arc(sx, sy, 8, 0, Math.PI * 2);
+          ctx.stroke();
+
+          // Inner crisp diamond marker
+          ctx.setLineDash([]);
+          ctx.fillStyle = "#FFFFFF";
+          ctx.strokeStyle = seedColor;
+          ctx.lineWidth = 1.8;
+          ctx.beginPath();
+          ctx.moveTo(sx, sy - 4.8);
+          ctx.lineTo(sx + 4.8, sy);
+          ctx.lineTo(sx, sy + 4.8);
+          ctx.lineTo(sx - 4.8, sy);
+          ctx.closePath();
+          ctx.fill();
+          ctx.stroke();
+
+          // Compact badge pill (above for HH, below for LL, kept clear of 32px bottom ruler & corner HUDs)
+          const shortDt = cs.date ? formatCompactDayMonth(cs.date) : `T+${cs.gridCol}`;
+          const lockIcon = cs.locked ? "🔒" : "🔓";
+          const badgeText = `${lockIcon}${cs.label} · ${shortDt} · ₹${cs.price.toLocaleString("en-IN", { maximumFractionDigits: 1 })}`;
+          ctx.font = "bold 8.5px 'Courier New', Courier, monospace";
+          const tw = ctx.measureText(badgeText).width + 10;
+          const th = 14;
+          let bx = sx - tw / 2;
+          if (bx < q1ClipLeft + 4) bx = q1ClipLeft + 4;
+          if (bx + tw > mainRight - 4) bx = Math.max(q1ClipLeft + 4, mainRight - tw - 4);
+
+          const preferAbove = cs.type === "HIGHER_HIGH";
+          let by = preferAbove ? sy - 24 : sy + 11;
+          if (by < topRulerClip + 4) by = sy + 11;
+          if (by + th > q1ClipBottom - 6) by = Math.max(topRulerClip + 4, sy - 24);
+
+          ctx.fillStyle = "rgba(250, 249, 245, 0.94)";
+          ctx.strokeStyle = seedColor;
+          ctx.lineWidth = 1.15;
+          ctx.beginPath();
+          if (ctx.roundRect) ctx.roundRect(bx, by, tw, th, 4);
+          else ctx.rect(bx, by, tw, th);
+          ctx.fill();
+          ctx.stroke();
+
+          ctx.fillStyle = seedColor;
+          ctx.textAlign = "center";
+          ctx.textBaseline = "middle";
+          ctx.fillText(badgeText, bx + tw / 2, by + th / 2 + 0.5);
+          ctx.restore();
+        }
+      }
+      ctx.restore();
+    }
+
     // 5b. Individual Custom Gann Angles (Full 15 Angles: 8*1..2*1, 1*1, 1*2..1*8 + Custom P*T)
     if (customAngles.length > 0) {
       ctx.save();
@@ -1272,6 +1364,7 @@ export const GannCanvas: React.FC<GannCanvasProps> = ({
     customAngles,
     importantDateMarkers,
     shortTermBands,
+    customSeeds,
     transparentOverlay,
     lowestSeed,
     highestSeed,
@@ -2343,7 +2436,10 @@ export const GannCanvas: React.FC<GannCanvasProps> = ({
           }
           break;
         case "Escape":
-          if (isCustomDatePickMode) {
+          if (activeCustomSeedPick) {
+            e.preventDefault();
+            setActiveCustomSeedPick(null);
+          } else if (isCustomDatePickMode) {
             e.preventDefault();
             setCustomDatePickMode(false);
           } else if (isAngleDrawMode) {
@@ -2479,6 +2575,100 @@ export const GannCanvas: React.FC<GannCanvasProps> = ({
         text: `📐 Placed ${formatAngleLabel(selectedAngleTrend, selectedAngleKey)} @ ${preview.dateLabel} (₹${preview.price.toLocaleString("en-IN")} · ${preview.latchType})`,
         timestamp: Date.now(),
       });
+      return;
+    }
+
+    // 0.4. Additional Custom Seed 1M -> 1W -> 1D Click-to-Pick Capture (zero primary seed disruption)
+    if (activeCustomSeedPick && e.button === 0) {
+      const container = containerRef.current;
+      if (!container) return;
+      const rect = container.getBoundingClientRect();
+      const screenX = e.clientX - rect.left;
+      const screenY = e.clientY - rect.top;
+      const worldX = (screenX - pan.x) / zoom;
+      const worldY = (pan.y - screenY) / zoom;
+      const clickedPrice = Math.max(0, worldToPrice(worldY));
+      const clickedCol = Math.max(0, Math.round(worldX / baseUnit));
+
+      const tfNorm = (timePerUnit || "1D").trim();
+      if (tfNorm === "1M" || tfNorm.toUpperCase().includes("MONTH")) {
+        DataDisplayCoordinator.setTimeframe("1W");
+        setVaultSyncBadge({
+          visible: true,
+          text: `📍 Custom Seed (${activeCustomSeedPick.label}): Drilled 1M → 1W — click a week to drill to 1D`,
+          timestamp: Date.now(),
+        });
+        return;
+      }
+      if (tfNorm.toUpperCase() === "1W" || tfNorm.toUpperCase().includes("WEEK")) {
+        DataDisplayCoordinator.setTimeframe("1D");
+        setVaultSyncBadge({
+          visible: true,
+          text: `📍 Custom Seed (${activeCustomSeedPick.label}): Drilled 1W → 1D — click exact 1D bar to lock`,
+          timestamp: Date.now(),
+        });
+        return;
+      }
+
+      // O(log N) binary search for nearest 1D candle
+      let nearestCandle: CandleData | null = null;
+      if (candles.length > 0) {
+        let lo = 0;
+        let hi = candles.length - 1;
+        while (lo < hi) {
+          const mid = (lo + hi) >> 1;
+          if (candles[mid].gridCol < clickedCol) lo = mid + 1;
+          else hi = mid;
+        }
+        nearestCandle = candles[lo];
+        if (
+          lo > 0 &&
+          Math.abs(candles[lo - 1].gridCol - clickedCol) < Math.abs(nearestCandle.gridCol - clickedCol)
+        ) {
+          nearestCandle = candles[lo - 1];
+        }
+      }
+
+      const isNear = nearestCandle !== null && Math.abs(nearestCandle.gridCol - clickedCol) <= 4;
+      const rawDate = isNear
+        ? nearestCandle!.timestamp
+        : resolveDateForGridCol(candles, clickedCol, timePerUnit);
+      const parsedMs = parseISODateUTC(rawDate);
+      const isoDate = parsedMs !== null ? formatISODateUTC(parsedMs) : rawDate.slice(0, 10);
+      const finalCol = Math.max(0, isNear ? nearestCandle!.gridCol : clickedCol);
+
+      let finalPrice = Math.round(clickedPrice * 100) / 100;
+      if (activeCustomSeedPick.snapMode === "CANDLE_LOW" && isNear) {
+        finalPrice = Math.max(0, nearestCandle!.low);
+      } else if (activeCustomSeedPick.snapMode === "CANDLE_HIGH" && isNear) {
+        finalPrice = Math.max(0, nearestCandle!.high);
+      }
+
+      if (activeCustomSeedPick.seedId) {
+        updateCustomSeed(activeCustomSeedPick.seedId, {
+          date: isoDate,
+          gridCol: finalCol,
+          price: finalPrice,
+          exactTimeframe: timePerUnit || "1D",
+        });
+      } else {
+        addCustomSeed({
+          type: activeCustomSeedPick.type,
+          label: activeCustomSeedPick.label,
+          date: isoDate,
+          gridCol: finalCol,
+          price: finalPrice,
+          exactTimeframe: timePerUnit || "1D",
+          locked: true,
+        });
+      }
+
+      setVaultSyncBadge({
+        visible: true,
+        text: `📍 Custom Seed Locked: ${activeCustomSeedPick.label} (${isoDate} @ ₹${finalPrice.toLocaleString("en-IN")})`,
+        timestamp: Date.now(),
+      });
+      setActiveCustomSeedPick(null);
       return;
     }
 
@@ -3047,6 +3237,57 @@ export const GannCanvas: React.FC<GannCanvasProps> = ({
         >
           {angleHoverTooltip.angle.label} | {angleHoverTooltip.angle.anchorDate} @ ₹
           {angleHoverTooltip.angle.anchorPrice.toLocaleString("en-IN")} | Click to select
+        </div>
+      )}
+
+      {/* Floating Additional Custom Seed Pick Status Pill (1M -> 1W -> 1D) */}
+      {activeCustomSeedPick && (
+        <div
+          onMouseDown={(e) => e.stopPropagation()}
+          style={{
+            position: "fixed",
+            bottom: "94px",
+            left: "50%",
+            transform: "translateX(-50%)",
+            zIndex: 92,
+            display: "flex",
+            alignItems: "center",
+            gap: "8px",
+            padding: "5px 12px",
+            backgroundColor: "rgba(255, 247, 237, 0.96)",
+            border: "1.5px solid #C2410C",
+            borderRadius: "20px",
+            boxShadow: "0 4px 14px rgba(194, 65, 12, 0.18)",
+            fontFamily: "'Courier New', Courier, monospace",
+            fontSize: "10.5px",
+            color: "#7C2D12",
+            whiteSpace: "nowrap",
+          }}
+        >
+          <strong>📍 PICK CUSTOM SEED [{activeCustomSeedPick.label}] ({timePerUnit || "1D"}):</strong>
+          <span>
+            {(timePerUnit || "1D") === "1M"
+              ? "Click a month bar to drill 1M → 1W"
+              : (timePerUnit || "1D").toUpperCase() === "1W"
+              ? "Click a week bar to drill 1W → 1D"
+              : `Click 1D chart (${activeCustomSeedPick.snapMode.replace("_", " ")})`}
+          </span>
+          <button
+            onClick={() => setActiveCustomSeedPick(null)}
+            style={{
+              padding: "2px 8px",
+              fontSize: "9.5px",
+              fontWeight: "bold",
+              fontFamily: "'Courier New', Courier, monospace",
+              borderRadius: "4px",
+              border: "1px solid #C2410C",
+              backgroundColor: "#C2410C",
+              color: "#FFFFFF",
+              cursor: "pointer",
+            }}
+          >
+            Cancel (Esc)
+          </button>
         </div>
       )}
 
