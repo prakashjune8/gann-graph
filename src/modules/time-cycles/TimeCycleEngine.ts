@@ -40,26 +40,26 @@ export const IMPORTANT_DATE_COLORS: Record<
   SHORT_TERM: {
     color: "#D97706",
     shortName: "Short-Term",
-    label: "Short-Term Corrections",
-    desc: "7, 9, 11, 13, 18, 22, 27, 30, 33, 45, 52, 60, 90 calendar days from active seed",
+    label: "Short-Term & Sub-Checkpoints",
+    desc: "7, 10, 14, 20, 21 sub-checkpoints + 30°, 45°, 52d, 60°, 90° calendar-day steps from active seed",
   },
   SEASONAL: {
     color: "#059669",
     shortName: "Seasonal",
-    label: "Seasonal Change Dates",
-    desc: "Mar 21, Jun 21-22, Sep 23, Dec 21-22 (cardinal) + Feb 5, May 6, Aug 8, Nov 8 (45°)",
+    label: "Seasonal Warning Windows",
+    desc: "Mar 21, Jun 22, Sep 23, Dec 22 (cardinal) + Jan 5-6, Feb 5, May 6, Jul 7, Aug 8, Nov 8 (intermediate)",
   },
   ANNIVERSARY: {
     color: "#2563EB",
     shortName: "Anniversary",
-    label: "Anniversary Dates",
-    desc: "+365 / +730 / +1095d multi-year echoes (±1-2d snap) from manual seeds",
+    label: "Seed & Listing Anniversaries",
+    desc: "Manual seed +365/+730/+1095d echoes + Indian instrument base/listing anniversary offsets",
   },
   LONG_DURATION: {
     color: "#7C3AED",
     shortName: "Long-Duration",
-    label: "Long-Duration Cycles",
-    desc: "120, 144, 180, 270, 360 calendar days + multi-year structural cycle marks",
+    label: "30°–360° & Long Cycles",
+    desc: "120, 144, 150, 180, 210, 240, 270, 300, 330, 360 calendar-day/degree steps + multi-year cycles",
   },
   CUSTOM_PINNED: {
     color: "#0D9488",
@@ -69,8 +69,8 @@ export const IMPORTANT_DATE_COLORS: Record<
   },
 };
 
-export const SHORT_TERM_DAY_COUNTS = [7, 9, 11, 13, 18, 22, 27, 30, 33, 45, 52, 60, 90];
-export const LONG_DURATION_DAY_COUNTS = [120, 144, 180, 270, 360];
+export const SHORT_TERM_DAY_COUNTS = [7, 10, 14, 20, 21, 30, 45, 52, 60, 90];
+export const LONG_DURATION_DAY_COUNTS = [120, 144, 150, 180, 210, 240, 270, 300, 330, 360];
 export const MULTI_YEAR_LONG_CYCLES: { days: number; tag: string }[] = [
   { days: 540, tag: "540d" },
   { days: 720, tag: "720d (2Y)" },
@@ -80,16 +80,88 @@ export const MULTI_YEAR_LONG_CYCLES: { days: number; tag: string }[] = [
   { days: 3650, tag: "10Y Cyc" },
 ];
 
-const SEASONAL_MONTH_DAYS: { month: number; day: number; tag: string }[] = [
-  { month: 2, day: 5, tag: "Feb 5 (45°)" },
-  { month: 3, day: 21, tag: "Mar 21 (Eq)" },
-  { month: 5, day: 6, tag: "May 6 (45°)" },
-  { month: 6, day: 21, tag: "Jun 21 (Sol)" },
-  { month: 8, day: 8, tag: "Aug 8 (45°)" },
-  { month: 9, day: 23, tag: "Sep 23 (Eq)" },
-  { month: 11, day: 8, tag: "Nov 8 (45°)" },
-  { month: 12, day: 21, tag: "Dec 21 (Sol)" },
+export const SEASONAL_MONTH_DAYS: {
+  month: number;
+  day: number;
+  kind: "CARDINAL" | "INTERMEDIATE";
+  tag: string;
+}[] = [
+  { month: 1, day: 5, kind: "INTERMEDIATE", tag: "Jan 5-6 (Seas)" },
+  { month: 2, day: 5, kind: "INTERMEDIATE", tag: "Feb 5 (45°)" },
+  { month: 3, day: 21, kind: "CARDINAL", tag: "Mar 21 (Eq)" },
+  { month: 5, day: 6, kind: "INTERMEDIATE", tag: "May 6 (45°)" },
+  { month: 6, day: 22, kind: "CARDINAL", tag: "Jun 22 (Sol)" },
+  { month: 7, day: 7, kind: "INTERMEDIATE", tag: "Jul 7 (Seas)" },
+  { month: 8, day: 8, kind: "INTERMEDIATE", tag: "Aug 8 (45°)" },
+  { month: 9, day: 23, kind: "CARDINAL", tag: "Sep 23 (Eq)" },
+  { month: 11, day: 8, kind: "INTERMEDIATE", tag: "Nov 8 (45°)" },
+  { month: 12, day: 22, kind: "CARDINAL", tag: "Dec 22 (Sol)" },
 ];
+
+export interface InstrumentAnniversaryBase {
+  symbolKey: string;
+  month: number;
+  day: number;
+  baseYear: number;
+  tag: string;
+  description: string;
+}
+
+/**
+ * Authenticated Indian market instrument incorporation / listing / base anniversary dates
+ * (NSE/BSE broad indices, MCX energy, MCX base metals — strictly excluding gold, silver, and bullion).
+ */
+export const INDIAN_INSTRUMENT_ANNIVERSARY_BASES: Record<string, InstrumentAnniversaryBase[]> = {
+  "NIFTY 50": [
+    { symbolKey: "NIFTY 50", month: 11, day: 3, baseYear: 1995, tag: "NIFTY Base Anniv", description: "NSE Nifty 50 Base Date (Nov 3, 1995)" },
+    { symbolKey: "NIFTY 50", month: 4, day: 22, baseYear: 1996, tag: "NIFTY List Anniv", description: "NSE Nifty 50 Launch Date (Apr 22, 1996)" },
+  ],
+  "BANKNIFTY": [
+    { symbolKey: "BANKNIFTY", month: 1, day: 1, baseYear: 2000, tag: "BNF Base Anniv", description: "Nifty Bank Base Date (Jan 1, 2000)" },
+    { symbolKey: "BANKNIFTY", month: 9, day: 15, baseYear: 2003, tag: "BNF List Anniv", description: "Nifty Bank Launch Date (Sep 15, 2003)" },
+  ],
+  "SENSEX": [
+    { symbolKey: "SENSEX", month: 1, day: 1, baseYear: 1986, tag: "SENSEX List Anniv", description: "BSE Sensex Launch Date (Jan 1, 1986)" },
+  ],
+  "CRUDEOIL": [
+    { symbolKey: "CRUDEOIL", month: 2, day: 9, baseYear: 2005, tag: "Crude List Anniv", description: "MCX Crude Oil Launch Date (Feb 9, 2005)" },
+  ],
+  "NATURALGAS": [
+    { symbolKey: "NATURALGAS", month: 7, day: 4, baseYear: 2006, tag: "NatGas List Anniv", description: "MCX Natural Gas Launch Date (Jul 4, 2006)" },
+  ],
+  "COPPER": [
+    { symbolKey: "COPPER", month: 5, day: 16, baseYear: 2005, tag: "Copper List Anniv", description: "MCX Copper Launch Date (May 16, 2005)" },
+  ],
+  "ZINC": [
+    { symbolKey: "ZINC", month: 8, day: 1, baseYear: 2006, tag: "Zinc List Anniv", description: "MCX Zinc Launch Date (Aug 1, 2006)" },
+  ],
+  "ALUMINIUM": [
+    { symbolKey: "ALUMINIUM", month: 5, day: 29, baseYear: 2006, tag: "Alum List Anniv", description: "MCX Aluminium Launch Date (May 29, 2006)" },
+  ],
+  "LEAD": [
+    { symbolKey: "LEAD", month: 11, day: 10, baseYear: 2006, tag: "Lead List Anniv", description: "MCX Lead Launch Date (Nov 10, 2006)" },
+  ],
+};
+
+const BULLION_BLOCKLIST_RE = /\b(GOLD|SILVER|BULLION|XAU|XAG|GOLDM|GOLDGUINEA|GOLDPETAL|SILVERM|SILVERMIC)\b/i;
+
+export function getInstrumentAnniversaryBases(symbol?: string): InstrumentAnniversaryBase[] {
+  const norm = (symbol || "NIFTY 50").trim().toUpperCase();
+  if (BULLION_BLOCKLIST_RE.test(norm)) return [];
+  if (INDIAN_INSTRUMENT_ANNIVERSARY_BASES[norm]) {
+    return INDIAN_INSTRUMENT_ANNIVERSARY_BASES[norm];
+  }
+  if (norm.includes("NIFTY") && norm.includes("BANK")) return INDIAN_INSTRUMENT_ANNIVERSARY_BASES["BANKNIFTY"];
+  if (norm.includes("NIFTY")) return INDIAN_INSTRUMENT_ANNIVERSARY_BASES["NIFTY 50"];
+  if (norm.includes("SENSEX")) return INDIAN_INSTRUMENT_ANNIVERSARY_BASES["SENSEX"];
+  if (norm.includes("CRUDE")) return INDIAN_INSTRUMENT_ANNIVERSARY_BASES["CRUDEOIL"];
+  if (norm.includes("NATURAL") || norm.includes("NATGAS")) return INDIAN_INSTRUMENT_ANNIVERSARY_BASES["NATURALGAS"];
+  if (norm.includes("COPPER")) return INDIAN_INSTRUMENT_ANNIVERSARY_BASES["COPPER"];
+  if (norm.includes("ZINC")) return INDIAN_INSTRUMENT_ANNIVERSARY_BASES["ZINC"];
+  if (norm.includes("ALUM")) return INDIAN_INSTRUMENT_ANNIVERSARY_BASES["ALUMINIUM"];
+  if (norm.includes("LEAD")) return INDIAN_INSTRUMENT_ANNIVERSARY_BASES["LEAD"];
+  return [];
+}
 
 // Display priority when multiple categories land on the same bar or collide on axis pills
 export const CATEGORY_PRIORITY: Record<ImportantDateCategory, number> = {
@@ -262,8 +334,9 @@ export function computeImportantDateMarkers(params: {
   toggles: Record<ImportantDateCategory, boolean>;
   customPinnedDates: CustomPinnedDate[];
   timePerUnit?: string;
+  activeSymbol?: string;
 }): ImportantDateMarker[] {
-  const { candles, lowestSeed, highestSeed, toggles, customPinnedDates, timePerUnit } = params;
+  const { candles, lowestSeed, highestSeed, toggles, customPinnedDates, timePerUnit, activeSymbol } = params;
   if (!candles || candles.length === 0) return [];
 
   const anyEnabled =
@@ -391,25 +464,27 @@ export function computeImportantDateMarkers(params: {
     ? manualSeeds
     : [{ ms: parsedCandles[0].ms, prefix: "O" }];
 
-  // 2. SHORT-TERM CORRECTIONS (Orange #D97706): 7..90 calendar days from active seeds
+  // 2. SHORT-TERM & SUB-CHECKPOINTS (Orange #D97706): 7, 10, 14, 20, 21 + 30°, 45°, 52d, 60°, 90°
   if (toggles.SHORT_TERM) {
     for (const seed of activeSeeds) {
       for (const days of SHORT_TERM_DAY_COUNTS) {
         const match = findNearestCandle(seed.ms + days * MS_PER_DAY, snapTolerance);
         if (match) {
-          addMarker(match, "SHORT_TERM", `${days}d`);
+          const degTag = days % 30 === 0 ? `${days}d (${days}°)` : `${days}d`;
+          addMarker(match, "SHORT_TERM", degTag);
         }
       }
     }
   }
 
-  // 3. LONG-DURATION CYCLES (Violet #7C3AED): 120, 144, 180, 270, 360d + multi-year structural marks
+  // 3. LONG-DURATION CYCLES (Violet #7C3AED): full 30°-step ladder 120..360d + 144d + multi-year structural marks
   if (toggles.LONG_DURATION) {
     for (const seed of activeSeeds) {
       for (const days of LONG_DURATION_DAY_COUNTS) {
         const match = findNearestCandle(seed.ms + days * MS_PER_DAY, snapTolerance);
         if (match) {
-          addMarker(match, "LONG_DURATION", `${days}d`);
+          const degTag = days % 30 === 0 ? `${days}d (${days}°)` : `${days}d`;
+          addMarker(match, "LONG_DURATION", degTag);
         }
       }
       for (const cyc of MULTI_YEAR_LONG_CYCLES) {
@@ -421,17 +496,19 @@ export function computeImportantDateMarkers(params: {
     }
   }
 
-  // 4. ANNIVERSARY DATES (Blue #2563EB): +365 / +730 / +1095d multi-year echoes (±1-2d snap)
+  // 4. ANNIVERSARY DATES (Blue #2563EB):
+  //    (a) Manual-seed +365/+730/+1095d multi-year echoes
+  //    (b) Indian instrument incorporation / listing / base anniversary offsets (excluding bullion)
   if (toggles.ANNIVERSARY) {
+    const firstYr = new Date(minMs).getUTCFullYear();
+    const lastYr = new Date(maxMs).getUTCFullYear();
+
     for (const seed of activeSeeds) {
       const seedDate = new Date(seed.ms);
       const seedYr = seedDate.getUTCFullYear();
-      const firstYr = new Date(minMs).getUTCFullYear();
-      const lastYr = new Date(maxMs).getUTCFullYear();
 
       // Forward multi-year anniversaries (+365, +730, +1095, ...)
       for (let yrOffset = 1; seedYr + yrOffset <= lastYr + 1; yrOffset++) {
-        // Use exact calendar anniversary date (aligns with +365/+730/+1095 within ±1d on leap years)
         const targetMs = Date.UTC(
           seedYr + yrOffset,
           seedDate.getUTCMonth(),
@@ -455,6 +532,21 @@ export function computeImportantDateMarkers(params: {
           if (match) {
             addMarker(match, "ANNIVERSARY", `-${yrOffset}Y Anniv`);
           }
+        }
+      }
+    }
+
+    // Instrument incorporation / listing / base anniversary offsets across loaded years
+    const instBases = getInstrumentAnniversaryBases(activeSymbol);
+    for (const base of instBases) {
+      const startAnnivYr = Math.max(firstYr, base.baseYear);
+      for (let yr = startAnnivYr; yr <= lastYr; yr++) {
+        const targetMs = Date.UTC(yr, base.month - 1, base.day);
+        const match = findNearestCandle(targetMs, snapTolerance);
+        if (match) {
+          const age = yr - base.baseYear;
+          const ageSuffix = age > 0 ? ` (${age}Y)` : " (Base)";
+          addMarker(match, "ANNIVERSARY", `${base.tag}${ageSuffix}`);
         }
       }
     }

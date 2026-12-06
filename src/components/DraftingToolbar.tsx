@@ -130,6 +130,7 @@ export const DraftingToolbar: React.FC<DraftingToolbarProps> = ({
       },
       customPinnedDates,
       timePerUnit,
+      activeSymbol: DataDisplayCoordinator.getState().activeSymbol,
     });
     for (const m of markers) {
       const seen = new Set<ImportantDateCategory>();

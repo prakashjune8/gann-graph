@@ -135,6 +135,8 @@ export const GannCanvas: React.FC<GannCanvasProps> = ({
   const customPinnedDates = useGridState((s) => s.customPinnedDates);
   const transparentOverlay = useGridState((s) => s.transparentOverlay);
 
+  const activeSymbol = DataDisplayCoordinator.getState().activeSymbol || "NIFTY 50";
+
   // Memoized Color-Coded Important Date Markers (O(n) only when data/seeds/toggles/timeframe change)
   const importantDateMarkers = useMemo(
     () =>
@@ -145,8 +147,9 @@ export const GannCanvas: React.FC<GannCanvasProps> = ({
         toggles: importantDateToggles,
         customPinnedDates,
         timePerUnit,
+        activeSymbol,
       }),
-    [candles, lowestSeed, highestSeed, importantDateToggles, customPinnedDates, timePerUnit]
+    [candles, lowestSeed, highestSeed, importantDateToggles, customPinnedDates, timePerUnit, activeSymbol]
   );
 
   // O(1) lookup by gridCol for cursor hover readout
