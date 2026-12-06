@@ -14,6 +14,7 @@ import {
 import {
   XAxisTimeMode,
   ImportantDateCategory,
+  ShortTermRangeId,
   CustomPinnedDate,
 } from "../modules/time-cycles";
 import {
@@ -244,6 +245,7 @@ export interface GridState {
   // Dual X-Axis Time Display & Color-Coded Important Dates State
   xAxisTimeMode: XAxisTimeMode;
   importantDateToggles: Record<ImportantDateCategory, boolean>;
+  shortTermRanges: Record<ShortTermRangeId, boolean>;
   customPinnedDates: CustomPinnedDate[];
 
   // Transparent Overlay Sheet State (General Sq52/90/144/Circle360 + Custom User-Defined)
@@ -259,6 +261,7 @@ export interface GridState {
   // Actions
   setXAxisTimeMode: (mode: XAxisTimeMode) => void;
   toggleImportantDateCategory: (cat: ImportantDateCategory) => void;
+  toggleShortTermRange: (id: ShortTermRangeId) => void;
   addCustomPinnedDate: (date: string, label?: string) => void;
   deleteCustomPinnedDate: (id: string) => void;
   setSelectedAngleId: (id: string | null) => void;
@@ -550,9 +553,17 @@ export const useGridState = create<GridState>((set, get) => ({
     LONG_DURATION: true,
     CUSTOM_PINNED: true,
   },
+  shortTermRanges: { D7_14: false, D21_28: true, D28_34: false },
   customPinnedDates: [],
 
   setXAxisTimeMode: (mode) => set({ xAxisTimeMode: mode }),
+  toggleShortTermRange: (id) =>
+    set((s) => ({
+      shortTermRanges: {
+        ...s.shortTermRanges,
+        [id]: !s.shortTermRanges[id],
+      },
+    })),
   toggleImportantDateCategory: (cat) =>
     set((s) => ({
       importantDateToggles: {

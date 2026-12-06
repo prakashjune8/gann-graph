@@ -13,6 +13,8 @@ import {
   ImportantDateCategory,
   XAxisTimeMode,
   computeImportantDateMarkers,
+  computeTimeCycleTableSummary,
+  SHORT_TERM_RANGE_SPECS,
 } from "../modules/time-cycles";
 import {
   GENERAL_SHEET_SPECS,
@@ -85,6 +87,8 @@ export const DraftingToolbar: React.FC<DraftingToolbarProps> = ({
   const setXAxisTimeMode = useGridState((s) => s.setXAxisTimeMode);
   const importantDateToggles = useGridState((s) => s.importantDateToggles);
   const toggleImportantDateCategory = useGridState((s) => s.toggleImportantDateCategory);
+  const shortTermRanges = useGridState((s) => s.shortTermRanges);
+  const toggleShortTermRange = useGridState((s) => s.toggleShortTermRange);
   const customPinnedDates = useGridState((s) => s.customPinnedDates);
   const addCustomPinnedDate = useGridState((s) => s.addCustomPinnedDate);
   const deleteCustomPinnedDate = useGridState((s) => s.deleteCustomPinnedDate);
@@ -107,17 +111,11 @@ export const DraftingToolbar: React.FC<DraftingToolbarProps> = ({
   const [openMenu, setOpenMenu] = useState<"NONE" | "TOOLS" | "OVERLAYS" | "SHEETS" | "TIME_CYCLES" | "SCALING">("NONE");
   const menuContainerRef = useRef<HTMLDivElement | null>(null);
 
-  // Live matched count per Important Date category (computed only when Overlays menu is open)
-  const importantDateCounts = useMemo(() => {
-    const counts: Record<ImportantDateCategory, number> = {
-      SHORT_TERM: 0,
-      SEASONAL: 0,
-      INTERMEDIATE_SEASONAL: 0,
-      ANNIVERSARY: 0,
-      LONG_DURATION: 0,
-      CUSTOM_PINNED: 0,
-    };
-    if (openMenu !== "TIME_CYCLES" || candles.length === 0) return counts;
+  // Live Visual Time-Cycle Master Table summary (counts + latest matched date/tag per layer)
+  const timeCycleSummary = useMemo(() => {
+    if (openMenu !== "TIME_CYCLES" || candles.length === 0) {
+      return computeTimeCycleTableSummary([]);
+    }
     const markers = computeImportantDateMarkers({
       candles,
       lowestSeed,
@@ -134,16 +132,7 @@ export const DraftingToolbar: React.FC<DraftingToolbarProps> = ({
       timePerUnit,
       activeSymbol: DataDisplayCoordinator.getState().activeSymbol,
     });
-    for (const m of markers) {
-      const seen = new Set<ImportantDateCategory>();
-      for (const e of m.entries) {
-        if (!seen.has(e.category)) {
-          counts[e.category] += 1;
-          seen.add(e.category);
-        }
-      }
-    }
-    return counts;
+    return computeTimeCycleTableSummary(markers);
   }, [openMenu, candles, lowestSeed, highestSeed, customPinnedDates, timePerUnit]);
 
   // Close Tools / Overlays dropdown on outside click or Escape
@@ -1458,7 +1447,7 @@ export const DraftingToolbar: React.FC<DraftingToolbarProps> = ({
                   alignItems: "center",
                 }}
               >
-                <span>IMPORTANT DATE HIGHLIGHTS</span>
+                <span>TIME-CYCLE MASTER TABLE</span>
                 <span style={{ fontSize: "8.5px", fontWeight: "normal", color: "#546E7A" }}>
                   {lowestSeed || highestSeed ? "Manual Seed" : "Origin Base"}
                 </span>
@@ -1468,7 +1457,9 @@ export const DraftingToolbar: React.FC<DraftingToolbarProps> = ({
               ).map((cat) => {
                 const info = IMPORTANT_DATE_COLORS[cat];
                 const isOn = importantDateToggles[cat];
-                const matchCount = importantDateCounts[cat];
+                const summary = timeCycleSummary[cat];
+                const matchCount = summary?.count ?? 0;
+                const nextDateStr = summary?.nextDate || "—";
                 return (
                   <button
                     key={cat}
@@ -1500,12 +1491,64 @@ export const DraftingToolbar: React.FC<DraftingToolbarProps> = ({
                       {info.label}
                     </span>
                     <span style={{ display: "flex", alignItems: "center", gap: "5px" }}>
-                      <span style={{ fontSize: "8.5px", opacity: 0.78 }}>({matchCount})</span>
+                      <span style={{ fontSize: "8.5px", opacity: 0.78 }}>{nextDateStr} · ({matchCount})</span>
                       <span>{isOn ? "✓ ON" : "OFF"}</span>
                     </span>
                   </button>
                 );
               })}
+
+              {/* Dedicated Short-Term Correction Day-Range Highlighter Pill Strip */}
+              <div
+                style={{
+                  marginTop: "3px",
+                  paddingTop: "5px",
+                  borderTop: "1px solid rgba(217, 119, 6, 0.25)",
+                  display: "flex",
+                  flexDirection: "column",
+                  gap: "4px",
+                }}
+              >
+                <div
+                  style={{
+                    display: "flex",
+                    justifyContent: "space-between",
+                    alignItems: "center",
+                    fontSize: "8.5px",
+                    fontWeight: "bold",
+                    color: "#B45309",
+                  }}
+                >
+                  <span>SHORT-TERM DAY-RANGE SHADING</span>
+                  <span style={{ fontWeight: "normal", opacity: 0.85 }}>Dashed Band</span>
+                </div>
+                <div style={{ display: "flex", flexWrap: "wrap", gap: "4px" }}>
+                  {SHORT_TERM_RANGE_SPECS.map((spec) => {
+                    const active = shortTermRanges[spec.id];
+                    return (
+                      <button
+                        key={spec.id}
+                        onClick={() => toggleShortTermRange(spec.id)}
+                        title={spec.desc}
+                        style={{
+                          ...buttonStyle,
+                          flex: "1 1 auto",
+                          justifyContent: "center",
+                          padding: "3px 6px",
+                          fontSize: "8.5px",
+                          backgroundColor: active ? "#FEF3C7" : "#FFFFFF",
+                          borderColor: active ? "#D97706" : "rgba(217, 119, 6, 0.35)",
+                          color: active ? "#92400E" : "#555",
+                          fontWeight: active ? "bold" : "normal",
+                        }}
+                      >
+                        {active ? "✓ " : ""}
+                        {spec.label}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
 
               {/* Inline Custom Pinned Date Input */}
               <div style={{ display: "flex", gap: "4px", marginTop: "2px" }}>

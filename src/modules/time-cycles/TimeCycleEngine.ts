@@ -10,6 +10,70 @@ export type ImportantDateCategory =
   | "LONG_DURATION"
   | "CUSTOM_PINNED";
 
+export type ShortTermRangeId = "D7_14" | "D21_28" | "D28_34";
+
+export interface ShortTermRangeSpec {
+  id: ShortTermRangeId;
+  label: string;
+  shortLabel: string;
+  startDay: number;
+  endDay: number;
+  highlightDay?: number;
+  highlightLabel?: string;
+  desc: string;
+}
+
+export const SHORT_TERM_RANGE_SPECS: ShortTermRangeSpec[] = [
+  {
+    id: "D7_14",
+    label: "7–14d",
+    shortLabel: "7–14d",
+    startDay: 7,
+    endDay: 14,
+    desc: "1–2 week minor pullback / counter-trend exhaustion zone",
+  },
+  {
+    id: "D21_28",
+    label: "21–28d (~23d 1/16 Yr)",
+    shortLabel: "21–28d (~23d)",
+    startDay: 21,
+    endDay: 28,
+    highlightDay: 23,
+    highlightLabel: "~23d (1/16 Yr)",
+    desc: "3–4 week counter-trend reaction/rally window centered on Gann's ~23-day (1/16th year) rule",
+  },
+  {
+    id: "D28_34",
+    label: "28–34d Drift",
+    shortLabel: "28–34d Drift",
+    startDay: 28,
+    endDay: 34,
+    highlightDay: 33,
+    highlightLabel: "33–34d",
+    desc: "28-day to 33–34-day monthly drift & time-overbalance watch zone",
+  },
+];
+
+export interface ShortTermCorrectionBand {
+  id: ShortTermRangeId;
+  label: string;
+  shortLabel: string;
+  seedPrefix: string;
+  startCol: number;
+  endCol: number;
+  startDate: string;
+  endDate: string;
+  highlightCol?: number;
+  highlightLabel?: string;
+}
+
+export interface TimeCycleCategorySummary {
+  category: ImportantDateCategory;
+  count: number;
+  nextDate: string;
+  nextTag: string;
+}
+
 export interface CustomPinnedDate {
   id: string;
   date: string; // YYYY-MM-DD
@@ -628,7 +692,7 @@ export function computeImportantDateMarkers(params: {
     }
   }
 
-  // 5. CUSTOM PINNED DATES (Teal #0D9488)
+  // 5. CUSTOM PINNED DATES (Rose #BE185D)
   if (toggles.CUSTOM_PINNED && customPinnedDates.length > 0) {
     for (const pin of customPinnedDates) {
       const ms = parseISODateUTC(pin.date);
@@ -641,4 +705,140 @@ export function computeImportantDateMarkers(params: {
   }
 
   return Array.from(markerMap.values()).sort((a, b) => a.gridCol - b.gridCol);
+}
+
+/**
+ * Computes shaded Short-Term Correction Day-Range Bands (7-14d, 21-28d with ~23d 1/16 Yr highlight, 28-34d drift)
+ * anchored strictly read-only to active manual seeds (or origin bar fallback) in Quadrant I (+x >= 0).
+ */
+export function computeShortTermCorrectionBands(params: {
+  candles: CandleData[];
+  lowestSeed: ManualSeedPoint | null;
+  highestSeed: ManualSeedPoint | null;
+  activeRanges: Record<ShortTermRangeId, boolean>;
+  timePerUnit?: string;
+}): ShortTermCorrectionBand[] {
+  const { candles, lowestSeed, highestSeed, activeRanges, timePerUnit } = params;
+  if (!candles || candles.length === 0) return [];
+
+  const enabledSpecs = SHORT_TERM_RANGE_SPECS.filter((spec) => activeRanges[spec.id]);
+  if (enabledSpecs.length === 0) return [];
+
+  const parsedCandles: { col: number; date: string; ms: number }[] = [];
+  for (let i = 0; i < candles.length; i++) {
+    const c = candles[i];
+    if (c.gridCol < 0) continue;
+    const ms = parseISODateUTC(c.timestamp);
+    if (ms !== null) {
+      parsedCandles.push({ col: c.gridCol, date: formatISODateUTC(ms), ms });
+    }
+  }
+  if (parsedCandles.length === 0) return [];
+
+  const lastBar = parsedCandles[parsedCandles.length - 1];
+  const daysPerCol = isMonthlyTimeframe(timePerUnit)
+    ? 30.4375
+    : isWeeklyTimeframe(timePerUnit)
+    ? 7
+    : 1.4;
+
+  // Map any target timestamp (past or future projection) to a non-negative Quadrant I gridCol
+  const resolveColForMs = (targetMs: number): { col: number; date: string } => {
+    if (targetMs <= lastBar.ms) {
+      let lo = 0;
+      let hi = parsedCandles.length - 1;
+      while (lo < hi) {
+        const mid = (lo + hi) >> 1;
+        if (parsedCandles[mid].ms < targetMs) lo = mid + 1;
+        else hi = mid;
+      }
+      let best = parsedCandles[lo];
+      if (lo > 0 && Math.abs(parsedCandles[lo - 1].ms - targetMs) < Math.abs(best.ms - targetMs)) {
+        best = parsedCandles[lo - 1];
+      }
+      return { col: Math.max(0, best.col), date: best.date };
+    }
+    const extraDays = (targetMs - lastBar.ms) / MS_PER_DAY;
+    const projectedCol = Math.max(0, Math.round(lastBar.col + extraDays / daysPerCol));
+    return { col: projectedCol, date: formatISODateUTC(targetMs) };
+  };
+
+  const seeds: { ms: number; prefix: string }[] = [];
+  if (lowestSeed?.date) {
+    const ms = parseISODateUTC(lowestSeed.date);
+    if (ms !== null) seeds.push({ ms, prefix: "L" });
+  }
+  if (highestSeed?.date) {
+    const ms = parseISODateUTC(highestSeed.date);
+    if (ms !== null) seeds.push({ ms, prefix: "H" });
+  }
+  if (seeds.length === 0) {
+    seeds.push({ ms: parsedCandles[0].ms, prefix: "O" });
+  }
+
+  const bands: ShortTermCorrectionBand[] = [];
+  for (const seed of seeds) {
+    for (const spec of enabledSpecs) {
+      const startRes = resolveColForMs(seed.ms + spec.startDay * MS_PER_DAY);
+      const endRes = resolveColForMs(seed.ms + spec.endDay * MS_PER_DAY);
+      const startCol = Math.min(startRes.col, endRes.col);
+      const endCol = Math.max(startRes.col + 1, endRes.col);
+
+      let highlightCol: number | undefined;
+      if (spec.highlightDay !== undefined) {
+        highlightCol = resolveColForMs(seed.ms + spec.highlightDay * MS_PER_DAY).col;
+      }
+
+      bands.push({
+        id: spec.id,
+        label: spec.label,
+        shortLabel: spec.shortLabel,
+        seedPrefix: seed.prefix,
+        startCol,
+        endCol,
+        startDate: startRes.date,
+        endDate: endRes.date,
+        highlightCol,
+        highlightLabel: spec.highlightLabel,
+      });
+    }
+  }
+
+  return bands;
+}
+
+/**
+ * Computes per-category live match counts and next/latest key date for the Visual Time-Cycle Master Table.
+ */
+export function computeTimeCycleTableSummary(
+  markers: ImportantDateMarker[]
+): Record<ImportantDateCategory, TimeCycleCategorySummary> {
+  const categories: ImportantDateCategory[] = [
+    "SEASONAL",
+    "INTERMEDIATE_SEASONAL",
+    "LONG_DURATION",
+    "SHORT_TERM",
+    "ANNIVERSARY",
+    "CUSTOM_PINNED",
+  ];
+
+  const result = {} as Record<ImportantDateCategory, TimeCycleCategorySummary>;
+  for (const cat of categories) {
+    result[cat] = { category: cat, count: 0, nextDate: "—", nextTag: "" };
+  }
+
+  for (const m of markers) {
+    const seen = new Set<ImportantDateCategory>();
+    for (const e of m.entries) {
+      if (!seen.has(e.category)) {
+        seen.add(e.category);
+        result[e.category].count += 1;
+        // Track latest chronological matched bar date & tag in dataset
+        result[e.category].nextDate = m.shortDate;
+        result[e.category].nextTag = e.tag;
+      }
+    }
+  }
+
+  return result;
 }

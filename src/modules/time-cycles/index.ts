@@ -7,6 +7,7 @@ export {
   MULTI_YEAR_LONG_CYCLES,
   NATURAL_SEASONAL_PERIODS,
   SEASONAL_MONTH_DAYS,
+  SHORT_TERM_RANGE_SPECS,
   INDIAN_INSTRUMENT_ANNIVERSARY_BASES,
   getInstrumentAnniversaryBases,
   CATEGORY_PRIORITY,
@@ -17,11 +18,17 @@ export {
   resolveDateForGridCol,
   buildMarkerColMap,
   computeImportantDateMarkers,
+  computeShortTermCorrectionBands,
+  computeTimeCycleTableSummary,
 } from "./TimeCycleEngine";
 
 export type {
   XAxisTimeMode,
   ImportantDateCategory,
+  ShortTermRangeId,
+  ShortTermRangeSpec,
+  ShortTermCorrectionBand,
+  TimeCycleCategorySummary,
   CustomPinnedDate,
   ImportantDateEntry,
   ImportantDateMarker,

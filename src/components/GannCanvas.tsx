@@ -17,6 +17,7 @@ import {
 } from "../modules/custom-angles";
 import {
   computeImportantDateMarkers,
+  computeShortTermCorrectionBands,
   buildMarkerColMap,
   CATEGORY_PRIORITY,
   resolveDateForGridCol,
@@ -132,6 +133,7 @@ export const GannCanvas: React.FC<GannCanvasProps> = ({
   const addCustomAngle = useGridState((s) => s.addCustomAngle);
   const xAxisTimeMode = useGridState((s) => s.xAxisTimeMode);
   const importantDateToggles = useGridState((s) => s.importantDateToggles);
+  const shortTermRanges = useGridState((s) => s.shortTermRanges);
   const customPinnedDates = useGridState((s) => s.customPinnedDates);
   const transparentOverlay = useGridState((s) => s.transparentOverlay);
 
@@ -156,6 +158,19 @@ export const GannCanvas: React.FC<GannCanvasProps> = ({
   const markerByCol = useMemo(
     () => buildMarkerColMap(importantDateMarkers),
     [importantDateMarkers]
+  );
+
+  // Memoized Short-Term Correction Day-Range Bands (7-14d, 21-28d ~23d 1/16 Yr, 28-34d Drift)
+  const shortTermBands = useMemo(
+    () =>
+      computeShortTermCorrectionBands({
+        candles,
+        lowestSeed,
+        highestSeed,
+        activeRanges: shortTermRanges,
+        timePerUnit,
+      }),
+    [candles, lowestSeed, highestSeed, shortTermRanges, timePerUnit]
   );
 
   const [hoveredSeedCandle, setHoveredSeedCandle] = useState<CandleData | null>(null);
@@ -907,6 +922,90 @@ export const GannCanvas: React.FC<GannCanvasProps> = ({
       ctx.restore();
     }
 
+    // 5a0. Short-Term Correction Shaded Day-Range Bands (7-14d, 21-28d ~23d 1/16 Yr, 28-34d Drift)
+    if (shortTermBands.length > 0) {
+      ctx.save();
+      const topRulerClip = showTopAxis ? 30 : 0;
+      const q1ClipLeft = Math.max(mainLeft, Math.round(pan.x));
+      const q1ClipBottom = Math.min(height, Math.round(pan.y));
+      const q1ClipW = Math.max(0, mainRight - q1ClipLeft);
+      const q1ClipH = Math.max(0, q1ClipBottom - topRulerClip);
+
+      if (q1ClipW > 0 && q1ClipH > 0) {
+        ctx.beginPath();
+        ctx.rect(q1ClipLeft, topRulerClip, q1ClipW, q1ClipH);
+        ctx.clip();
+
+        for (const band of shortTermBands) {
+          const x1 = Math.round(pan.x + band.startCol * scaledBase) + 0.5;
+          const x2 = Math.round(pan.x + band.endCol * scaledBase) + 0.5;
+          if (x2 < q1ClipLeft || x1 > mainRight) continue;
+
+          const drawX1 = Math.max(q1ClipLeft, x1);
+          const drawX2 = Math.min(mainRight, x2);
+          const drawW = Math.max(2, drawX2 - drawX1);
+
+          // Subtle translucent amber day-range wash (candles & wicks remain crisp)
+          ctx.fillStyle = "rgba(217, 119, 6, 0.085)";
+          ctx.fillRect(drawX1, topRulerClip, drawW, q1ClipH);
+
+          // Short-dashed vertical borders on start & end day of the correction window
+          ctx.strokeStyle = "rgba(217, 119, 6, 0.58)";
+          ctx.lineWidth = 1.1;
+          ctx.setLineDash([3, 3]);
+          ctx.beginPath();
+          if (x1 >= q1ClipLeft && x1 <= mainRight) {
+            ctx.moveTo(x1, topRulerClip);
+            ctx.lineTo(x1, q1ClipBottom);
+          }
+          if (x2 >= q1ClipLeft && x2 <= mainRight) {
+            ctx.moveTo(x2, topRulerClip);
+            ctx.lineTo(x2, q1ClipBottom);
+          }
+          ctx.stroke();
+
+          // Explicit ~23d (1/16 Yr) or 33-34d accent dashed line inside the shaded window
+          if (band.highlightCol !== undefined) {
+            const hx = Math.round(pan.x + band.highlightCol * scaledBase) + 0.5;
+            if (hx >= q1ClipLeft && hx <= mainRight) {
+              ctx.strokeStyle = "#B45309";
+              ctx.lineWidth = 1.3;
+              ctx.setLineDash([4, 2]);
+              ctx.beginPath();
+              ctx.moveTo(hx, topRulerClip);
+              ctx.lineTo(hx, q1ClipBottom);
+              ctx.stroke();
+            }
+          }
+
+          // Compact top ribbon badge below top-row cycle pills (zero overlap)
+          const midX = (drawX1 + drawX2) / 2;
+          const ribbonLabel = band.shortLabel;
+          ctx.setLineDash([]);
+          ctx.font = "bold 8px 'Courier New', Courier, monospace";
+          const rw = ctx.measureText(ribbonLabel).width + 8;
+          const rx = midX - rw / 2;
+          const ry = topRulerClip + 22;
+          if (rx >= q1ClipLeft + 2 && rx + rw <= mainRight - 2) {
+            ctx.fillStyle = "rgba(255, 251, 235, 0.90)";
+            ctx.strokeStyle = "#D97706";
+            ctx.lineWidth = 0.95;
+            ctx.beginPath();
+            if (ctx.roundRect) ctx.roundRect(rx, ry, rw, 12, 3);
+            else ctx.rect(rx, ry, rw, 12);
+            ctx.fill();
+            ctx.stroke();
+
+            ctx.fillStyle = "#B45309";
+            ctx.textAlign = "center";
+            ctx.textBaseline = "middle";
+            ctx.fillText(ribbonLabel, midX, ry + 6);
+          }
+        }
+      }
+      ctx.restore();
+    }
+
     // 5a. Subtle Color-Coded Important Date Vertical Guides & Top Badges (Strictly Quadrant I, Collision-Safe)
     if (importantDateMarkers.length > 0) {
       ctx.save();
@@ -959,20 +1058,20 @@ export const GannCanvas: React.FC<GannCanvasProps> = ({
         ctx.textBaseline = "middle";
 
         for (const { mx, marker } of prioritized) {
-          const labelStr =
-            marker.entries.length > 1
-              ? `${marker.tag} +${marker.entries.length - 1}`
-              : marker.tag;
+          const isConfluence = marker.entries.length >= 2;
+          const labelStr = isConfluence
+            ? `⚡${marker.entries.length}× ${marker.tag}`
+            : marker.tag;
           const tw = ctx.measureText(labelStr).width + 8;
           const bx = mx - tw / 2;
           const by = topRulerClip + 5;
           if (placedIntervals.some((it) => bx - 4 <= it.right && bx + tw + 4 >= it.left)) continue;
           placedIntervals.push({ left: bx, right: bx + tw });
 
-          ctx.globalAlpha = 0.94;
-          ctx.fillStyle = "#FAF9F5";
-          ctx.strokeStyle = marker.color;
-          ctx.lineWidth = 1.1;
+          ctx.globalAlpha = 0.96;
+          ctx.fillStyle = isConfluence ? "#FFFBEB" : "#FAF9F5";
+          ctx.strokeStyle = isConfluence ? "#D97706" : marker.color;
+          ctx.lineWidth = isConfluence ? 1.4 : 1.1;
           ctx.beginPath();
           if (ctx.roundRect) ctx.roundRect(bx, by, tw, 13, 3);
           else ctx.rect(bx, by, tw, 13);
@@ -1167,6 +1266,7 @@ export const GannCanvas: React.FC<GannCanvasProps> = ({
     swingPoints,
     customAngles,
     importantDateMarkers,
+    shortTermBands,
     transparentOverlay,
     lowestSeed,
     highestSeed,
@@ -1905,9 +2005,16 @@ export const GannCanvas: React.FC<GannCanvasProps> = ({
     const inchY = (cursorGrid.row / subdivisions).toFixed(2);
     const cursorDateStr = resolveDateForGridCol(candles, cursorGrid.col, timePerUnit);
     const activeDateMarker = markerByCol.get(cursorGrid.col) || null;
-    const cycleSuffix = activeDateMarker
-      ? ` | ${activeDateMarker.entries.map((e) => `${e.categoryName}: ${e.tag}`).join(" · ")}`
-      : "";
+    const activeBandTags = shortTermBands
+      .filter((b) => cursorGrid.col >= b.startCol && cursorGrid.col <= b.endCol)
+      .map((b) => `Range: ${b.label}`);
+    const markerTags = activeDateMarker
+      ? activeDateMarker.entries.map((e) => `${e.categoryName}: ${e.tag}`)
+      : [];
+    const allCycleTags = [...markerTags, ...activeBandTags];
+    const confluencePrefix = allCycleTags.length >= 2 ? "⚡CONFLUENCE " : "";
+    const cycleSuffix =
+      allCycleTags.length > 0 ? ` | ${confluencePrefix}${allCycleTags.join(" · ")}` : "";
     const badgeText = `T+${cursorGrid.col} (${cursorDateStr}) | (${inchX}", ${inchY}") \u20B9${snappedPrice.toLocaleString("en-IN")}${cycleSuffix}`;
 
     ctx.font = "bold 9px 'Courier New', Courier, monospace";
@@ -2012,6 +2119,7 @@ export const GannCanvas: React.FC<GannCanvasProps> = ({
     candles,
     timePerUnit,
     markerByCol,
+    shortTermBands,
     transparentOverlay,
     lowestSeed,
     highestSeed,
