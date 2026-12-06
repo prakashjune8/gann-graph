@@ -112,6 +112,7 @@ export const DraftingToolbar: React.FC<DraftingToolbarProps> = ({
     const counts: Record<ImportantDateCategory, number> = {
       SHORT_TERM: 0,
       SEASONAL: 0,
+      INTERMEDIATE_SEASONAL: 0,
       ANNIVERSARY: 0,
       LONG_DURATION: 0,
       CUSTOM_PINNED: 0,
@@ -124,6 +125,7 @@ export const DraftingToolbar: React.FC<DraftingToolbarProps> = ({
       toggles: {
         SHORT_TERM: true,
         SEASONAL: true,
+        INTERMEDIATE_SEASONAL: true,
         ANNIVERSARY: true,
         LONG_DURATION: true,
         CUSTOM_PINNED: true,
@@ -1462,7 +1464,7 @@ export const DraftingToolbar: React.FC<DraftingToolbarProps> = ({
                 </span>
               </div>
               {(
-                ["SEASONAL", "ANNIVERSARY", "LONG_DURATION", "SHORT_TERM", "CUSTOM_PINNED"] as ImportantDateCategory[]
+                ["SEASONAL", "INTERMEDIATE_SEASONAL", "LONG_DURATION", "SHORT_TERM", "ANNIVERSARY", "CUSTOM_PINNED"] as ImportantDateCategory[]
               ).map((cat) => {
                 const info = IMPORTANT_DATE_COLORS[cat];
                 const isOn = importantDateToggles[cat];

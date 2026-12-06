@@ -545,6 +545,7 @@ export const useGridState = create<GridState>((set, get) => ({
   importantDateToggles: {
     SHORT_TERM: false,
     SEASONAL: true,
+    INTERMEDIATE_SEASONAL: true,
     ANNIVERSARY: true,
     LONG_DURATION: true,
     CUSTOM_PINNED: true,

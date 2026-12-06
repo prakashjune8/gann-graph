@@ -5,6 +5,7 @@ export type XAxisTimeMode = "T_PLUS_ONLY" | "CALENDAR_DATES" | "T_PLUS_KEY_DATES
 export type ImportantDateCategory =
   | "SHORT_TERM"
   | "SEASONAL"
+  | "INTERMEDIATE_SEASONAL"
   | "ANNIVERSARY"
   | "LONG_DURATION"
   | "CUSTOM_PINNED";
@@ -37,42 +38,83 @@ export const IMPORTANT_DATE_COLORS: Record<
   ImportantDateCategory,
   { color: string; shortName: string; label: string; desc: string }
 > = {
-  SHORT_TERM: {
-    color: "#D97706",
-    shortName: "Short-Term",
-    label: "Short-Term & Sub-Checkpoints",
-    desc: "7, 10, 14, 20, 21 sub-checkpoints + 23d (1/16 Yr) counter-trend + 30°, 45°, 52d, 60°, 90° steps",
-  },
   SEASONAL: {
     color: "#059669",
+    shortName: "Cardinal",
+    label: "Solar Cardinal Dates",
+    desc: "Mar 21 (Cardinal 0° Spring Eq), Jun 22 (Cardinal 90° Summer Sol), Sep 23 (Cardinal 180° Fall Eq), Dec 22 (Cardinal 270° Winter Sol)",
+  },
+  INTERMEDIATE_SEASONAL: {
+    color: "#0D9488",
     shortName: "Seasonal",
-    label: "Seasonal Warning Windows",
-    desc: "Mar 21-anchored 1/8..1 natural year (May 5/6, Jun 20-22, Jul 23, Aug 8, Sep 23, Nov 8, Nov 22, Feb 4/5, Mar 20) + Jan 5-6, Jul 7, Dec 22",
+    label: "Intermediate Seasonal Dates",
+    desc: "Jan 5-6 (Seas), Feb 5 (7/8 Yr • 315°), May 6 (1/8 Yr • 45°), Jul 7 (Seas), Aug 8 (3/8 Yr • 135°), Nov 8 (5/8 Yr • 225°)",
+  },
+  SHORT_TERM: {
+    color: "#D97706",
+    shortName: "Month Dur",
+    label: "Important Month Durations",
+    desc: "30d–360d monthly durations (1 Mo..12 Mo with fractions) + ~23d (1/16 Yr) + 7/10/14/20/21 sub-checkpoints",
+  },
+  LONG_DURATION: {
+    color: "#7C3AED",
+    shortName: "Circle Deg",
+    label: "Circle Degree Dates (° & 1/8)",
+    desc: "45° (1/8), 90° (2/8), 120° (1/3), 135° (3/8), 180° (4/8), 225° (5/8), 240° (2/3), 270° (6/8), 315° (7/8), 360° (8/8) + multi-year",
   },
   ANNIVERSARY: {
     color: "#2563EB",
     shortName: "Anniversary",
-    label: "Seed & Listing Anniversaries",
+    label: "Seed & Instrument Anniversaries",
     desc: "Manual seed +365/+730/+1095d echoes + Indian instrument base/listing anniversary offsets",
   },
-  LONG_DURATION: {
-    color: "#7C3AED",
-    shortName: "Long-Duration",
-    label: "30°–360° & Long Cycles",
-    desc: "120, 144, 150, 180, 210, 240, 270, 300, 330, 360 calendar-day/degree steps + multi-year cycles",
-  },
   CUSTOM_PINNED: {
-    color: "#0D9488",
+    color: "#BE185D",
     shortName: "Pinned",
     label: "Custom Pinned Dates",
     desc: "User-added calendar dates",
   },
 };
 
-export const SHORT_TERM_DAY_COUNTS = [7, 10, 14, 20, 21, 23, 30, 45, 52, 60, 90];
-export const LONG_DURATION_DAY_COUNTS = [120, 144, 150, 180, 210, 240, 270, 300, 330, 360];
+export const SHORT_TERM_DAY_COUNTS = [7, 10, 14, 20, 21, 23, 30, 60, 90, 120, 150, 180, 210, 240, 270, 300, 330, 360];
+export const MONTH_DURATION_SPECS: { days: number; tag: string }[] = [
+  { days: 7, tag: "7d (1W)" },
+  { days: 10, tag: "10d" },
+  { days: 14, tag: "14d (2W)" },
+  { days: 20, tag: "20d" },
+  { days: 21, tag: "21d (3W)" },
+  { days: 23, tag: "23d (1/16 Yr)" },
+  { days: 30, tag: "1 Mo • 1/12" },
+  { days: 60, tag: "2 Mo • 1/6" },
+  { days: 90, tag: "3 Mo • 1/4" },
+  { days: 120, tag: "4 Mo • 1/3" },
+  { days: 150, tag: "5 Mo • 5/12" },
+  { days: 180, tag: "6 Mo • 1/2" },
+  { days: 210, tag: "7 Mo • 7/12" },
+  { days: 240, tag: "8 Mo • 2/3" },
+  { days: 270, tag: "9 Mo • 3/4" },
+  { days: 300, tag: "10 Mo • 5/6" },
+  { days: 330, tag: "11 Mo • 11/12" },
+  { days: 360, tag: "12 Mo • 1 Yr" },
+];
+
+export const LONG_DURATION_DAY_COUNTS = [45, 90, 120, 135, 144, 180, 225, 240, 270, 315, 360];
+export const CIRCLE_DEGREE_SPECS: { days: number; tag: string }[] = [
+  { days: 45, tag: "45° (1/8)" },
+  { days: 90, tag: "90° (2/8)" },
+  { days: 120, tag: "120° (1/3)" },
+  { days: 135, tag: "135° (3/8)" },
+  { days: 144, tag: "144d (Sq12)" },
+  { days: 180, tag: "180° (4/8)" },
+  { days: 225, tag: "225° (5/8)" },
+  { days: 240, tag: "240° (2/3)" },
+  { days: 270, tag: "270° (6/8)" },
+  { days: 315, tag: "315° (7/8)" },
+  { days: 360, tag: "360° (8/8)" },
+];
+
 export const MULTI_YEAR_LONG_CYCLES: { days: number; tag: string }[] = [
-  { days: 540, tag: "540d" },
+  { days: 540, tag: "540d (1.5Y)" },
   { days: 720, tag: "720d (2Y)" },
   { days: 1080, tag: "1080d (3Y)" },
   { days: 1800, tag: "1800d (5Y)" },
@@ -95,14 +137,14 @@ export interface NaturalSeasonalPeriod {
  * dividing the solar year into 1/8, 1/4, 1/3, 3/8, 1/2, 5/8, 2/3, 7/8, and 1 full seasonal year.
  */
 export const NATURAL_SEASONAL_PERIODS: NaturalSeasonalPeriod[] = [
-  { fraction: "1/8", spanLabel: "Mar 21–May 5", startMonth: 3, startDay: 21, endMonth: 5, endDay: 5, boundaryTag: "May 5 (1/8)" },
-  { fraction: "1/4", spanLabel: "May 6–Jun 20", startMonth: 5, startDay: 6, endMonth: 6, endDay: 20, boundaryTag: "Jun 20 (1/4)" },
-  { fraction: "1/3", spanLabel: "Jun 21–Jul 23", startMonth: 6, startDay: 21, endMonth: 7, endDay: 23, boundaryTag: "Jul 23 (1/3)" },
-  { fraction: "3/8", spanLabel: "Jul 24–Aug 8", startMonth: 7, startDay: 24, endMonth: 8, endDay: 8, boundaryTag: "Aug 8 (3/8)" },
-  { fraction: "1/2", spanLabel: "Aug 9–Sep 23", startMonth: 8, startDay: 9, endMonth: 9, endDay: 23, boundaryTag: "Sep 23 (1/2 Eq)" },
-  { fraction: "5/8", spanLabel: "Sep 24–Nov 8", startMonth: 9, startDay: 24, endMonth: 11, endDay: 8, boundaryTag: "Nov 8 (5/8)" },
-  { fraction: "2/3", spanLabel: "Nov 8–Nov 22", startMonth: 11, startDay: 8, endMonth: 11, endDay: 22, boundaryTag: "Nov 22 (2/3)" },
-  { fraction: "7/8", spanLabel: "Nov 23–Feb 4", startMonth: 11, startDay: 23, endMonth: 2, endDay: 4, boundaryTag: "Feb 4-5 (7/8)" },
+  { fraction: "1/8", spanLabel: "Mar 21–May 5", startMonth: 3, startDay: 21, endMonth: 5, endDay: 5, boundaryTag: "May 6 (1/8 Yr • 45°)" },
+  { fraction: "1/4", spanLabel: "May 6–Jun 20", startMonth: 5, startDay: 6, endMonth: 6, endDay: 20, boundaryTag: "Cardinal 90° Summer Sol" },
+  { fraction: "1/3", spanLabel: "Jun 21–Jul 23", startMonth: 6, startDay: 21, endMonth: 7, endDay: 23, boundaryTag: "Jul 23 (1/3 Yr)" },
+  { fraction: "3/8", spanLabel: "Jul 24–Aug 8", startMonth: 7, startDay: 24, endMonth: 8, endDay: 8, boundaryTag: "Aug 8 (3/8 Yr • 135°)" },
+  { fraction: "1/2", spanLabel: "Aug 9–Sep 23", startMonth: 8, startDay: 9, endMonth: 9, endDay: 23, boundaryTag: "Cardinal 180° Fall Eq" },
+  { fraction: "5/8", spanLabel: "Sep 24–Nov 8", startMonth: 9, startDay: 24, endMonth: 11, endDay: 8, boundaryTag: "Nov 8 (5/8 Yr • 225°)" },
+  { fraction: "2/3", spanLabel: "Nov 8–Nov 22", startMonth: 11, startDay: 8, endMonth: 11, endDay: 22, boundaryTag: "Nov 22 (2/3 Yr)" },
+  { fraction: "7/8", spanLabel: "Nov 23–Feb 4", startMonth: 11, startDay: 23, endMonth: 2, endDay: 4, boundaryTag: "Feb 5 (7/8 Yr • 315°)" },
   { fraction: "1", spanLabel: "Feb 5–Mar 20", startMonth: 2, startDay: 5, endMonth: 3, endDay: 20, boundaryTag: "Mar 20 (1 Yr)" },
 ];
 
@@ -112,19 +154,20 @@ export const SEASONAL_MONTH_DAYS: {
   kind: "CARDINAL" | "INTERMEDIATE" | "NATURAL_BOUNDARY";
   tag: string;
 }[] = [
+  // Solar Cardinal Dates (#059669 Emerald)
+  { month: 3, day: 21, kind: "CARDINAL", tag: "Cardinal 0° Spring Eq" },
+  { month: 6, day: 22, kind: "CARDINAL", tag: "Cardinal 90° Summer Sol" },
+  { month: 9, day: 23, kind: "CARDINAL", tag: "Cardinal 180° Fall Eq" },
+  { month: 12, day: 22, kind: "CARDINAL", tag: "Cardinal 270° Winter Sol" },
+  // Intermediate Seasonal Dates (#0D9488 Teal)
   { month: 1, day: 5, kind: "INTERMEDIATE", tag: "Jan 5-6 (Seas)" },
-  { month: 2, day: 5, kind: "NATURAL_BOUNDARY", tag: "Feb 4-5 (7/8)" },
-  { month: 3, day: 20, kind: "NATURAL_BOUNDARY", tag: "Mar 20 (1 Yr)" },
-  { month: 3, day: 21, kind: "CARDINAL", tag: "Mar 21 (Eq 0)" },
-  { month: 5, day: 6, kind: "NATURAL_BOUNDARY", tag: "May 5-6 (1/8)" },
-  { month: 6, day: 21, kind: "CARDINAL", tag: "Jun 20-22 (1/4 Sol)" },
+  { month: 2, day: 5, kind: "INTERMEDIATE", tag: "Feb 5 (7/8 Yr • 315°)" },
+  { month: 5, day: 6, kind: "INTERMEDIATE", tag: "May 6 (1/8 Yr • 45°)" },
   { month: 7, day: 7, kind: "INTERMEDIATE", tag: "Jul 7 (Seas)" },
-  { month: 7, day: 23, kind: "NATURAL_BOUNDARY", tag: "Jul 23 (1/3)" },
-  { month: 8, day: 8, kind: "NATURAL_BOUNDARY", tag: "Aug 8 (3/8)" },
-  { month: 9, day: 23, kind: "CARDINAL", tag: "Sep 23 (1/2 Eq)" },
-  { month: 11, day: 8, kind: "NATURAL_BOUNDARY", tag: "Nov 8 (5/8)" },
-  { month: 11, day: 22, kind: "NATURAL_BOUNDARY", tag: "Nov 22 (2/3)" },
-  { month: 12, day: 22, kind: "CARDINAL", tag: "Dec 22 (Sol)" },
+  { month: 7, day: 23, kind: "NATURAL_BOUNDARY", tag: "Jul 23 (1/3 Yr)" },
+  { month: 8, day: 8, kind: "INTERMEDIATE", tag: "Aug 8 (3/8 Yr • 135°)" },
+  { month: 11, day: 8, kind: "INTERMEDIATE", tag: "Nov 8 (5/8 Yr • 225°)" },
+  { month: 11, day: 22, kind: "NATURAL_BOUNDARY", tag: "Nov 22 (2/3 Yr)" },
 ];
 
 export interface InstrumentAnniversaryBase {
@@ -194,10 +237,11 @@ export function getInstrumentAnniversaryBases(symbol?: string): InstrumentAnnive
 
 // Display priority when multiple categories land on the same bar or collide on axis pills
 export const CATEGORY_PRIORITY: Record<ImportantDateCategory, number> = {
-  CUSTOM_PINNED: 5,
-  ANNIVERSARY: 4,
+  CUSTOM_PINNED: 6,
+  ANNIVERSARY: 5,
+  SEASONAL: 4,
   LONG_DURATION: 3,
-  SEASONAL: 2,
+  INTERMEDIATE_SEASONAL: 2,
   SHORT_TERM: 1,
 };
 
@@ -371,6 +415,7 @@ export function computeImportantDateMarkers(params: {
   const anyEnabled =
     toggles.SHORT_TERM ||
     toggles.SEASONAL ||
+    toggles.INTERMEDIATE_SEASONAL ||
     toggles.ANNIVERSARY ||
     toggles.LONG_DURATION ||
     toggles.CUSTOM_PINNED;
@@ -463,16 +508,20 @@ export function computeImportantDateMarkers(params: {
     }
   };
 
-  // 1. SEASONAL CHANGE DATES (Green #059669): Cardinal + 45° mid-seasonal across every loaded year
-  if (toggles.SEASONAL) {
+  // 1a. SOLAR CARDINAL DATES (Emerald #059669): Mar 21 (0°), Jun 22 (90°), Sep 23 (180°), Dec 22 (270°)
+  // 1b. INTERMEDIATE SEASONAL DATES (Teal #0D9488): Jan 5-6, Feb 5 (7/8 • 315°), May 6 (1/8 • 45°), Jul 7, Aug 8 (3/8 • 135°), Nov 8 (5/8 • 225°)
+  if (toggles.SEASONAL || toggles.INTERMEDIATE_SEASONAL) {
     const startYear = new Date(minMs).getUTCFullYear();
     const endYear = new Date(maxMs).getUTCFullYear();
     for (let yr = startYear; yr <= endYear; yr++) {
       for (const s of SEASONAL_MONTH_DAYS) {
+        const isCardinal = s.kind === "CARDINAL";
+        if (isCardinal && !toggles.SEASONAL) continue;
+        if (!isCardinal && !toggles.INTERMEDIATE_SEASONAL) continue;
         const targetMs = Date.UTC(yr, s.month - 1, s.day);
         const match = findNearestCandle(targetMs, snapTolerance);
         if (match) {
-          addMarker(match, "SEASONAL", s.tag);
+          addMarker(match, isCardinal ? "SEASONAL" : "INTERMEDIATE_SEASONAL", s.tag);
         }
       }
     }
@@ -493,32 +542,25 @@ export function computeImportantDateMarkers(params: {
     ? manualSeeds
     : [{ ms: parsedCandles[0].ms, prefix: "O" }];
 
-  // 2. SHORT-TERM & SUB-CHECKPOINTS (Orange #D97706): 7, 10, 14, 20, 21 + 23d (1/16 Yr) + 30°, 45°, 52d, 60°, 90°
+  // 2. IMPORTANT MONTH DURATIONS (Amber #D97706): 30d..360d monthly steps + 23d (1/16 Yr) + 7/10/14/20/21 sub-checkpoints
   if (toggles.SHORT_TERM) {
     for (const seed of activeSeeds) {
-      for (const days of SHORT_TERM_DAY_COUNTS) {
-        const match = findNearestCandle(seed.ms + days * MS_PER_DAY, snapTolerance);
+      for (const spec of MONTH_DURATION_SPECS) {
+        const match = findNearestCandle(seed.ms + spec.days * MS_PER_DAY, snapTolerance);
         if (match) {
-          const degTag =
-            days === 23
-              ? "23d (1/16 Yr)"
-              : days % 30 === 0
-              ? `${days}d (${days}°)`
-              : `${days}d`;
-          addMarker(match, "SHORT_TERM", degTag);
+          addMarker(match, "SHORT_TERM", spec.tag);
         }
       }
     }
   }
 
-  // 3. LONG-DURATION CYCLES (Violet #7C3AED): full 30°-step ladder 120..360d + 144d + multi-year structural marks
+  // 3. CIRCLE DEGREE DATES (Violet #7C3AED): 45° (1/8) .. 360° (8/8) + 144d + multi-year structural marks
   if (toggles.LONG_DURATION) {
     for (const seed of activeSeeds) {
-      for (const days of LONG_DURATION_DAY_COUNTS) {
-        const match = findNearestCandle(seed.ms + days * MS_PER_DAY, snapTolerance);
+      for (const spec of CIRCLE_DEGREE_SPECS) {
+        const match = findNearestCandle(seed.ms + spec.days * MS_PER_DAY, snapTolerance);
         if (match) {
-          const degTag = days % 30 === 0 ? `${days}d (${days}°)` : `${days}d`;
-          addMarker(match, "LONG_DURATION", degTag);
+          addMarker(match, "LONG_DURATION", spec.tag);
         }
       }
       for (const cyc of MULTI_YEAR_LONG_CYCLES) {

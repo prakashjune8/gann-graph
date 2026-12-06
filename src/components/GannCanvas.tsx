@@ -930,6 +930,7 @@ export const GannCanvas: React.FC<GannCanvasProps> = ({
 
           const isMajorCycle =
             marker.category === "SEASONAL" ||
+            marker.category === "INTERMEDIATE_SEASONAL" ||
             marker.category === "ANNIVERSARY" ||
             marker.category === "LONG_DURATION" ||
             marker.category === "CUSTOM_PINNED";
@@ -944,23 +945,20 @@ export const GannCanvas: React.FC<GannCanvasProps> = ({
           ctx.stroke();
         }
 
-        // Priority-ordered collision-safe top badges so Seasonal / Anniversary / Long-Duration
-        // are never crowded out by denser Short-Term markers
+        // Priority-ordered exact-interval collision-safe top badges so Cardinal, Circle Degree,
+        // Intermediate Seasonal, Month Duration & Anniversary labels never overlap each other
         const prioritized = [...visibleMarkers].sort(
           (a, b) =>
             CATEGORY_PRIORITY[b.marker.category] - CATEGORY_PRIORITY[a.marker.category] ||
             a.mx - b.mx
         );
-        const placedBadgeXs: number[] = [];
+        const placedIntervals: { left: number; right: number }[] = [];
         ctx.setLineDash([]);
         ctx.font = "bold 8.5px 'Courier New', Courier, monospace";
         ctx.textAlign = "center";
         ctx.textBaseline = "middle";
 
         for (const { mx, marker } of prioritized) {
-          if (placedBadgeXs.some((px) => Math.abs(px - mx) < 64)) continue;
-          placedBadgeXs.push(mx);
-
           const labelStr =
             marker.entries.length > 1
               ? `${marker.tag} +${marker.entries.length - 1}`
@@ -968,6 +966,8 @@ export const GannCanvas: React.FC<GannCanvasProps> = ({
           const tw = ctx.measureText(labelStr).width + 8;
           const bx = mx - tw / 2;
           const by = topRulerClip + 5;
+          if (placedIntervals.some((it) => bx - 4 <= it.right && bx + tw + 4 >= it.left)) continue;
+          placedIntervals.push({ left: bx, right: bx + tw });
 
           ctx.globalAlpha = 0.94;
           ctx.fillStyle = "#FAF9F5";
