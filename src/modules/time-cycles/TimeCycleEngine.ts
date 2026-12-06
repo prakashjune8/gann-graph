@@ -41,13 +41,13 @@ export const IMPORTANT_DATE_COLORS: Record<
     color: "#D97706",
     shortName: "Short-Term",
     label: "Short-Term & Sub-Checkpoints",
-    desc: "7, 10, 14, 20, 21 sub-checkpoints + 30°, 45°, 52d, 60°, 90° calendar-day steps from active seed",
+    desc: "7, 10, 14, 20, 21 sub-checkpoints + 23d (1/16 Yr) counter-trend + 30°, 45°, 52d, 60°, 90° steps",
   },
   SEASONAL: {
     color: "#059669",
     shortName: "Seasonal",
     label: "Seasonal Warning Windows",
-    desc: "Mar 21, Jun 22, Sep 23, Dec 22 (cardinal) + Jan 5-6, Feb 5, May 6, Jul 7, Aug 8, Nov 8 (intermediate)",
+    desc: "Mar 21-anchored 1/8..1 natural year (May 5/6, Jun 20-22, Jul 23, Aug 8, Sep 23, Nov 8, Nov 22, Feb 4/5, Mar 20) + Jan 5-6, Jul 7, Dec 22",
   },
   ANNIVERSARY: {
     color: "#2563EB",
@@ -69,7 +69,7 @@ export const IMPORTANT_DATE_COLORS: Record<
   },
 };
 
-export const SHORT_TERM_DAY_COUNTS = [7, 10, 14, 20, 21, 30, 45, 52, 60, 90];
+export const SHORT_TERM_DAY_COUNTS = [7, 10, 14, 20, 21, 23, 30, 45, 52, 60, 90];
 export const LONG_DURATION_DAY_COUNTS = [120, 144, 150, 180, 210, 240, 270, 300, 330, 360];
 export const MULTI_YEAR_LONG_CYCLES: { days: number; tag: string }[] = [
   { days: 540, tag: "540d" },
@@ -80,21 +80,50 @@ export const MULTI_YEAR_LONG_CYCLES: { days: number; tag: string }[] = [
   { days: 3650, tag: "10Y Cyc" },
 ];
 
+export interface NaturalSeasonalPeriod {
+  fraction: string;
+  spanLabel: string;
+  startMonth: number;
+  startDay: number;
+  endMonth: number;
+  endDay: number;
+  boundaryTag: string;
+}
+
+/**
+ * W.D. Gann "Time Periods, Seasonal and Yearly" — March 21-anchored natural seasonal spans
+ * dividing the solar year into 1/8, 1/4, 1/3, 3/8, 1/2, 5/8, 2/3, 7/8, and 1 full seasonal year.
+ */
+export const NATURAL_SEASONAL_PERIODS: NaturalSeasonalPeriod[] = [
+  { fraction: "1/8", spanLabel: "Mar 21–May 5", startMonth: 3, startDay: 21, endMonth: 5, endDay: 5, boundaryTag: "May 5 (1/8)" },
+  { fraction: "1/4", spanLabel: "May 6–Jun 20", startMonth: 5, startDay: 6, endMonth: 6, endDay: 20, boundaryTag: "Jun 20 (1/4)" },
+  { fraction: "1/3", spanLabel: "Jun 21–Jul 23", startMonth: 6, startDay: 21, endMonth: 7, endDay: 23, boundaryTag: "Jul 23 (1/3)" },
+  { fraction: "3/8", spanLabel: "Jul 24–Aug 8", startMonth: 7, startDay: 24, endMonth: 8, endDay: 8, boundaryTag: "Aug 8 (3/8)" },
+  { fraction: "1/2", spanLabel: "Aug 9–Sep 23", startMonth: 8, startDay: 9, endMonth: 9, endDay: 23, boundaryTag: "Sep 23 (1/2 Eq)" },
+  { fraction: "5/8", spanLabel: "Sep 24–Nov 8", startMonth: 9, startDay: 24, endMonth: 11, endDay: 8, boundaryTag: "Nov 8 (5/8)" },
+  { fraction: "2/3", spanLabel: "Nov 8–Nov 22", startMonth: 11, startDay: 8, endMonth: 11, endDay: 22, boundaryTag: "Nov 22 (2/3)" },
+  { fraction: "7/8", spanLabel: "Nov 23–Feb 4", startMonth: 11, startDay: 23, endMonth: 2, endDay: 4, boundaryTag: "Feb 4-5 (7/8)" },
+  { fraction: "1", spanLabel: "Feb 5–Mar 20", startMonth: 2, startDay: 5, endMonth: 3, endDay: 20, boundaryTag: "Mar 20 (1 Yr)" },
+];
+
 export const SEASONAL_MONTH_DAYS: {
   month: number;
   day: number;
-  kind: "CARDINAL" | "INTERMEDIATE";
+  kind: "CARDINAL" | "INTERMEDIATE" | "NATURAL_BOUNDARY";
   tag: string;
 }[] = [
   { month: 1, day: 5, kind: "INTERMEDIATE", tag: "Jan 5-6 (Seas)" },
-  { month: 2, day: 5, kind: "INTERMEDIATE", tag: "Feb 5 (45°)" },
-  { month: 3, day: 21, kind: "CARDINAL", tag: "Mar 21 (Eq)" },
-  { month: 5, day: 6, kind: "INTERMEDIATE", tag: "May 6 (45°)" },
-  { month: 6, day: 22, kind: "CARDINAL", tag: "Jun 22 (Sol)" },
+  { month: 2, day: 5, kind: "NATURAL_BOUNDARY", tag: "Feb 4-5 (7/8)" },
+  { month: 3, day: 20, kind: "NATURAL_BOUNDARY", tag: "Mar 20 (1 Yr)" },
+  { month: 3, day: 21, kind: "CARDINAL", tag: "Mar 21 (Eq 0)" },
+  { month: 5, day: 6, kind: "NATURAL_BOUNDARY", tag: "May 5-6 (1/8)" },
+  { month: 6, day: 21, kind: "CARDINAL", tag: "Jun 20-22 (1/4 Sol)" },
   { month: 7, day: 7, kind: "INTERMEDIATE", tag: "Jul 7 (Seas)" },
-  { month: 8, day: 8, kind: "INTERMEDIATE", tag: "Aug 8 (45°)" },
-  { month: 9, day: 23, kind: "CARDINAL", tag: "Sep 23 (Eq)" },
-  { month: 11, day: 8, kind: "INTERMEDIATE", tag: "Nov 8 (45°)" },
+  { month: 7, day: 23, kind: "NATURAL_BOUNDARY", tag: "Jul 23 (1/3)" },
+  { month: 8, day: 8, kind: "NATURAL_BOUNDARY", tag: "Aug 8 (3/8)" },
+  { month: 9, day: 23, kind: "CARDINAL", tag: "Sep 23 (1/2 Eq)" },
+  { month: 11, day: 8, kind: "NATURAL_BOUNDARY", tag: "Nov 8 (5/8)" },
+  { month: 11, day: 22, kind: "NATURAL_BOUNDARY", tag: "Nov 22 (2/3)" },
   { month: 12, day: 22, kind: "CARDINAL", tag: "Dec 22 (Sol)" },
 ];
 
@@ -464,13 +493,18 @@ export function computeImportantDateMarkers(params: {
     ? manualSeeds
     : [{ ms: parsedCandles[0].ms, prefix: "O" }];
 
-  // 2. SHORT-TERM & SUB-CHECKPOINTS (Orange #D97706): 7, 10, 14, 20, 21 + 30°, 45°, 52d, 60°, 90°
+  // 2. SHORT-TERM & SUB-CHECKPOINTS (Orange #D97706): 7, 10, 14, 20, 21 + 23d (1/16 Yr) + 30°, 45°, 52d, 60°, 90°
   if (toggles.SHORT_TERM) {
     for (const seed of activeSeeds) {
       for (const days of SHORT_TERM_DAY_COUNTS) {
         const match = findNearestCandle(seed.ms + days * MS_PER_DAY, snapTolerance);
         if (match) {
-          const degTag = days % 30 === 0 ? `${days}d (${days}°)` : `${days}d`;
+          const degTag =
+            days === 23
+              ? "23d (1/16 Yr)"
+              : days % 30 === 0
+              ? `${days}d (${days}°)`
+              : `${days}d`;
           addMarker(match, "SHORT_TERM", degTag);
         }
       }

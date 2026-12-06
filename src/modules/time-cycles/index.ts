@@ -3,6 +3,7 @@ export {
   SHORT_TERM_DAY_COUNTS,
   LONG_DURATION_DAY_COUNTS,
   MULTI_YEAR_LONG_CYCLES,
+  NATURAL_SEASONAL_PERIODS,
   SEASONAL_MONTH_DAYS,
   INDIAN_INSTRUMENT_ANNIVERSARY_BASES,
   getInstrumentAnniversaryBases,
@@ -22,5 +23,6 @@ export type {
   CustomPinnedDate,
   ImportantDateEntry,
   ImportantDateMarker,
+  NaturalSeasonalPeriod,
   InstrumentAnniversaryBase,
 } from "./TimeCycleEngine";
