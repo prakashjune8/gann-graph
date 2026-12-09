@@ -214,8 +214,6 @@ export interface GridState {
   isBaseUnitCardTransparent: boolean;
   toggleBaseUnitCardTransparent: () => void;
   setBaseUnitCardTransparent: (transparent: boolean) => void;
-  isMenuTransparent: boolean;
-  toggleMenuTransparent: () => void;
   vibrationRay: {
     originCol: number;
     originPrice: number;
@@ -459,22 +457,6 @@ export const useGridState = create<GridState>((set, get) => ({
     set({ isBaseUnitCardTransparent: transparent });
   },
   vibrationRay: null,
-  isMenuTransparent:
-    typeof window !== "undefined"
-      ? window.localStorage.getItem("gann_menu_transparent_v1") !== "false"
-      : true,
-  toggleMenuTransparent: () =>
-    set((s) => {
-      const next = !s.isMenuTransparent;
-      try {
-        if (typeof window !== "undefined") {
-          window.localStorage.setItem("gann_menu_transparent_v1", String(next));
-        }
-      } catch {
-        // Ignore storage errors
-      }
-      return { isMenuTransparent: next };
-    }),
 
   vaultSyncBadge: { visible: false, text: "", timestamp: 0 },
   setVaultSyncBadge: (badge) => set({ vaultSyncBadge: badge }),

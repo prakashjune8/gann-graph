@@ -85,8 +85,6 @@ export const DraftingToolbar: React.FC<DraftingToolbarProps> = ({
   const fitViewportToActiveCandles = useGridState((s) => s.fitViewportToActiveCandles);
   const isBaseUnitCardTransparent = useGridState((s) => s.isBaseUnitCardTransparent);
   const toggleBaseUnitCardTransparent = useGridState((s) => s.toggleBaseUnitCardTransparent);
-  const isMenuTransparent = useGridState((s) => s.isMenuTransparent);
-  const toggleMenuTransparent = useGridState((s) => s.toggleMenuTransparent);
   const isAnglePanelOpen = useGridState((s) => s.isAnglePanelOpen);
   const setAnglePanelOpen = useGridState((s) => s.setAnglePanelOpen);
   const isAngleDrawMode = useGridState((s) => s.isAngleDrawMode);
@@ -248,9 +246,7 @@ export const DraftingToolbar: React.FC<DraftingToolbarProps> = ({
         alignItems: "center",
         flexWrap: "wrap",
         gap: "5px",
-        backgroundColor: isMenuTransparent ? "rgba(247, 246, 240, 0.72)" : "#F7F6F0",
-        backdropFilter: isMenuTransparent ? "blur(3px)" : "none",
-        WebkitBackdropFilter: isMenuTransparent ? "blur(3px)" : "none",
+        backgroundColor: "rgba(247, 246, 240, 0.96)",
         border: "1px solid rgba(74, 120, 102, 0.50)",
         borderRadius: 4,
         padding: "4px 8px",
@@ -446,9 +442,7 @@ export const DraftingToolbar: React.FC<DraftingToolbarProps> = ({
                 left: 0,
                 marginTop: "6px",
                 width: "260px",
-                backgroundColor: isMenuTransparent ? "rgba(250, 249, 245, 0.70)" : "#FAF9F5",
-                backdropFilter: isMenuTransparent ? "blur(3px)" : "none",
-                WebkitBackdropFilter: isMenuTransparent ? "blur(3px)" : "none",
+                backgroundColor: "#FAF9F5",
                 border: "1.5px solid #2E7D32",
                 borderRadius: "6px",
                 padding: "8px",
@@ -674,9 +668,7 @@ export const DraftingToolbar: React.FC<DraftingToolbarProps> = ({
                 width: "312px",
                 maxHeight: "calc(100vh - 110px)",
                 overflowY: "auto",
-                backgroundColor: isMenuTransparent ? "rgba(250, 249, 245, 0.70)" : "#FAF9F5",
-                backdropFilter: isMenuTransparent ? "blur(3px)" : "none",
-                WebkitBackdropFilter: isMenuTransparent ? "blur(3px)" : "none",
+                backgroundColor: "#FAF9F5",
                 border: "1.5px solid #2E7D32",
                 borderRadius: "6px",
                 padding: "9px",
@@ -952,9 +944,7 @@ export const DraftingToolbar: React.FC<DraftingToolbarProps> = ({
                 left: 0,
                 marginTop: "6px",
                 width: "264px",
-                backgroundColor: isMenuTransparent ? "rgba(250, 249, 245, 0.70)" : "#FAF9F5",
-                backdropFilter: isMenuTransparent ? "blur(3px)" : "none",
-                WebkitBackdropFilter: isMenuTransparent ? "blur(3px)" : "none",
+                backgroundColor: "#FAF9F5",
                 border: "1.5px solid #0F766E",
                 borderRadius: "6px",
                 padding: "9px",
@@ -1441,9 +1431,7 @@ export const DraftingToolbar: React.FC<DraftingToolbarProps> = ({
                 width: "312px",
                 maxHeight: "calc(100vh - 110px)",
                 overflowY: "auto",
-                backgroundColor: isMenuTransparent ? "rgba(250, 249, 245, 0.70)" : "#FAF9F5",
-                backdropFilter: isMenuTransparent ? "blur(3px)" : "none",
-                WebkitBackdropFilter: isMenuTransparent ? "blur(3px)" : "none",
+                backgroundColor: "#FAF9F5",
                 border: "1.5px solid #2E7D32",
                 borderRadius: "6px",
                 padding: "9px",
@@ -1967,9 +1955,7 @@ export const DraftingToolbar: React.FC<DraftingToolbarProps> = ({
                 width: "316px",
                 maxHeight: "calc(100vh - 110px)",
                 overflowY: "auto",
-                backgroundColor: isMenuTransparent ? "rgba(250, 249, 245, 0.70)" : "#FAF9F5",
-                backdropFilter: isMenuTransparent ? "blur(3px)" : "none",
-                WebkitBackdropFilter: isMenuTransparent ? "blur(3px)" : "none",
+                backgroundColor: "#FAF9F5",
                 border: "1.5px solid #2E7D32",
                 borderRadius: "6px",
                 padding: "10px",
@@ -2346,9 +2332,7 @@ export const DraftingToolbar: React.FC<DraftingToolbarProps> = ({
               left: 0,
               marginTop: "6px",
               width: "370px",
-              backgroundColor: isMenuTransparent ? "rgba(250, 249, 245, 0.70)" : "#FAF9F5",
-              backdropFilter: isMenuTransparent ? "blur(3px)" : "none",
-              WebkitBackdropFilter: isMenuTransparent ? "blur(3px)" : "none",
+              backgroundColor: "#FAF9F5",
               border: "1.5px solid #2E7D32",
               borderRadius: "8px",
               padding: "14px",
@@ -3024,29 +3008,6 @@ export const DraftingToolbar: React.FC<DraftingToolbarProps> = ({
 
       {/* Dedicated Vault & Zen Focus Controls */}
       <div style={{ display: "flex", alignItems: "center", gap: "5px" }}>
-        {/* One-Click Transparent / Opaque Toggle for Toolbar & All Dropdown Menus (Zero Layout Shift) */}
-        <button
-          onClick={toggleMenuTransparent}
-          style={{
-            ...buttonStyle,
-            minWidth: "74px",
-            justifyContent: "center",
-            padding: "3px 6px",
-            fontSize: "9.5px",
-            fontWeight: "bold",
-            backgroundColor: isMenuTransparent ? "rgba(255, 255, 255, 0.58)" : "#FFFFFF",
-            borderColor: isMenuTransparent ? "rgba(15, 118, 110, 0.55)" : "rgba(74, 120, 102, 0.55)",
-            color: isMenuTransparent ? "#0F766E" : "#1E2A24",
-          }}
-          title={
-            isMenuTransparent
-              ? "Menus & toolbar are Transparent (candles visible behind open menus). Click for solid Opaque mode."
-              : "Menus & toolbar are Opaque (solid high-contrast). Click for Transparent glass mode."
-          }
-        >
-          {isMenuTransparent ? "🌓 Trans" : "🌔 Opaque"}
-        </button>
-
         {onToggleZenMode && (
           <button
             onClick={onToggleZenMode}
