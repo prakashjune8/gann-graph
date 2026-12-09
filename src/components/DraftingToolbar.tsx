@@ -90,6 +90,9 @@ export const DraftingToolbar: React.FC<DraftingToolbarProps> = ({
   const toggleBaseUnitCardTransparent = useGridState((s) => s.toggleBaseUnitCardTransparent);
   const isAnglePanelOpen = useGridState((s) => s.isAnglePanelOpen);
   const setAnglePanelOpen = useGridState((s) => s.setAnglePanelOpen);
+  const activeToolbarPanel = useGridState((s) => s.activeToolbarPanel);
+  const setActiveToolbarPanel = useGridState((s) => s.setActiveToolbarPanel);
+  const closeAllToolbarPanels = useGridState((s) => s.closeAllToolbarPanels);
   const isAngleDrawMode = useGridState((s) => s.isAngleDrawMode);
   const customAnglesCount = useGridState((s) => s.customAngles.length);
   const xAxisTimeMode = useGridState((s) => s.xAxisTimeMode);
@@ -109,7 +112,6 @@ export const DraftingToolbar: React.FC<DraftingToolbarProps> = ({
   const transparentOverlay = useGridState((s) => s.transparentOverlay);
   const updateTransparentOverlay = useGridState((s) => s.updateTransparentOverlay);
 
-  const [isSeedModalOpen, setIsSeedModalOpen] = useState(false);
   const [pinDateInput, setPinDateInput] = useState("");
   const [pinLabelInput, setPinLabelInput] = useState("");
   const [customDateMode, setCustomDateMode] = useState<"MANUAL" | "FROM_GRAPH">("MANUAL");
@@ -127,8 +129,30 @@ export const DraftingToolbar: React.FC<DraftingToolbarProps> = ({
   const [customSquareN, setCustomSquareN] = useState("");
   const [customPermN, setCustomPermN] = useState("");
   const [customOverlayMult, setCustomOverlayMult] = useState("");
-  const [isSutraScaleModalOpen, setIsSutraScaleModalOpen] = useState(false);
-  const [openMenu, setOpenMenu] = useState<"NONE" | "TOOLS" | "OVERLAYS" | "SHEETS" | "TIME_CYCLES" | "SCALING">("NONE");
+  type DropdownMenuKey = "NONE" | "TOOLS" | "OVERLAYS" | "SHEETS" | "TIME_CYCLES" | "SCALING";
+  const isSeedModalOpen = activeToolbarPanel === "SEEDS";
+  const isSutraScaleModalOpen = activeToolbarPanel === "SUTRASCALE";
+  const openMenu: DropdownMenuKey =
+    activeToolbarPanel === "TOOLS" ||
+    activeToolbarPanel === "OVERLAYS" ||
+    activeToolbarPanel === "SHEETS" ||
+    activeToolbarPanel === "TIME_CYCLES" ||
+    activeToolbarPanel === "SCALING"
+      ? activeToolbarPanel
+      : "NONE";
+
+  const setOpenMenu = (next: DropdownMenuKey | ((prev: DropdownMenuKey) => DropdownMenuKey)) => {
+    const resolved = typeof next === "function" ? next(openMenu) : next;
+    setActiveToolbarPanel(resolved);
+  };
+  const setIsSeedModalOpen = (next: boolean | ((prev: boolean) => boolean)) => {
+    const resolved = typeof next === "function" ? next(isSeedModalOpen) : next;
+    setActiveToolbarPanel(resolved ? "SEEDS" : "NONE");
+  };
+  const setIsSutraScaleModalOpen = (next: boolean | ((prev: boolean) => boolean)) => {
+    const resolved = typeof next === "function" ? next(isSutraScaleModalOpen) : next;
+    setActiveToolbarPanel(resolved ? "SUTRASCALE" : "NONE");
+  };
   const menuContainerRef = useRef<HTMLDivElement | null>(null);
 
   // Live Visual Time-Cycle Master Table summary (counts + latest matched date/tag per layer)
@@ -155,20 +179,19 @@ export const DraftingToolbar: React.FC<DraftingToolbarProps> = ({
     return computeTimeCycleTableSummary(markers);
   }, [openMenu, candles, lowestSeed, highestSeed, customPinnedDates, timePerUnit]);
 
-  // Close Tools / Overlays dropdown on outside click or Escape
+  // Close any open dropdown/popover/panel on outside click or Escape without mutating chart state
   useEffect(() => {
-    if (openMenu === "NONE" && !isSeedModalOpen) return;
+    if (activeToolbarPanel === "NONE") return;
+    const isDropdownOrSeeds = openMenu !== "NONE" || isSeedModalOpen;
     const handleOutsideClick = (e: MouseEvent) => {
-      if (menuContainerRef.current && !menuContainerRef.current.contains(e.target as Node)) {
-        setOpenMenu("NONE");
-        setIsSeedModalOpen(false);
+      if (isDropdownOrSeeds && menuContainerRef.current && !menuContainerRef.current.contains(e.target as Node)) {
+        closeAllToolbarPanels();
       }
     };
     const handleEsc = (e: KeyboardEvent) => {
       if (e.key === "Escape") {
         e.preventDefault();
-        setOpenMenu("NONE");
-        setIsSeedModalOpen(false);
+        closeAllToolbarPanels();
       }
     };
     document.addEventListener("mousedown", handleOutsideClick);
@@ -177,7 +200,7 @@ export const DraftingToolbar: React.FC<DraftingToolbarProps> = ({
       document.removeEventListener("mousedown", handleOutsideClick);
       window.removeEventListener("keydown", handleEsc);
     };
-  }, [openMenu, isSeedModalOpen]);
+  }, [activeToolbarPanel, openMenu, isSeedModalOpen, closeAllToolbarPanels]);
 
   // Dynamic Modular Plugin Tools partitioned cleanly into Overlays vs Tools
   const moduleTools = useActiveModuleTools();
@@ -474,7 +497,6 @@ export const DraftingToolbar: React.FC<DraftingToolbarProps> = ({
               <button
                 onClick={() => {
                   setAnglePanelOpen(!isAnglePanelOpen);
-                  setOpenMenu("NONE");
                 }}
                 style={{
                   ...buttonStyle,
@@ -3060,7 +3082,10 @@ export const DraftingToolbar: React.FC<DraftingToolbarProps> = ({
         )}
         {onOpenVaultBackup && (
           <button
-            onClick={onOpenVaultBackup}
+            onClick={() => {
+              closeAllToolbarPanels();
+              onOpenVaultBackup();
+            }}
             style={{
               ...buttonStyle,
               backgroundColor: "#E8F5E9",

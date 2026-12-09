@@ -146,6 +146,8 @@ export const GannCanvas: React.FC<GannCanvasProps> = ({
   const updateCustomSeed = useGridState((s) => s.updateCustomSeed);
   const setActiveCustomSeedPick = useGridState((s) => s.setActiveCustomSeedPick);
   const undoLastChange = useGridState((s) => s.undoLastChange);
+  const activeToolbarPanel = useGridState((s) => s.activeToolbarPanel);
+  const closeAllToolbarPanels = useGridState((s) => s.closeAllToolbarPanels);
   const transparentOverlay = useGridState((s) => s.transparentOverlay);
 
   const activeSymbol = DataDisplayCoordinator.getState().activeSymbol || "NIFTY 50";
@@ -2450,7 +2452,10 @@ export const GannCanvas: React.FC<GannCanvasProps> = ({
           }
           break;
         case "Escape":
-          if (activeCustomSeedPick) {
+          if (activeToolbarPanel !== "NONE") {
+            e.preventDefault();
+            closeAllToolbarPanels();
+          } else if (activeCustomSeedPick) {
             e.preventDefault();
             setActiveCustomSeedPick(null);
           } else if (isCustomDatePickMode) {

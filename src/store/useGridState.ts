@@ -181,6 +181,17 @@ function captureUndoSnapshot(s: GridState, label: string): DraftingUndoSnapshot[
   return next.length > 30 ? next.slice(next.length - 30) : next;
 }
 
+export type ActiveToolbarPanel =
+  | "NONE"
+  | "TOOLS"
+  | "SEEDS"
+  | "OVERLAYS"
+  | "SHEETS"
+  | "TIME_CYCLES"
+  | "SCALING"
+  | "SUTRASCALE"
+  | "ANGLES";
+
 export interface GridState {
   // Camera View
   pan: Point2D;
@@ -276,6 +287,10 @@ export interface GridState {
   hoveredAngleId: string | null;
   editingAngleId: string | null;
   isAnglePanelOpen: boolean;
+  activeToolbarPanel: ActiveToolbarPanel;
+  setActiveToolbarPanel: (panel: ActiveToolbarPanel) => void;
+  toggleToolbarPanel: (panel: ActiveToolbarPanel) => void;
+  closeAllToolbarPanels: () => void;
   isAngleDrawMode: boolean;
   selectedAngleKey: string; // e.g. "8*1", "2*1", "1*1", "1*8", or custom "3*2"
   selectedAngleTrend: CustomAngleTrend;
@@ -727,6 +742,22 @@ export const useGridState = create<GridState>((set, get) => ({
   hoveredAngleId: null,
   editingAngleId: null,
   isAnglePanelOpen: false,
+  activeToolbarPanel: "NONE",
+  setActiveToolbarPanel: (panel) =>
+    set({
+      activeToolbarPanel: panel,
+      isAnglePanelOpen: panel === "ANGLES",
+    }),
+  toggleToolbarPanel: (panel) =>
+    set((s) => {
+      const next = s.activeToolbarPanel === panel ? "NONE" : panel;
+      return {
+        activeToolbarPanel: next,
+        isAnglePanelOpen: next === "ANGLES",
+      };
+    }),
+  closeAllToolbarPanels: () =>
+    set({ activeToolbarPanel: "NONE", isAnglePanelOpen: false }),
   isAngleDrawMode: false,
   selectedAngleKey: "1*1",
   selectedAngleTrend: "BUY",
@@ -735,7 +766,11 @@ export const useGridState = create<GridState>((set, get) => ({
   setSelectedAngleId: (id) => set({ selectedAngleId: id }),
   setHoveredAngleId: (id) => set({ hoveredAngleId: id }),
   setEditingAngleId: (id) => set({ editingAngleId: id }),
-  setAnglePanelOpen: (open) => set({ isAnglePanelOpen: open }),
+  setAnglePanelOpen: (open) =>
+    set((s) => ({
+      isAnglePanelOpen: open,
+      activeToolbarPanel: open ? "ANGLES" : s.activeToolbarPanel === "ANGLES" ? "NONE" : s.activeToolbarPanel,
+    })),
   setAngleDrawMode: (active) =>
     set((s) => ({
       isAngleDrawMode: active,
