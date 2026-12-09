@@ -345,7 +345,7 @@ export function extractGenesisNodes(
     // Forward Bull Swings from manual seed
     const bullSlice = fullDataset.slice(atlIdx);
     const bullSwings = detectGannSwings(bullSlice, timeframe);
-    const bullLabels = ["HL1", "HL2", "HL3", "HL4"];
+    const bullLabels = ["LH1", "LH2", "LH3", "LH4"];
     let priorConfirmedLow = atlNode.price;
 
     for (const swing of bullSwings) {
