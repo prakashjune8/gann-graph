@@ -437,7 +437,7 @@ export function extractGenesisNodes(
       col: safeAthCol,
       price: manualHighest.price,
       type: "HH",
-      label: "Seed High",
+      label: "High Seed (HH)",
       date: manualHighest.date || (fullDataset[athIdx] ? fullDataset[athIdx].timestamp : ""),
       indexInDataset: athIdx,
       deltaTFromAnchor: 0,
@@ -448,7 +448,7 @@ export function extractGenesisNodes(
     // Forward Bear Swings from manual seed
     const bearSlice = fullDataset.slice(athIdx);
     const bearSwings = detectGannSwings(bearSlice, timeframe);
-    const bearLabels = ["H1", "H2", "H3"];
+    const bearLabels = ["HL1", "HL2", "HL3", "HL4"];
     let priorConfirmedHigh = athNode.price;
 
     for (const swing of bearSwings) {
@@ -471,7 +471,7 @@ export function extractGenesisNodes(
         });
 
         priorConfirmedHigh = swing.price;
-        if (bearNodes.length >= 3) break;
+        if (bearNodes.length >= 4) break;
       }
     }
 
