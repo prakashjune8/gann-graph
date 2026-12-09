@@ -9,9 +9,11 @@ import { MissingVaultModal } from "./components/MissingVaultModal";
 import { CustomAnglePanel } from "./modules/custom-angles";
 import { getVaultStatus, VaultStatus } from "./utils/vaultBridge";
 import { DataDisplayCoordinator } from "./modules/data-display";
+import { useGridState } from "./store/useGridState";
 
 export const App: React.FC = () => {
-  const [showGannRay, setShowGannRay] = useState(true);
+  const showGannRay = useGridState((s) => s.showGannRay);
+  const setShowGannRay = useGridState((s) => s.setShowGannRay);
   const [isVaultModalOpen, setIsVaultModalOpen] = useState(false);
   const [missingVaultStatus, setMissingVaultStatus] = useState<VaultStatus | null>(null);
   const [isZenMode, setIsZenMode] = useState(false);
@@ -54,6 +56,17 @@ export const App: React.FC = () => {
     };
 
     const handleBeforeUnload = () => {
+      // Save active script's workspace snapshot cleanly on app close so it resumes where left off
+      try {
+        const coord = DataDisplayCoordinator.getState();
+        if (coord.activeSymbol) {
+          useGridState
+            .getState()
+            .saveCurrentScriptWorkspace(coord.activeSymbol, coord.activeTimeframe);
+        }
+      } catch {
+        // Ignore shutdown save errors
+      }
       // 3/3: App Closing / Shutdown Hook
       if (typeof window !== "undefined" && window.pywebview?.api?.process_drop_inbox) {
         window.pywebview.api.process_drop_inbox().catch(() => {});
@@ -63,6 +76,7 @@ export const App: React.FC = () => {
     if (typeof window !== "undefined") {
       window.addEventListener("pywebviewready", handlePyWebViewReady);
       window.addEventListener("beforeunload", handleBeforeUnload);
+      window.addEventListener("pagehide", handleBeforeUnload);
     }
 
     checkStartupVaultHealth();
@@ -71,6 +85,7 @@ export const App: React.FC = () => {
       if (typeof window !== "undefined") {
         window.removeEventListener("pywebviewready", handlePyWebViewReady);
         window.removeEventListener("beforeunload", handleBeforeUnload);
+        window.removeEventListener("pagehide", handleBeforeUnload);
       }
     };
   }, []);

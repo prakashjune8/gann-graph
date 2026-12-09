@@ -14,6 +14,7 @@
  */
 
 import { useGridState } from "../../store/useGridState";
+import { loadScriptWorkspace } from "../../utils/scriptWorkspacePersistence";
 import { CandleData, SwingPoint } from "../../types/gann";
 import {
   DisplayTimeframe,
@@ -364,21 +365,36 @@ class DataDisplayCoordinatorEngine {
       }
     }
 
+    const savedWorkspace = loadScriptWorkspace(symbol);
+    if (
+      savedWorkspace?.timeframe &&
+      ["1D", "1W", "1M", "60m", "15m", "5m", "1m"].includes(savedWorkspace.timeframe)
+    ) {
+      timeframe = savedWorkspace.timeframe as DisplayTimeframe;
+    }
+
     this.state.activeSymbol = symbol;
     this.state.activeTimeframe = timeframe;
 
     const res = await this.displayVaultSeries({ symbol, timeframe });
+    const gridStore = useGridState.getState();
     if (!res.success) {
       // Clear any stale state to preserve a clean empty prompt
-      const gridStore = useGridState.getState();
       gridStore.setCandles([]);
       gridStore.setSwingPoints([]);
+      gridStore.resetWorkspaceToPureBarGraph();
       this.state.displayCandles = [];
       this.state.displaySwings = [];
       this.state.rawBars = [];
       this.state.isLoading = false;
       this.state.statusNotice = "Vault has 0 records. Load series from Master DuckDB Vault.";
       this.notify();
+    } else if (savedWorkspace) {
+      // Resume saved work exactly where the user left off on this script
+      gridStore.applyScriptWorkspaceSnapshot(savedWorkspace);
+    } else {
+      // First-time / untouched script open: pure bar graph only, all tools & overlays OFF
+      gridStore.resetWorkspaceToPureBarGraph();
     }
 
     // Schedule: 1/3 Startup check is complete. Now schedule 2/3: Every 3 hours.
@@ -387,14 +403,41 @@ class DataDisplayCoordinatorEngine {
   }
 
   /**
-   * Switches the active series symbol, queries vault candles, and updates chart.
+   * Switches the active series symbol: saves outgoing script workspace if work was done,
+   * queries vault candles, and either resumes the target script's saved work or opens it
+   * as a pure bar graph (all tools & menus OFF) if opened for the first time.
    */
   public async setSeries(symbol: string): Promise<DisplayDispatchResult> {
+    const gridStore = useGridState.getState();
+    const outgoingSymbol = this.state.activeSymbol;
+    if (outgoingSymbol) {
+      gridStore.saveCurrentScriptWorkspace(outgoingSymbol, this.state.activeTimeframe);
+    }
+
     if (typeof localStorage !== "undefined") {
       localStorage.setItem("gann_active_symbol", symbol);
     }
+
+    const savedWorkspace = loadScriptWorkspace(symbol);
+    const targetTf: DisplayTimeframe =
+      savedWorkspace?.timeframe &&
+      ["1D", "1W", "1M", "60m", "15m", "5m", "1m"].includes(savedWorkspace.timeframe)
+        ? (savedWorkspace.timeframe as DisplayTimeframe)
+        : "1D";
+
     this.state.activeSymbol = symbol;
-    return this.displayVaultSeries({ symbol, timeframe: this.state.activeTimeframe });
+    this.state.activeTimeframe = targetTf;
+    if (typeof localStorage !== "undefined") {
+      localStorage.setItem("gann_active_timeframe", targetTf);
+    }
+
+    const res = await this.displayVaultSeries({ symbol, timeframe: targetTf });
+    if (res.success && savedWorkspace) {
+      gridStore.applyScriptWorkspaceSnapshot(savedWorkspace);
+    } else {
+      gridStore.resetWorkspaceToPureBarGraph();
+    }
+    return res;
   }
 
   /**

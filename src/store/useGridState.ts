@@ -2,6 +2,7 @@ import { create } from "zustand";
 import { Point2D, GridCoord, SwingPoint, CandleData, ChartDisplayMode, ManualSeedPoint, CustomSeedPoint, ActiveCustomSeedPick } from "../types/gann";
 import { identifyCandlestickPatterns } from "../utils/candlestickPatterns";
 import { verifyKeEAspectRatio, SentinelAuditResult } from "../utils/ratioSentinel";
+import { ScriptWorkspaceSnapshot, saveScriptWorkspace } from "../utils/scriptWorkspacePersistence";
 import {
   CustomGannAngle,
   CustomAngleTrend,
@@ -210,6 +211,7 @@ export interface GridState {
   chartMode: ChartDisplayMode;
   showPatterns: boolean;
   showVolumeBars: boolean;
+  showGannRay: boolean;
 
   // Four-Sided Axis Visibility Toggles (Step 1.5)
   showTopAxis: boolean;
@@ -374,6 +376,10 @@ export interface GridState {
   setChartMode: (mode: ChartDisplayMode) => void;
   setShowPatterns: (show: boolean) => void;
   setShowVolumeBars: (show: boolean) => void;
+  setShowGannRay: (show: boolean) => void;
+  resetWorkspaceToPureBarGraph: () => void;
+  applyScriptWorkspaceSnapshot: (snap: ScriptWorkspaceSnapshot) => void;
+  saveCurrentScriptWorkspace: (symbol: string, timeframe: string) => void;
   toggleTopAxis: () => void;
   toggleBottomAxis: () => void;
   toggleLeftAxis: () => void;
@@ -440,8 +446,9 @@ export const useGridState = create<GridState>((set, get) => ({
 
   // Default to clean CANDLESTICK mode for initial view; user can toggle Hybrid, OHLC, or Swing Steps
   chartMode: "CANDLESTICK",
-  showPatterns: true,
-  showVolumeBars: true,
+  showPatterns: false,
+  showVolumeBars: false,
+  showGannRay: false,
 
   // Four-Sided Axis Defaults
   showTopAxis: true,
@@ -614,13 +621,13 @@ export const useGridState = create<GridState>((set, get) => ({
   xAxisTimeMode: "T_PLUS_KEY_DATES",
   importantDateToggles: {
     SHORT_TERM: false,
-    SEASONAL: true,
-    INTERMEDIATE_SEASONAL: true,
-    ANNIVERSARY: true,
-    LONG_DURATION: true,
-    CUSTOM_PINNED: true,
+    SEASONAL: false,
+    INTERMEDIATE_SEASONAL: false,
+    ANNIVERSARY: false,
+    LONG_DURATION: false,
+    CUSTOM_PINNED: false,
   },
-  shortTermRanges: { D7_14: false, D21_28: true, D28_34: false },
+  shortTermRanges: { D7_14: false, D21_28: false, D28_34: false },
   customPinnedDates: [],
   isCustomDatePickMode: false,
   undoStack: [],
@@ -1127,6 +1134,115 @@ export const useGridState = create<GridState>((set, get) => ({
   setChartMode: (mode) => set({ chartMode: mode }),
   setShowPatterns: (show) => set({ showPatterns: show }),
   setShowVolumeBars: (show) => set({ showVolumeBars: show }),
+  setShowGannRay: (show) => set({ showGannRay: show }),
+  resetWorkspaceToPureBarGraph: () =>
+    set({
+      lowestSeed: null,
+      highestSeed: null,
+      customSeeds: [],
+      customAngles: [],
+      customPinnedDates: [],
+      transparentOverlay: { ...DEFAULT_TRANSPARENT_OVERLAY_CONFIG, enabled: false },
+      importantDateToggles: {
+        SHORT_TERM: false,
+        SEASONAL: false,
+        INTERMEDIATE_SEASONAL: false,
+        ANNIVERSARY: false,
+        LONG_DURATION: false,
+        CUSTOM_PINNED: false,
+      },
+      shortTermRanges: { D7_14: false, D21_28: false, D28_34: false },
+      showPatterns: false,
+      showVolumeBars: false,
+      showGannRay: false,
+      autoFitY: true,
+      customScaleLocked: false,
+      scaleLockMode: "AUTO_FIT",
+      activeToolbarPanel: "NONE",
+      isAnglePanelOpen: false,
+      activeSeedTool: "NONE",
+      activeCustomSeedPick: null,
+      isCustomDatePickMode: false,
+      isAngleDrawMode: false,
+      selectedAngleId: null,
+      editingAngleId: null,
+      undoStack: [],
+    }),
+  applyScriptWorkspaceSnapshot: (snap) => {
+    const candles = get().candles;
+    const resyncSeed = <T extends ManualSeedPoint>(seed: T | null): T | null => {
+      if (!seed || !seed.date || candles.length === 0) return seed;
+      const prefix = seed.date.slice(0, 10);
+      const exact = candles.find((c) => c.timestamp.startsWith(prefix));
+      if (exact) return { ...seed, gridCol: Math.max(0, exact.gridCol) };
+      return seed;
+    };
+    set({
+      lowestSeed: resyncSeed(snap.lowestSeed),
+      highestSeed: resyncSeed(snap.highestSeed),
+      customSeeds: (snap.customSeeds || []).map((cs) => resyncSeed(cs) || cs),
+      customAngles: snap.customAngles || [],
+      customPinnedDates: snap.customPinnedDates || [],
+      transparentOverlay: snap.transparentOverlay
+        ? { ...DEFAULT_TRANSPARENT_OVERLAY_CONFIG, ...snap.transparentOverlay }
+        : { ...DEFAULT_TRANSPARENT_OVERLAY_CONFIG, enabled: false },
+      importantDateToggles: {
+        SHORT_TERM: Boolean(snap.importantDateToggles?.SHORT_TERM),
+        SEASONAL: Boolean(snap.importantDateToggles?.SEASONAL),
+        INTERMEDIATE_SEASONAL: Boolean(snap.importantDateToggles?.INTERMEDIATE_SEASONAL),
+        ANNIVERSARY: Boolean(snap.importantDateToggles?.ANNIVERSARY),
+        LONG_DURATION: Boolean(snap.importantDateToggles?.LONG_DURATION),
+        CUSTOM_PINNED: Boolean(snap.importantDateToggles?.CUSTOM_PINNED),
+      },
+      shortTermRanges: {
+        D7_14: Boolean(snap.shortTermRanges?.D7_14),
+        D21_28: Boolean(snap.shortTermRanges?.D21_28),
+        D28_34: Boolean(snap.shortTermRanges?.D28_34),
+      },
+      showPatterns: Boolean(snap.showPatterns),
+      showVolumeBars: Boolean(snap.showVolumeBars),
+      showGannRay: Boolean(snap.showGannRay),
+      pricePerUnit:
+        Number.isFinite(snap.pricePerUnit) && snap.pricePerUnit > 0
+          ? snap.pricePerUnit
+          : get().pricePerUnit,
+      autoFitY: snap.autoFitY !== undefined ? Boolean(snap.autoFitY) : true,
+      customScaleLocked: Boolean(snap.customScaleLocked),
+      scaleLockMode: snap.scaleLockMode || "AUTO_FIT",
+      activeToolbarPanel: "NONE",
+      isAnglePanelOpen: false,
+      activeSeedTool: "NONE",
+      activeCustomSeedPick: null,
+      isCustomDatePickMode: false,
+      isAngleDrawMode: false,
+      selectedAngleId: null,
+      editingAngleId: null,
+      undoStack: [],
+    });
+  },
+  saveCurrentScriptWorkspace: (symbol, timeframe) => {
+    const s = get();
+    saveScriptWorkspace(symbol, {
+      symbol,
+      savedAt: Date.now(),
+      timeframe: timeframe || s.timePerUnit || "1D",
+      lowestSeed: s.lowestSeed,
+      highestSeed: s.highestSeed,
+      customSeeds: s.customSeeds,
+      customAngles: s.customAngles,
+      customPinnedDates: s.customPinnedDates,
+      transparentOverlay: s.transparentOverlay,
+      importantDateToggles: s.importantDateToggles,
+      shortTermRanges: s.shortTermRanges,
+      showPatterns: s.showPatterns,
+      showVolumeBars: s.showVolumeBars,
+      showGannRay: s.showGannRay,
+      pricePerUnit: s.pricePerUnit,
+      autoFitY: s.autoFitY,
+      customScaleLocked: s.customScaleLocked,
+      scaleLockMode: s.scaleLockMode,
+    });
+  },
   toggleTopAxis: () => set((s) => ({ showTopAxis: !s.showTopAxis })),
   toggleBottomAxis: () => set((s) => ({ showBottomAxis: !s.showBottomAxis })),
   toggleLeftAxis: () => set((s) => ({ showLeftAxis: !s.showLeftAxis })),

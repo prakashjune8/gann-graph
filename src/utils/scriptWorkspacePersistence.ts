@@ -1,0 +1,102 @@
+import { ManualSeedPoint, CustomSeedPoint } from "../types/gann";
+import { CustomGannAngle } from "../modules/custom-angles";
+import {
+  ImportantDateCategory,
+  ShortTermRangeId,
+  CustomPinnedDate,
+} from "../modules/time-cycles";
+import { TransparentOverlayConfig } from "../modules/transparent-overlay";
+
+const STORAGE_KEY = "gann_script_workspaces_v1";
+const BULLION_BLOCKLIST_RE =
+  /\b(GOLD|SILVER|BULLION|XAU|XAG|GOLDM|GOLDGUINEA|GOLDPETAL|SILVERM|SILVERMIC)\b/i;
+
+export interface ScriptWorkspaceSnapshot {
+  symbol: string;
+  savedAt: number;
+  timeframe: string;
+  lowestSeed: ManualSeedPoint | null;
+  highestSeed: ManualSeedPoint | null;
+  customSeeds: CustomSeedPoint[];
+  customAngles: CustomGannAngle[];
+  customPinnedDates: CustomPinnedDate[];
+  transparentOverlay: TransparentOverlayConfig;
+  importantDateToggles: Record<ImportantDateCategory, boolean>;
+  shortTermRanges: Record<ShortTermRangeId, boolean>;
+  showPatterns: boolean;
+  showVolumeBars: boolean;
+  showGannRay: boolean;
+  pricePerUnit: number;
+  autoFitY: boolean;
+  customScaleLocked: boolean;
+  scaleLockMode: "AUTO_FIT" | "CUSTOM" | "VIBRATION_LOCKED";
+}
+
+function normalizeSymbol(symbol: string): string {
+  return (symbol || "").trim().toUpperCase();
+}
+
+export function hasMeaningfulScriptWork(snap: ScriptWorkspaceSnapshot): boolean {
+  if (snap.lowestSeed || snap.highestSeed) return true;
+  if (snap.customSeeds && snap.customSeeds.length > 0) return true;
+  if (snap.customAngles && snap.customAngles.length > 0) return true;
+  if (snap.customPinnedDates && snap.customPinnedDates.length > 0) return true;
+  if (snap.transparentOverlay?.enabled) return true;
+  if (snap.showPatterns || snap.showVolumeBars || snap.showGannRay) return true;
+  if (snap.customScaleLocked || snap.scaleLockMode !== "AUTO_FIT") return true;
+  if (Object.values(snap.importantDateToggles || {}).some(Boolean)) return true;
+  if (Object.values(snap.shortTermRanges || {}).some(Boolean)) return true;
+  return false;
+}
+
+function readAllWorkspaces(): Record<string, ScriptWorkspaceSnapshot> {
+  if (typeof window === "undefined" || typeof window.localStorage === "undefined") {
+    return {};
+  }
+  try {
+    const raw = window.localStorage.getItem(STORAGE_KEY);
+    if (!raw) return {};
+    const parsed = JSON.parse(raw);
+    if (parsed && typeof parsed === "object") {
+      return parsed as Record<string, ScriptWorkspaceSnapshot>;
+    }
+  } catch {
+    // Ignore corrupt storage
+  }
+  return {};
+}
+
+function writeAllWorkspaces(map: Record<string, ScriptWorkspaceSnapshot>): void {
+  if (typeof window === "undefined" || typeof window.localStorage === "undefined") {
+    return;
+  }
+  try {
+    window.localStorage.setItem(STORAGE_KEY, JSON.stringify(map));
+  } catch {
+    // Ignore quota / storage errors
+  }
+}
+
+export function saveScriptWorkspace(symbol: string, snap: ScriptWorkspaceSnapshot): void {
+  const key = normalizeSymbol(symbol);
+  if (!key || BULLION_BLOCKLIST_RE.test(key)) return;
+
+  const all = readAllWorkspaces();
+  if (hasMeaningfulScriptWork(snap)) {
+    all[key] = { ...snap, symbol: key, savedAt: Date.now() };
+  } else {
+    // Untouched script: never store an empty snapshot so it stays a pristine pure bar graph
+    delete all[key];
+  }
+  writeAllWorkspaces(all);
+}
+
+export function loadScriptWorkspace(symbol: string): ScriptWorkspaceSnapshot | null {
+  const key = normalizeSymbol(symbol);
+  if (!key || BULLION_BLOCKLIST_RE.test(key)) return null;
+
+  const all = readAllWorkspaces();
+  const snap = all[key];
+  if (!snap || !hasMeaningfulScriptWork(snap)) return null;
+  return snap;
+}
