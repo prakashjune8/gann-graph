@@ -334,7 +334,7 @@ export function extractGenesisNodes(
       col: safeAtlCol,
       price: manualLowest.price,
       type: "LL",
-      label: "Seed Low",
+      label: "Low Seed (LL)",
       date: manualLowest.date || (fullDataset[atlIdx] ? fullDataset[atlIdx].timestamp : ""),
       indexInDataset: atlIdx,
       deltaTFromAnchor: 0,
@@ -345,7 +345,7 @@ export function extractGenesisNodes(
     // Forward Bull Swings from manual seed
     const bullSlice = fullDataset.slice(atlIdx);
     const bullSwings = detectGannSwings(bullSlice, timeframe);
-    const bullLabels = ["L1", "L2", "L3"];
+    const bullLabels = ["HL1", "HL2", "HL3", "HL4"];
     let priorConfirmedLow = atlNode.price;
 
     for (const swing of bullSwings) {
@@ -368,7 +368,7 @@ export function extractGenesisNodes(
         });
 
         priorConfirmedLow = swing.price;
-        if (bullNodes.length >= 3) break;
+        if (bullNodes.length >= 4) break;
       }
     }
 
