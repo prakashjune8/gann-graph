@@ -73,6 +73,9 @@ export const DraftingToolbar: React.FC<DraftingToolbarProps> = ({
   const toggleCustomSeedLock = useGridState((s) => s.toggleCustomSeedLock);
   const removeCustomSeed = useGridState((s) => s.removeCustomSeed);
   const setActiveCustomSeedPick = useGridState((s) => s.setActiveCustomSeedPick);
+  const undoStack = useGridState((s) => s.undoStack);
+  const undoLastChange = useGridState((s) => s.undoLastChange);
+  const setVaultSyncBadge = useGridState((s) => s.setVaultSyncBadge);
   const candles = useGridState((s) => s.candles);
   const hasCandles = useGridState((s) => s.candles.length > 0);
   const autoFitY = useGridState((s) => s.autoFitY);
@@ -636,6 +639,37 @@ export const DraftingToolbar: React.FC<DraftingToolbarProps> = ({
           title="Manual Seeds (Primary Lowest/Highest + Custom Higher High / Lower Low / Custom Seeds)"
         >
           Seeds{lockedSeedCount > 0 ? ` (${lockedSeedCount})` : ""} ▾
+        </button>
+
+        {/* Compact Transactional Undo Button (Ctrl+Z) — completely removes the last change */}
+        <button
+          disabled={undoStack.length === 0}
+          onClick={() => {
+            const undone = undoLastChange();
+            if (undone) {
+              setVaultSyncBadge({
+                visible: true,
+                text: `↩ Undid: ${undone}`,
+                timestamp: Date.now(),
+              });
+            }
+          }}
+          style={{
+            ...buttonStyle,
+            padding: "4px 7px",
+            fontWeight: "bold",
+            backgroundColor: undoStack.length > 0 ? "#FFFBEB" : "#F5F5F4",
+            borderColor: undoStack.length > 0 ? "#D97706" : "rgba(74, 120, 102, 0.28)",
+            color: undoStack.length > 0 ? "#92400E" : "#9CA3AF",
+            cursor: undoStack.length > 0 ? "pointer" : "not-allowed",
+          }}
+          title={
+            undoStack.length > 0
+              ? `Undo last change (${undoStack[undoStack.length - 1].label}) — Ctrl+Z`
+              : "Nothing to undo (Ctrl+Z)"
+          }
+        >
+          ↩ Undo{undoStack.length > 0 ? ` (${undoStack.length})` : ""}
         </button>
 
         {/* 2. DEDICATED OVERLAYS SECTION */}

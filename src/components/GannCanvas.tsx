@@ -145,6 +145,7 @@ export const GannCanvas: React.FC<GannCanvasProps> = ({
   const addCustomSeed = useGridState((s) => s.addCustomSeed);
   const updateCustomSeed = useGridState((s) => s.updateCustomSeed);
   const setActiveCustomSeedPick = useGridState((s) => s.setActiveCustomSeedPick);
+  const undoLastChange = useGridState((s) => s.undoLastChange);
   const transparentOverlay = useGridState((s) => s.transparentOverlay);
 
   const activeSymbol = DataDisplayCoordinator.getState().activeSymbol || "NIFTY 50";
@@ -2426,6 +2427,19 @@ export const GannCanvas: React.FC<GannCanvasProps> = ({
       }
 
       const stepDistance = e.shiftKey ? majorUnit : majorUnit / 2;
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "z" && !e.shiftKey) {
+        const undone = undoLastChange();
+        if (undone) {
+          e.preventDefault();
+          setVaultSyncBadge({
+            visible: true,
+            text: `↩ Undid: ${undone}`,
+            timestamp: Date.now(),
+          });
+        }
+        return;
+      }
+
       switch (e.key) {
         case "Delete":
         case "Backspace":
