@@ -448,7 +448,7 @@ export function extractGenesisNodes(
     // Forward Bear Swings from manual seed
     const bearSlice = fullDataset.slice(athIdx);
     const bearSwings = detectGannSwings(bearSlice, timeframe);
-    const bearLabels = ["LH1", "HH2", "HH3", "HH4"];
+    const bearLabels = ["HL1", "HL2", "HL3", "HL4"];
     let priorConfirmedHigh = athNode.price;
 
     for (const swing of bearSwings) {
