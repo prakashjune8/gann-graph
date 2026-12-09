@@ -2250,7 +2250,7 @@ export const DraftingToolbar: React.FC<DraftingToolbarProps> = ({
                 }}
               >
                 <div style={{ fontSize: "9px", fontWeight: "bold", color: "#4A7866" }}>
-                  AUTO-FIT & VIBRATION
+                  AUTO-FIT & DISPLAY
                 </div>
 
                 <button
@@ -2289,25 +2289,6 @@ export const DraftingToolbar: React.FC<DraftingToolbarProps> = ({
                   <span style={{ fontSize: "9px", opacity: 0.7 }}>Fit</span>
                 </button>
 
-                <button
-                  onClick={() => {
-                    setOpenMenu("NONE");
-                    setIsSutraScaleModalOpen(true);
-                  }}
-                  style={{
-                    ...buttonStyle,
-                    width: "100%",
-                    justifyContent: "space-between",
-                    padding: "6px 9px",
-                    backgroundColor: "#E0F2F1",
-                    borderColor: "#00796B",
-                    color: "#004D40",
-                    fontWeight: "bold",
-                  }}
-                >
-                  <span>⚡ SutraScale Vibration Lock</span>
-                  <span style={{ fontSize: "9px" }}>Open</span>
-                </button>
 
                 <button
                   onClick={toggleBaseUnitCardTransparent}
