@@ -144,10 +144,11 @@ export const DraftingToolbar: React.FC<DraftingToolbarProps> = ({
   const [customSquareN, setCustomSquareN] = useState("");
   const [customPermN, setCustomPermN] = useState("");
   const [customOverlayMult, setCustomOverlayMult] = useState("");
-  type DropdownMenuKey = "NONE" | "TOOLS" | "LINES" | "OVERLAYS" | "SHEETS" | "TIME_CYCLES" | "SCALING";
+  type DropdownMenuKey = "NONE" | "TIMEFRAME" | "TOOLS" | "LINES" | "OVERLAYS" | "SHEETS" | "TIME_CYCLES" | "SCALING";
   const isSeedModalOpen = activeToolbarPanel === "SEEDS";
   const isSutraScaleModalOpen = activeToolbarPanel === "SUTRASCALE";
   const openMenu: DropdownMenuKey =
+    activeToolbarPanel === "TIMEFRAME" ||
     activeToolbarPanel === "TOOLS" ||
     activeToolbarPanel === "LINES" ||
     activeToolbarPanel === "OVERLAYS" ||
@@ -159,7 +160,6 @@ export const DraftingToolbar: React.FC<DraftingToolbarProps> = ({
 
 
   const [isBarCollapsed, setIsBarCollapsed] = useState(false);
-  const [isTimeframeOpen, setIsTimeframeOpen] = useState(false);
   const [isMoreMenuOpen, setIsMoreMenuOpen] = useState(false);
   const [isRenameManagerOpen, setIsRenameManagerOpen] = useState(false);
   const [quickRenameTarget, setQuickRenameTarget] = useState<QuickRenameTarget | null>(null);
@@ -183,19 +183,16 @@ export const DraftingToolbar: React.FC<DraftingToolbarProps> = ({
 
   const setOpenMenu = (next: DropdownMenuKey | ((prev: DropdownMenuKey) => DropdownMenuKey)) => {
     const resolved = typeof next === "function" ? next(openMenu) : next;
-    setIsTimeframeOpen(false);
     setIsMoreMenuOpen(false);
     MenuBarController.openPanel(resolved);
   };
   const setIsSeedModalOpen = (next: boolean | ((prev: boolean) => boolean)) => {
     const resolved = typeof next === "function" ? next(isSeedModalOpen) : next;
-    setIsTimeframeOpen(false);
     setIsMoreMenuOpen(false);
     MenuBarController.openPanel(resolved ? "SEEDS" : "NONE");
   };
   const setIsSutraScaleModalOpen = (next: boolean | ((prev: boolean) => boolean)) => {
     const resolved = typeof next === "function" ? next(isSutraScaleModalOpen) : next;
-    setIsTimeframeOpen(false);
     setIsMoreMenuOpen(false);
     MenuBarController.openPanel(resolved ? "SUTRASCALE" : "NONE");
   };
@@ -205,18 +202,16 @@ export const DraftingToolbar: React.FC<DraftingToolbarProps> = ({
   // Dedicated UI Support Team layout observer: broadcasts live --gann-toolbar-bottom / --gann-toolbar-left
   const barLayout = useMenuBarLayout(toolbarRef, showTopAxis, showLeftAxis, isBarCollapsed);
 
-  // Close tiny utility popovers (Timeframe / More) on outside click or Escape
+  // Close tiny utility popover (More) on outside click or Escape
   useEffect(() => {
-    if (!isTimeframeOpen && !isMoreMenuOpen) return;
+    if (!isMoreMenuOpen) return;
     const onDown = (e: MouseEvent) => {
       if (toolbarRef.current && !toolbarRef.current.contains(e.target as Node)) {
-        setIsTimeframeOpen(false);
         setIsMoreMenuOpen(false);
       }
     };
     const onKey = (e: KeyboardEvent) => {
       if (e.key === "Escape") {
-        setIsTimeframeOpen(false);
         setIsMoreMenuOpen(false);
       }
     };
@@ -226,7 +221,7 @@ export const DraftingToolbar: React.FC<DraftingToolbarProps> = ({
       document.removeEventListener("mousedown", onDown);
       window.removeEventListener("keydown", onKey);
     };
-  }, [isTimeframeOpen, isMoreMenuOpen]);
+  }, [isMoreMenuOpen]);
 
   // Live Visual Time-Cycle Master Table summary (counts + latest matched date/tag per layer)
   const timeCycleSummary = useMemo(() => {
@@ -331,7 +326,6 @@ export const DraftingToolbar: React.FC<DraftingToolbarProps> = ({
       <button
         onClick={() => {
           MenuBarController.closeAll();
-          setIsTimeframeOpen(false);
           setIsMoreMenuOpen(false);
           setIsBarCollapsed((prev) => !prev);
         }}
@@ -401,42 +395,72 @@ export const DraftingToolbar: React.FC<DraftingToolbarProps> = ({
           )}
         </select>
 
-        {/* Compact Single-Pill Timeframe Selector (1D / 1W / 1M / 15m / 5m / 1m) */}
+      </div>
+
+      <div style={MenuBarUISupport.getHairlineDividerStyle()} />
+
+      {/* TIER 1 FRONTLINE SHELVES (Ultra-Compact Single Row) */}
+      <div
+        ref={menuContainerRef}
+        style={{ position: "relative", display: "flex", alignItems: "center", gap: "3px" }}
+      >
+        {/* 0. FRONTLINE TIMEFRAME MENU (Driven by MenuBarController + Renameable) */}
         <div style={{ position: "relative" }}>
           <button
             onClick={() => {
-              MenuBarController.closeAll();
+              setIsSeedModalOpen(false);
               setIsMoreMenuOpen(false);
-              setIsTimeframeOpen((prev) => !prev);
+              MenuBarController.toggleFrontline("TIMEFRAME");
             }}
+            onContextMenu={onRenameContext("frontline.TIMEFRAME", "TF", "Frontline Timeframe Menu")}
             style={MenuBarUISupport.getFrontlinePillStyle({
-              active: isTimeframeOpen,
+              active: openMenu === "TIMEFRAME",
               accentColor: "#1B5E20",
               activeBg: "#E8F5E9",
             })}
-            title={`Active Timeframe: ${coordinatorState.activeTimeframe} — Click to switch (1D, 1W, 1M, 15m, 5m, 1m)`}
+            title={`Active Timeframe: ${getLabel(`timeframe.${coordinatorState.activeTimeframe}`, coordinatorState.activeTimeframe)} — Click to switch (1D, 1W, 1M, 15m, 5m, 1m) (Right-click to rename)`}
           >
-            <span>{coordinatorState.activeTimeframe}</span>
+            {!barLayout.isCompactViewport && (
+              <span style={{ opacity: 0.78 }}>{getLabel("frontline.TIMEFRAME", "TF")}</span>
+            )}
+            <span>{getLabel(`timeframe.${coordinatorState.activeTimeframe}`, coordinatorState.activeTimeframe)}</span>
             <span style={{ fontSize: "8px", opacity: 0.75 }}>▾</span>
           </button>
 
-          {isTimeframeOpen && (
+          {openMenu === "TIMEFRAME" && (
             <div
               style={{
-                ...MenuBarUISupport.getPopoverStyle({ width: "112px" }),
-                gap: "3px",
-                padding: "5px",
+                ...MenuBarUISupport.getPopoverStyle({ width: "136px" }),
+                gap: "4px",
+                padding: "6px",
               }}
             >
+              <div
+                onContextMenu={onRenameContext("timeframe.HEADER", "TIMEFRAME", "Timeframe Shelf Header")}
+                title="Right-click to rename"
+                style={{
+                  fontSize: "8.5px",
+                  fontWeight: "bold",
+                  color: "#1B5E20",
+                  borderBottom: "1px solid rgba(74, 120, 102, 0.25)",
+                  paddingBottom: "3px",
+                  letterSpacing: "0.4px",
+                }}
+              >
+                {getLabel("timeframe.HEADER", "TIMEFRAME")}
+              </div>
               {(["1D", "1W", "1M", "15m", "5m", "1m"] as DisplayTimeframe[]).map((tf) => {
                 const isActive = coordinatorState.activeTimeframe === tf;
+                const tfKey = `timeframe.${tf}`;
                 return (
                   <button
                     key={tf}
                     onClick={() => {
                       DataDisplayCoordinator.setTimeframe(tf);
-                      setIsTimeframeOpen(false);
+                      MenuBarController.closeAll();
                     }}
+                    onContextMenu={onRenameContext(tfKey, tf, `Timeframe Option: ${tf}`)}
+                    title={`Switch to ${tf} (Right-click to rename)`}
                     style={{
                       ...buttonStyle,
                       display: "flex",
@@ -451,7 +475,7 @@ export const DraftingToolbar: React.FC<DraftingToolbarProps> = ({
                       fontWeight: isActive ? "bold" : "normal",
                     }}
                   >
-                    <span>{tf}</span>
+                    <span>{getLabel(tfKey, tf)}</span>
                     {isActive && <span style={{ fontSize: "9px" }}>✓</span>}
                   </button>
                 );
@@ -459,16 +483,6 @@ export const DraftingToolbar: React.FC<DraftingToolbarProps> = ({
             </div>
           )}
         </div>
-
-      </div>
-
-      <div style={MenuBarUISupport.getHairlineDividerStyle()} />
-
-      {/* TIER 1 FRONTLINE SHELVES (Ultra-Compact Single Row) */}
-      <div
-        ref={menuContainerRef}
-        style={{ position: "relative", display: "flex", alignItems: "center", gap: "3px" }}
-      >
         {/* 1. DEDICATED TOOLS SECTION */}
         <div style={{ position: "relative" }}>
           <button
@@ -3921,7 +3935,6 @@ export const DraftingToolbar: React.FC<DraftingToolbarProps> = ({
         <button
           onClick={() => {
             MenuBarController.closeAll();
-            setIsTimeframeOpen(false);
             setIsMoreMenuOpen((prev) => !prev);
           }}
           style={MenuBarUISupport.getFrontlinePillStyle({

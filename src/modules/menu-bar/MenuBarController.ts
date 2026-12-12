@@ -10,6 +10,7 @@ import {
 import { MenuBarUISupport } from "./MenuBarUISupport";
 
 export type FrontlineShelfId =
+  | "TIMEFRAME"
   | "TOOLS"
   | "LINES"
   | "SEEDS"
@@ -80,6 +81,14 @@ export interface ToolsSubShelfSpec {
  * Tier 1 (Frontline Tools) declarative metadata for Shelf Mode.
  */
 export const FRONTLINE_SHELF_SPECS: FrontlineShelfSpec[] = [
+  {
+    id: "TIMEFRAME",
+    icon: "⏱",
+    label: "TF",
+    title: "Timeframe Shelf: Switch Chart Timeframe (1D, 1W, 1M, 15m, 5m, 1m)",
+    accentColor: "#1B5E20",
+    activeBg: "#E8F5E9",
+  },
   {
     id: "TOOLS",
     icon: "🛠",
@@ -164,6 +173,7 @@ export const TOOLS_SUBSHELF_SPECS: ToolsSubShelfSpec[] = [
 ];
 
 const DROPDOWN_SHELVES = new Set<ActiveToolbarPanel>([
+  "TIMEFRAME",
   "TOOLS",
   "LINES",
   "SEEDS",

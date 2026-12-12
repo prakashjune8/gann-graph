@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 
 export type MenuLabelGroup =
   | "FRONTLINE"
+  | "TIMEFRAME"
   | "TOOLS"
   | "LINES"
   | "SEEDS"
@@ -19,6 +20,7 @@ export interface MenuLabelDefinition {
 
 export const MENU_LABEL_GROUP_TITLES: Record<MenuLabelGroup, string> = {
   FRONTLINE: "Frontline Menu Bar",
+  TIMEFRAME: "Timeframe Shelf Components",
   TOOLS: "Tools Shelf Components",
   LINES: "Lines Shelf Components",
   SEEDS: "Seeds Shelf Components",
@@ -30,6 +32,7 @@ export const MENU_LABEL_GROUP_TITLES: Record<MenuLabelGroup, string> = {
 
 export const MENU_LABEL_DEFINITIONS: readonly MenuLabelDefinition[] = [
   // Frontline Menu Bar Pills
+  { key: "frontline.TIMEFRAME", group: "FRONTLINE", defaultLabel: "TF", description: "Frontline Timeframe menu button" },
   { key: "frontline.TOOLS", group: "FRONTLINE", defaultLabel: "Tools", description: "Frontline Tools menu button" },
   { key: "frontline.LINES", group: "FRONTLINE", defaultLabel: "Lines", description: "Frontline Line Tools menu button" },
   { key: "frontline.SEEDS", group: "FRONTLINE", defaultLabel: "Seeds", description: "Frontline Manual Seeds menu button" },
@@ -37,6 +40,15 @@ export const MENU_LABEL_DEFINITIONS: readonly MenuLabelDefinition[] = [
   { key: "frontline.SHEETS", group: "FRONTLINE", defaultLabel: "Sheet", description: "Frontline Transparent Sheet menu button" },
   { key: "frontline.TIME_CYCLES", group: "FRONTLINE", defaultLabel: "Cycles", description: "Frontline Time Cycles menu button" },
   { key: "frontline.SCALING", group: "FRONTLINE", defaultLabel: "Scale", description: "Frontline Scale prefix (shown beside ₹/sq when customized)" },
+
+  // Timeframe Shelf Components
+  { key: "timeframe.HEADER", group: "TIMEFRAME", defaultLabel: "TIMEFRAME", description: "Timeframe shelf header" },
+  { key: "timeframe.1D", group: "TIMEFRAME", defaultLabel: "1D", description: "Daily timeframe option" },
+  { key: "timeframe.1W", group: "TIMEFRAME", defaultLabel: "1W", description: "Weekly timeframe option" },
+  { key: "timeframe.1M", group: "TIMEFRAME", defaultLabel: "1M", description: "Monthly timeframe option" },
+  { key: "timeframe.15m", group: "TIMEFRAME", defaultLabel: "15m", description: "15-minute timeframe option" },
+  { key: "timeframe.5m", group: "TIMEFRAME", defaultLabel: "5m", description: "5-minute timeframe option" },
+  { key: "timeframe.1m", group: "TIMEFRAME", defaultLabel: "1m", description: "1-minute timeframe option" },
 
   // Tools Shelf Components
   { key: "tools.sub.DRAWING_ANCHOR", group: "TOOLS", defaultLabel: "(a) Drawing & Anchor Tools", description: "Tools sub-shelf (a) header" },

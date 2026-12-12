@@ -385,6 +385,7 @@ interface RenameManagerModalProps {
 
 const GROUP_ORDER: MenuLabelGroup[] = [
   "FRONTLINE",
+  "TIMEFRAME",
   "TOOLS",
   "LINES",
   "SEEDS",
@@ -512,6 +513,8 @@ export const RenameMenuManagerModal: React.FC<RenameManagerModalProps> = ({
               const labelShort =
                 g === "FRONTLINE"
                   ? "Frontline Bar"
+                  : g === "TIMEFRAME"
+                  ? "Timeframe"
                   : g === "TIME_CYCLES"
                   ? "Cycles"
                   : g === "SHEETS"
