@@ -751,20 +751,29 @@ export const useGridState = create<GridState>((set, get) => ({
   isAnglePanelOpen: false,
   activeToolbarPanel: "NONE",
   setActiveToolbarPanel: (panel) =>
-    set({
+    set((s) => ({
       activeToolbarPanel: panel,
       isAnglePanelOpen: panel === "ANGLES",
-    }),
+      isAngleDrawMode: panel === "ANGLES" ? s.isAngleDrawMode : false,
+      hoveredAngleId: panel === "ANGLES" ? s.hoveredAngleId : null,
+    })),
   toggleToolbarPanel: (panel) =>
     set((s) => {
       const next = s.activeToolbarPanel === panel ? "NONE" : panel;
       return {
         activeToolbarPanel: next,
         isAnglePanelOpen: next === "ANGLES",
+        isAngleDrawMode: next === "ANGLES" ? s.isAngleDrawMode : false,
+        hoveredAngleId: next === "ANGLES" ? s.hoveredAngleId : null,
       };
     }),
   closeAllToolbarPanels: () =>
-    set({ activeToolbarPanel: "NONE", isAnglePanelOpen: false }),
+    set({
+      activeToolbarPanel: "NONE",
+      isAnglePanelOpen: false,
+      isAngleDrawMode: false,
+      hoveredAngleId: null,
+    }),
   isAngleDrawMode: false,
   selectedAngleKey: "1*1",
   selectedAngleTrend: "BUY",
@@ -777,6 +786,8 @@ export const useGridState = create<GridState>((set, get) => ({
     set((s) => ({
       isAnglePanelOpen: open,
       activeToolbarPanel: open ? "ANGLES" : s.activeToolbarPanel === "ANGLES" ? "NONE" : s.activeToolbarPanel,
+      isAngleDrawMode: open ? s.isAngleDrawMode : false,
+      hoveredAngleId: open ? s.hoveredAngleId : null,
     })),
   setAngleDrawMode: (active) =>
     set((s) => ({

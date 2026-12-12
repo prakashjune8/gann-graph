@@ -143,7 +143,7 @@ export const DraftingToolbar: React.FC<DraftingToolbarProps> = ({
       ? activeToolbarPanel
       : "NONE";
 
-  const [activeToolsSubShelf, setActiveToolsSubShelf] = useState<ToolsSubShelfId>("DRAWING_ANCHOR");
+  const [activeToolsSubShelf, setActiveToolsSubShelf] = useState<"ALL" | ToolsSubShelfId>("ALL");
 
   const setOpenMenu = (next: DropdownMenuKey | ((prev: DropdownMenuKey) => DropdownMenuKey)) => {
     const resolved = typeof next === "function" ? next(openMenu) : next;
@@ -466,16 +466,33 @@ export const DraftingToolbar: React.FC<DraftingToolbarProps> = ({
                 fontFamily: "'Courier New', Courier, monospace",
               }}
             >
-              {/* Tier 2 Draw-Down Sub-Shelf Switcher: (a) Drawing & Anchor | (b) SutraScale | (c) Analysis */}
+              {/* Tier 2 Draw-Down Sub-Shelf Filter: All | Drawing & Anchor | SutraScale | Analysis */}
               <div
                 style={{
                   display: "grid",
-                  gridTemplateColumns: "repeat(3, 1fr)",
+                  gridTemplateColumns: "0.7fr 1.25fr 1fr 1fr",
                   gap: "3px",
                   borderBottom: "1px solid rgba(74, 120, 102, 0.24)",
                   paddingBottom: "6px",
                 }}
               >
+                <button
+                  onClick={() => setActiveToolsSubShelf("ALL")}
+                  title="Show all 3 tool groups at once"
+                  style={{
+                    ...buttonStyle,
+                    padding: "4px 3px",
+                    fontSize: "8.5px",
+                    justifyContent: "center",
+                    backgroundColor: activeToolsSubShelf === "ALL" ? "#1B5E20" : "#FFFFFF",
+                    borderColor: activeToolsSubShelf === "ALL" ? "#1B5E20" : "rgba(74, 120, 102, 0.35)",
+                    color: activeToolsSubShelf === "ALL" ? "#FFFFFF" : "#1E2A24",
+                    fontWeight: activeToolsSubShelf === "ALL" ? "bold" : "normal",
+                    whiteSpace: "nowrap",
+                  }}
+                >
+                  All
+                </button>
                 {TOOLS_SUBSHELF_SPECS.map((sub) => {
                   const isSubActive = activeToolsSubShelf === sub.id;
                   return (
@@ -502,8 +519,11 @@ export const DraftingToolbar: React.FC<DraftingToolbarProps> = ({
               </div>
 
               {/* Sub-Shelf (a): Drawing & Anchor Tools */}
-              {activeToolsSubShelf === "DRAWING_ANCHOR" && (
+              {(activeToolsSubShelf === "ALL" || activeToolsSubShelf === "DRAWING_ANCHOR") && (
                 <div style={{ display: "flex", flexDirection: "column", gap: "5px" }}>
+                  <div style={{ fontSize: "8.5px", fontWeight: "bold", color: "#2E7D32", letterSpacing: "0.4px", textTransform: "uppercase" }}>
+                    (a) Drawing &amp; Anchor Tools
+                  </div>
                   <button
                     onClick={() => {
                       setAnglePanelOpen(!isAnglePanelOpen);
@@ -519,9 +539,9 @@ export const DraftingToolbar: React.FC<DraftingToolbarProps> = ({
                       fontWeight: "bold",
                     }}
                   >
-                    <span>Gann Angles (8*1 - 1*8)</span>
+                    <span>📐 Gann Angles (8*1 – 1*8)</span>
                     <span style={{ fontSize: "9.5px", opacity: 0.85 }}>
-                      {isAngleDrawMode ? "DRAWING" : customAnglesCount > 0 ? `${customAnglesCount} drawn` : isAnglePanelOpen ? "Open" : "Off"}
+                      {isAngleDrawMode ? "ARMED" : customAnglesCount > 0 ? `${customAnglesCount} drawn` : isAnglePanelOpen ? "Open" : "Off"}
                     </span>
                   </button>
 
@@ -538,7 +558,7 @@ export const DraftingToolbar: React.FC<DraftingToolbarProps> = ({
                       fontWeight: "bold",
                     }}
                   >
-                    <span>Manual Seeds (Time + Price)</span>
+                    <span>🌱 Manual Seeds (Time + Price)</span>
                     <span style={{ fontSize: "9.5px", opacity: 0.85 }}>
                       {activeSeedTool !== "NONE" || activeCustomSeedPick
                         ? "Picking..."
@@ -561,15 +581,26 @@ export const DraftingToolbar: React.FC<DraftingToolbarProps> = ({
                       fontWeight: showCrosshair ? "bold" : "normal",
                     }}
                   >
-                    <span>Precision Crosshair</span>
+                    <span>🎯 Precision Crosshair</span>
                     <span style={{ fontSize: "9.5px" }}>{showCrosshair ? "ON" : "OFF"}</span>
                   </button>
                 </div>
               )}
 
               {/* Sub-Shelf (b): SutraScale */}
-              {activeToolsSubShelf === "SUTRASCALE" && (
-                <div style={{ display: "flex", flexDirection: "column", gap: "5px" }}>
+              {(activeToolsSubShelf === "ALL" || activeToolsSubShelf === "SUTRASCALE") && (
+                <div
+                  style={{
+                    display: "flex",
+                    flexDirection: "column",
+                    gap: "5px",
+                    borderTop: activeToolsSubShelf === "ALL" ? "1px solid rgba(74, 120, 102, 0.22)" : "none",
+                    paddingTop: activeToolsSubShelf === "ALL" ? "6px" : "0px",
+                  }}
+                >
+                  <div style={{ fontSize: "8.5px", fontWeight: "bold", color: "#00695C", letterSpacing: "0.4px", textTransform: "uppercase" }}>
+                    (b) SutraScale
+                  </div>
                   <button
                     onClick={() => MenuBarController.openPanel("SUTRASCALE")}
                     style={{
@@ -583,20 +614,31 @@ export const DraftingToolbar: React.FC<DraftingToolbarProps> = ({
                       fontWeight: "bold",
                     }}
                   >
-                    <span>SutraScale Verifier</span>
+                    <span>⚡ SutraScale Verifier</span>
                     <span style={{ fontSize: "9.5px" }}>
                       {scaleLockMode === "VIBRATION_LOCKED" ? "LOCKED" : "Open"}
                     </span>
                   </button>
                   <div style={{ fontSize: "8.5px", color: "#546E7A", lineHeight: 1.35, padding: "2px 2px" }}>
-                    Active Scale: <strong>{Number(pricePerUnit.toFixed(4))}/sq</strong> ({scaleLockMode}). Indian markets only (gold/silver/bullion excluded).
+                    Active Scale: <strong>₹{Number(pricePerUnit.toFixed(4))}/sq</strong> ({scaleLockMode}). Indian markets only (gold/silver/bullion excluded).
                   </div>
                 </div>
               )}
 
               {/* Sub-Shelf (c): Analysis Tools */}
-              {activeToolsSubShelf === "ANALYSIS" && (
-                <div style={{ display: "flex", flexDirection: "column", gap: "5px" }}>
+              {(activeToolsSubShelf === "ALL" || activeToolsSubShelf === "ANALYSIS") && (
+                <div
+                  style={{
+                    display: "flex",
+                    flexDirection: "column",
+                    gap: "5px",
+                    borderTop: activeToolsSubShelf === "ALL" ? "1px solid rgba(74, 120, 102, 0.22)" : "none",
+                    paddingTop: activeToolsSubShelf === "ALL" ? "6px" : "0px",
+                  }}
+                >
+                  <div style={{ fontSize: "8.5px", fontWeight: "bold", color: "#37474F", letterSpacing: "0.4px", textTransform: "uppercase" }}>
+                    (c) Analysis Tools
+                  </div>
                   {actionModuleTools.length > 0 ? (
                     actionModuleTools.map((tool) => {
                       const isActive = tool.isActive ? tool.isActive(GridBridge) : false;

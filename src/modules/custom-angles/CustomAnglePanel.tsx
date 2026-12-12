@@ -147,10 +147,10 @@ export const CustomAnglePanel: React.FC = () => {
     <div
       style={{
         position: "fixed",
-        top: "54px",
-        left: "92px",
+        top: "88px",
+        left: "12px",
         width: "286px",
-        maxHeight: "calc(100vh - 150px)",
+        maxHeight: "calc(100vh - 148px)",
         display: "flex",
         flexDirection: "column",
         backgroundColor: "rgba(247, 246, 240, 0.96)",
@@ -213,9 +213,14 @@ export const CustomAnglePanel: React.FC = () => {
           }}
         >
           {isAngleDrawMode
-            ? `● Drawing Active (${selectedAngleTrend === "BUY" ? "▲" : "▼"} ${selectedAngleKey}) — Click Chart`
-            : "○ Enable Angle Draw Mode"}
+            ? `● Armed (${selectedAngleTrend === "BUY" ? "▲" : "▼"} ${selectedAngleKey}) — Click 1 Point`
+            : "○ Arm 1-Click Angle Draw"}
         </button>
+        {isAngleDrawMode && (
+          <div style={{ fontSize: "9px", color: "#1B5E20", textAlign: "center", marginTop: "-4px" }}>
+            Auto-disarms after 1 ray · Press Esc to cancel
+          </div>
+        )}
 
         {/* Trend Mode */}
         <div style={{ display: "flex", gap: "4px" }}>

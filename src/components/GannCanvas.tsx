@@ -2452,21 +2452,19 @@ export const GannCanvas: React.FC<GannCanvasProps> = ({
           }
           break;
         case "Escape":
-          if (activeToolbarPanel !== "NONE") {
+          if (
+            activeToolbarPanel !== "NONE" ||
+            activeCustomSeedPick ||
+            isCustomDatePickMode ||
+            isAngleDrawMode ||
+            activeSeedTool !== "NONE"
+          ) {
             e.preventDefault();
             closeAllToolbarPanels();
-          } else if (activeCustomSeedPick) {
-            e.preventDefault();
             setActiveCustomSeedPick(null);
-          } else if (isCustomDatePickMode) {
-            e.preventDefault();
             setCustomDatePickMode(false);
-          } else if (isAngleDrawMode) {
-            e.preventDefault();
             setAngleDrawMode(false);
             anglePreviewRef.current = null;
-          } else if (activeSeedTool !== "NONE") {
-            e.preventDefault();
             setActiveSeedTool("NONE");
             setHoveredSeedCandle(null);
           } else if (selectedAngleId || angleContextMenu) {
@@ -2588,6 +2586,10 @@ export const GannCanvas: React.FC<GannCanvasProps> = ({
         anchorDate: preview.dateLabel,
         latchType: preview.latchType,
       });
+
+      // Auto-disarm after placing 1 clean ray so subsequent clicks/drags never stamp accidental floating rays
+      setAngleDrawMode(false);
+      anglePreviewRef.current = null;
 
       setVaultSyncBadge({
         visible: true,
