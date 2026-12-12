@@ -84,6 +84,8 @@ export const MenuBarUISupport = {
       top: opts.showTopAxis ? 34 : 8,
       left: leftOffset,
       maxWidth: opts.isCollapsed ? "auto" : `calc(100vw - ${leftOffset + rightReserve}px)`,
+      height: "34px",
+      boxSizing: "border-box",
       display: "flex",
       alignItems: "center",
       flexWrap: "nowrap",
@@ -183,6 +185,93 @@ export const MenuBarUISupport = {
       flexDirection: "column",
       gap: "6px",
       fontFamily: MENU_BAR_THEME.fontMono,
+    };
+  },
+
+  /**
+   * Pixel-locked Undo / Redo pill style so step count changes (0 vs. 1..40)
+   * and disabled/active states NEVER alter button width or toolbar height.
+   */
+  getHistoryPillStyle(opts: {
+    active: boolean;
+    accentColor: string;
+    activeBg: string;
+  }): React.CSSProperties {
+    return {
+      display: "inline-flex",
+      alignItems: "center",
+      justifyContent: "space-between",
+      width: "46px",
+      minWidth: "46px",
+      maxWidth: "46px",
+      height: "26px",
+      boxSizing: "border-box",
+      padding: "0 5px",
+      fontSize: "10.5px",
+      lineHeight: 1,
+      fontFamily: MENU_BAR_THEME.fontMono,
+      fontVariantNumeric: "tabular-nums",
+      fontWeight: "bold",
+      color: opts.active ? opts.accentColor : "#78909C",
+      backgroundColor: opts.active ? opts.activeBg : "rgba(255, 255, 255, 0.65)",
+      border: `1px solid ${opts.active ? opts.accentColor : "rgba(74, 120, 102, 0.28)"}`,
+      borderRadius: "5px",
+      cursor: opts.active ? "pointer" : "not-allowed",
+      opacity: opts.active ? 1 : 0.48,
+      whiteSpace: "nowrap",
+      flexShrink: 0,
+      transition: "background-color 0.12s ease, border-color 0.12s ease, opacity 0.12s ease",
+    };
+  },
+
+  /**
+   * Fixed-width tabular-nums count pill inside Undo / Redo buttons (0..40 never shifts width).
+   */
+  getHistoryCountBadgeStyle(active: boolean, activeBg: string): React.CSSProperties {
+    return {
+      display: "inline-flex",
+      alignItems: "center",
+      justifyContent: "center",
+      width: "18px",
+      minWidth: "18px",
+      height: "15px",
+      borderRadius: "999px",
+      fontSize: "9px",
+      fontWeight: "bold",
+      fontVariantNumeric: "tabular-nums",
+      backgroundColor: active ? activeBg : "rgba(120, 144, 156, 0.20)",
+      color: active ? "#FFFFFF" : "#607D8B",
+      lineHeight: 1,
+      flexShrink: 0,
+    };
+  },
+
+  /**
+   * Non-blocking floating toast rendered OUTSIDE #gann-drafting-toolbar so
+   * Undo/Redo/Vault notifications NEVER expand, push, or resize the menu bar.
+   */
+  getFloatingToastStyle(): React.CSSProperties {
+    return {
+      position: "fixed",
+      top: "var(--gann-toolbar-bottom, 76px)",
+      left: "var(--gann-toolbar-left, 90px)",
+      padding: "4px 9px",
+      borderRadius: "6px",
+      fontSize: "10px",
+      fontFamily: MENU_BAR_THEME.fontMono,
+      fontWeight: "bold",
+      color: "#1B5E20",
+      backgroundColor: "rgba(215, 236, 217, 0.94)",
+      backdropFilter: "blur(6px)",
+      WebkitBackdropFilter: "blur(6px)",
+      border: "1px solid #2E7D32",
+      boxShadow: "0 4px 14px rgba(24, 42, 34, 0.14)",
+      display: "inline-flex",
+      alignItems: "center",
+      gap: "5px",
+      whiteSpace: "nowrap",
+      pointerEvents: "none",
+      zIndex: 130,
     };
   },
 

@@ -280,6 +280,7 @@ export const DraftingToolbar: React.FC<DraftingToolbarProps> = ({
   ];
 
   return (
+    <>
     <div
       id="gann-drafting-toolbar"
       ref={toolbarRef}
@@ -423,28 +424,6 @@ export const DraftingToolbar: React.FC<DraftingToolbarProps> = ({
           )}
         </div>
 
-        {/* Subtle Live Vault Sync Toast Pill (only visible briefly when sync/undo happens) */}
-        {vaultSyncBadge.visible && (
-          <div
-            style={{
-              fontSize: "9.5px",
-              color: "#1B5E20",
-              backgroundColor: "#D7ECD9",
-              padding: "2px 6px",
-              borderRadius: "4px",
-              border: "1px solid #2E7D32",
-              display: "flex",
-              alignItems: "center",
-              gap: "3px",
-              fontWeight: "bold",
-              whiteSpace: "nowrap",
-            }}
-            title={vaultSyncBadge.text}
-          >
-            <span>⚡</span>
-            <span>{vaultSyncBadge.text}</span>
-          </div>
-        )}
       </div>
 
       <div style={MenuBarUISupport.getHairlineDividerStyle()} />
@@ -681,20 +660,15 @@ export const DraftingToolbar: React.FC<DraftingToolbarProps> = ({
           )}
         </button>
 
-        {/* Compact Transactional Undo (Ctrl+Z) & Redo (Ctrl+Y / Ctrl+Shift+Z) */}
+        {/* Fixed-Width Transactional Undo (Ctrl+Z) & Redo (Ctrl+Y / Ctrl+Shift+Z) — zero bar resize */}
         <button
           disabled={undoStack.length === 0}
           onClick={() => MenuBarController.executeUndo()}
-          style={{
-            ...MenuBarUISupport.getFrontlinePillStyle({
-              active: undoStack.length > 0,
-              accentColor: "#92400E",
-              activeBg: "#FFFBEB",
-              iconOnly: undoStack.length === 0,
-            }),
-            opacity: undoStack.length > 0 ? 1 : 0.45,
-            cursor: undoStack.length > 0 ? "pointer" : "not-allowed",
-          }}
+          style={MenuBarUISupport.getHistoryPillStyle({
+            active: undoStack.length > 0,
+            accentColor: "#92400E",
+            activeBg: "#FFFBEB",
+          })}
           title={
             undoStack.length > 0
               ? `Undo: ${undoStack[undoStack.length - 1].label} (Ctrl+Z)`
@@ -702,26 +676,19 @@ export const DraftingToolbar: React.FC<DraftingToolbarProps> = ({
           }
         >
           <span>↩</span>
-          {undoStack.length > 0 && (
-            <span style={MenuBarUISupport.getBadgeStyle("#D97706", "#FFFFFF")}>
-              {undoStack.length}
-            </span>
-          )}
+          <span style={MenuBarUISupport.getHistoryCountBadgeStyle(undoStack.length > 0, "#D97706")}>
+            {undoStack.length}
+          </span>
         </button>
 
         <button
           disabled={redoStack.length === 0}
           onClick={() => MenuBarController.executeRedo()}
-          style={{
-            ...MenuBarUISupport.getFrontlinePillStyle({
-              active: redoStack.length > 0,
-              accentColor: "#0F766E",
-              activeBg: "#F0FDFA",
-              iconOnly: redoStack.length === 0,
-            }),
-            opacity: redoStack.length > 0 ? 1 : 0.45,
-            cursor: redoStack.length > 0 ? "pointer" : "not-allowed",
-          }}
+          style={MenuBarUISupport.getHistoryPillStyle({
+            active: redoStack.length > 0,
+            accentColor: "#0F766E",
+            activeBg: "#F0FDFA",
+          })}
           title={
             redoStack.length > 0
               ? `Redo: ${redoStack[redoStack.length - 1].label} (Ctrl+Y / Ctrl+Shift+Z)`
@@ -729,11 +696,9 @@ export const DraftingToolbar: React.FC<DraftingToolbarProps> = ({
           }
         >
           <span>↪</span>
-          {redoStack.length > 0 && (
-            <span style={MenuBarUISupport.getBadgeStyle("#0F766E", "#FFFFFF")}>
-              {redoStack.length}
-            </span>
-          )}
+          <span style={MenuBarUISupport.getHistoryCountBadgeStyle(redoStack.length > 0, "#0F766E")}>
+            {redoStack.length}
+          </span>
         </button>
 
         {/* 2. DEDICATED OVERLAYS SECTION */}
@@ -3352,6 +3317,15 @@ export const DraftingToolbar: React.FC<DraftingToolbarProps> = ({
         onOpenSeedModal={() => setIsSeedModalOpen(true)}
       />
     </div>
+
+    {/* External Non-Blocking Action Toast (Undo/Redo/Vault Sync) — NEVER resizes or shifts #gann-drafting-toolbar */}
+    {vaultSyncBadge.visible && (
+      <div style={MenuBarUISupport.getFloatingToastStyle()} title={vaultSyncBadge.text}>
+        <span>⚡</span>
+        <span>{vaultSyncBadge.text}</span>
+      </div>
+    )}
+    </>
   );
 };
 

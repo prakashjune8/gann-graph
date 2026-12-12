@@ -128,6 +128,30 @@ const DROPDOWN_SHELVES = new Set<ActiveToolbarPanel>([
 class MenuBarControllerClass {
   /** Dedicated UI Support Team attached directly to the controller. */
   public readonly ui = MenuBarUISupport;
+  private toastDismissTimer: ReturnType<typeof setTimeout> | null = null;
+
+  private showActionToast(text: string): void {
+    const store = useGridState.getState();
+    store.setVaultSyncBadge({
+      visible: true,
+      text,
+      timestamp: Date.now(),
+    });
+    if (this.toastDismissTimer !== null) {
+      clearTimeout(this.toastDismissTimer);
+    }
+    this.toastDismissTimer = setTimeout(() => {
+      const curr = useGridState.getState().vaultSyncBadge;
+      if (curr.visible && curr.text === text) {
+        useGridState.getState().setVaultSyncBadge({
+          visible: false,
+          text: "",
+          timestamp: Date.now(),
+        });
+      }
+      this.toastDismissTimer = null;
+    }, 2400);
+  }
 
   public getActivePanel(): ActiveToolbarPanel {
     return useGridState.getState().activeToolbarPanel;
@@ -166,11 +190,7 @@ class MenuBarControllerClass {
     const store = useGridState.getState();
     const undone = store.undoLastChange();
     if (undone) {
-      store.setVaultSyncBadge({
-        visible: true,
-        text: `↩ Undid: ${undone}`,
-        timestamp: Date.now(),
-      });
+      this.showActionToast(`↩ Undid: ${undone}`);
     }
     return undone;
   }
@@ -182,11 +202,7 @@ class MenuBarControllerClass {
     const store = useGridState.getState();
     const redone = store.redoLastChange();
     if (redone) {
-      store.setVaultSyncBadge({
-        visible: true,
-        text: `↪ Redid: ${redone}`,
-        timestamp: Date.now(),
-      });
+      this.showActionToast(`↪ Redid: ${redone}`);
     }
     return redone;
   }
