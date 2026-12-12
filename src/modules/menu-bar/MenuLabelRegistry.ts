@@ -53,8 +53,6 @@ export const MENU_LABEL_DEFINITIONS: readonly MenuLabelDefinition[] = [
   // Tools Shelf Components
   { key: "tools.sub.DRAWING_ANCHOR", group: "TOOLS", defaultLabel: "(a) Drawing & Anchor Tools", description: "Tools sub-shelf (a) header" },
   { key: "tools.GANN_ANGLES", group: "TOOLS", defaultLabel: "Gann Angles (8*1 – 1*8)", description: "Custom Gann Angles button" },
-  { key: "tools.MANUAL_SEEDS", group: "TOOLS", defaultLabel: "Manual Seeds (Time + Price)", description: "Manual Seeds button inside Tools" },
-  { key: "tools.CROSSHAIR", group: "TOOLS", defaultLabel: "Precision Crosshair", description: "Crosshair toggle button" },
   { key: "tools.sub.SUTRASCALE", group: "TOOLS", defaultLabel: "(b) SutraScale", description: "Tools sub-shelf (b) header" },
   { key: "tools.SUTRASCALE_VERIFIER", group: "TOOLS", defaultLabel: "SutraScale Verifier", description: "SutraScale verifier button" },
   { key: "tools.sub.ANALYSIS", group: "TOOLS", defaultLabel: "(c) Analysis Tools", description: "Tools sub-shelf (c) header" },
@@ -64,6 +62,7 @@ export const MENU_LABEL_DEFINITIONS: readonly MenuLabelDefinition[] = [
   { key: "lines.TRENDLINE", group: "LINES", defaultLabel: "Standard Trendline", description: "2-point trendline tool" },
   { key: "lines.HORIZONTAL", group: "LINES", defaultLabel: "Horizontal Line", description: "Horizontal price line tool" },
   { key: "lines.VERTICAL", group: "LINES", defaultLabel: "Vertical Line", description: "Vertical time line tool" },
+  { key: "lines.CROSSHAIR", group: "LINES", defaultLabel: "Precision Crosshair", description: "Precision Crosshair toggle button" },
 
   // Seeds Shelf Components
   { key: "seeds.HEADER", group: "SEEDS", defaultLabel: "MANUAL SEEDS (TIME + PRICE)", description: "Seeds panel title header" },

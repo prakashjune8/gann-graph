@@ -493,9 +493,9 @@ export const DraftingToolbar: React.FC<DraftingToolbarProps> = ({
             onContextMenu={onRenameContext("frontline.TOOLS", "Tools", "Frontline Tools Menu")}
             style={MenuBarUISupport.getFrontlinePillStyle({
               active: openMenu === "TOOLS" || isAnglePanelOpen,
-              armed: isAngleDrawMode || activeSeedTool !== "NONE",
+              armed: isAngleDrawMode,
             })}
-            title="Tools Shelf: Gann Angles (8*1–1*8), Manual Seeds, Crosshair, SutraScale Verifier & Analysis Tools (Right-click to rename)"
+            title="Tools Shelf: Gann Angles (8*1–1*8), SutraScale Verifier & Analysis Tools (Right-click to rename)"
           >
             🛠 {getLabel("frontline.TOOLS", "Tools")}
             {customAnglesCount > 0 ? ` (${customAnglesCount})` : ""}
@@ -554,54 +554,6 @@ export const DraftingToolbar: React.FC<DraftingToolbarProps> = ({
                   <span style={{ fontSize: "9.5px", opacity: 0.85 }}>
                     {isAngleDrawMode ? "ARMED" : customAnglesCount > 0 ? `${customAnglesCount} drawn` : isAnglePanelOpen ? "Open" : "Off"}
                   </span>
-                </button>
-
-                <button
-                  onClick={() => MenuBarController.openPanel("SEEDS")}
-                  onContextMenu={onRenameContext("tools.MANUAL_SEEDS", "Manual Seeds (Time + Price)", "Manual Seeds Tool")}
-                  title="Right-click to rename"
-                  style={{
-                    ...buttonStyle,
-                    display: "flex",
-                    alignItems: "center",
-                    width: "100%",
-                    justifyContent: "space-between",
-                    padding: "6px 8px",
-                    backgroundColor: activeSeedTool !== "NONE" || activeCustomSeedPick ? "#FFF8E1" : lockedSeedCount > 0 ? "#E8F5E9" : "#FFFFFF",
-                    borderColor: activeSeedTool !== "NONE" || activeCustomSeedPick ? "#FFA000" : lockedSeedCount > 0 ? "#2E7D32" : "rgba(74, 120, 102, 0.35)",
-                    color: activeSeedTool !== "NONE" || activeCustomSeedPick ? "#B78103" : "#1E2A24",
-                    fontWeight: "bold",
-                  }}
-                >
-                  <span>🌱 {getLabel("tools.MANUAL_SEEDS", "Manual Seeds (Time + Price)")}</span>
-                  <span style={{ fontSize: "9.5px", opacity: 0.85 }}>
-                    {activeSeedTool !== "NONE" || activeCustomSeedPick
-                      ? "Picking..."
-                      : lockedSeedCount > 0
-                      ? `${lockedSeedCount} Locked`
-                      : "None"}
-                  </span>
-                </button>
-
-                <button
-                  onClick={() => toggleCrosshair()}
-                  onContextMenu={onRenameContext("tools.CROSSHAIR", "Precision Crosshair", "Precision Crosshair Tool")}
-                  title="Right-click to rename"
-                  style={{
-                    ...buttonStyle,
-                    display: "flex",
-                    alignItems: "center",
-                    width: "100%",
-                    justifyContent: "space-between",
-                    padding: "6px 8px",
-                    backgroundColor: showCrosshair ? "#E0F2F1" : "#FFFFFF",
-                    borderColor: showCrosshair ? "#00796B" : "rgba(74, 120, 102, 0.35)",
-                    color: showCrosshair ? "#004D40" : "#555",
-                    fontWeight: showCrosshair ? "bold" : "normal",
-                  }}
-                >
-                  <span>🎯 {getLabel("tools.CROSSHAIR", "Precision Crosshair")}</span>
-                  <span style={{ fontSize: "9.5px" }}>{showCrosshair ? "ON" : "OFF"}</span>
                 </button>
               </div>
 
@@ -724,7 +676,7 @@ export const DraftingToolbar: React.FC<DraftingToolbarProps> = ({
               accentColor: "#0F766E",
               activeBg: "#CCFBF1",
             })}
-            title="Independent Line Tools: Standard Trendline, Horizontal Line & Vertical Line (Right-click to rename)"
+            title="Independent Line Tools: Standard Trendline, Horizontal Line, Vertical Line & Precision Crosshair (Right-click to rename)"
           >
             <span>╱</span>
             {!barLayout.isCompactViewport && <span>{getLabel("frontline.LINES", "Lines")}</span>}
@@ -815,6 +767,28 @@ export const DraftingToolbar: React.FC<DraftingToolbarProps> = ({
                   </button>
                 );
               })}
+
+              <button
+                onClick={() => toggleCrosshair()}
+                onContextMenu={onRenameContext("lines.CROSSHAIR", "Precision Crosshair", "Precision Crosshair Tool")}
+                title="Toggle Precision Crosshair reticle on chart (Right-click to rename)"
+                style={{
+                  ...buttonStyle,
+                  display: "flex",
+                  alignItems: "center",
+                  width: "100%",
+                  justifyContent: "space-between",
+                  padding: "6px 9px",
+                  fontSize: "10px",
+                  backgroundColor: showCrosshair ? "#E0F2F1" : "#FFFFFF",
+                  borderColor: showCrosshair ? "#00796B" : "rgba(15, 118, 110, 0.35)",
+                  color: showCrosshair ? "#004D40" : "#555",
+                  fontWeight: showCrosshair ? "bold" : "normal",
+                }}
+              >
+                <span>🎯 {getLabel("lines.CROSSHAIR", "Precision Crosshair")}</span>
+                <span style={{ fontSize: "9px" }}>{showCrosshair ? "✓ ON" : "OFF"}</span>
+              </button>
 
               {(selectedLineId || lineDrawings.length > 0) && (
                 <div
