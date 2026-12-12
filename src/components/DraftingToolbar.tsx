@@ -22,11 +22,7 @@ import {
   PERMANENT_CHART_PRESETS,
   OVERLAY_PRICE_MULTIPLIERS,
 } from "../modules/transparent-overlay";
-import {
-  MenuBarController,
-  TOOLS_SUBSHELF_SPECS,
-  ToolsSubShelfId,
-} from "../modules/menu-bar";
+import { MenuBarController } from "../modules/menu-bar";
 
 interface DraftingToolbarProps {
   showGannRay: boolean;
@@ -143,7 +139,6 @@ export const DraftingToolbar: React.FC<DraftingToolbarProps> = ({
       ? activeToolbarPanel
       : "NONE";
 
-  const [activeToolsSubShelf, setActiveToolsSubShelf] = useState<"ALL" | ToolsSubShelfId>("ALL");
 
   const setOpenMenu = (next: DropdownMenuKey | ((prev: DropdownMenuKey) => DropdownMenuKey)) => {
     const resolved = typeof next === "function" ? next(openMenu) : next;
@@ -466,216 +461,168 @@ export const DraftingToolbar: React.FC<DraftingToolbarProps> = ({
                 fontFamily: "'Courier New', Courier, monospace",
               }}
             >
-              {/* Tier 2 Draw-Down Sub-Shelf Filter: All | Drawing & Anchor | SutraScale | Analysis */}
-              <div
-                style={{
-                  display: "grid",
-                  gridTemplateColumns: "0.7fr 1.25fr 1fr 1fr",
-                  gap: "3px",
-                  borderBottom: "1px solid rgba(74, 120, 102, 0.24)",
-                  paddingBottom: "6px",
-                }}
-              >
+              {/* Sub-Shelf (a): Drawing & Anchor Tools */}
+              <div style={{ display: "flex", flexDirection: "column", gap: "5px" }}>
+                <div style={{ fontSize: "8.5px", fontWeight: "bold", color: "#2E7D32", letterSpacing: "0.4px", textTransform: "uppercase" }}>
+                  (a) Drawing &amp; Anchor Tools
+                </div>
                 <button
-                  onClick={() => setActiveToolsSubShelf("ALL")}
-                  title="Show all 3 tool groups at once"
+                  onClick={() => {
+                    setAnglePanelOpen(!isAnglePanelOpen);
+                  }}
                   style={{
                     ...buttonStyle,
-                    padding: "4px 3px",
-                    fontSize: "8.5px",
-                    justifyContent: "center",
-                    backgroundColor: activeToolsSubShelf === "ALL" ? "#1B5E20" : "#FFFFFF",
-                    borderColor: activeToolsSubShelf === "ALL" ? "#1B5E20" : "rgba(74, 120, 102, 0.35)",
-                    color: activeToolsSubShelf === "ALL" ? "#FFFFFF" : "#1E2A24",
-                    fontWeight: activeToolsSubShelf === "ALL" ? "bold" : "normal",
-                    whiteSpace: "nowrap",
+                    display: "flex",
+                    alignItems: "center",
+                    width: "100%",
+                    justifyContent: "space-between",
+                    padding: "6px 8px",
+                    backgroundColor: isAngleDrawMode ? "#FEE2E2" : isAnglePanelOpen ? "#E8F5E9" : "#FFFFFF",
+                    borderColor: isAngleDrawMode ? "#DC2626" : isAnglePanelOpen ? "#2E7D32" : "rgba(74, 120, 102, 0.35)",
+                    color: isAngleDrawMode ? "#991B1B" : "#1E2A24",
+                    fontWeight: "bold",
                   }}
                 >
-                  All
+                  <span>📐 Gann Angles (8*1 – 1*8)</span>
+                  <span style={{ fontSize: "9.5px", opacity: 0.85 }}>
+                    {isAngleDrawMode ? "ARMED" : customAnglesCount > 0 ? `${customAnglesCount} drawn` : isAnglePanelOpen ? "Open" : "Off"}
+                  </span>
                 </button>
-                {TOOLS_SUBSHELF_SPECS.map((sub) => {
-                  const isSubActive = activeToolsSubShelf === sub.id;
-                  return (
-                    <button
-                      key={sub.id}
-                      onClick={() => setActiveToolsSubShelf(sub.id)}
-                      title={sub.desc}
-                      style={{
-                        ...buttonStyle,
-                        padding: "4px 3px",
-                        fontSize: "8.5px",
-                        justifyContent: "center",
-                        backgroundColor: isSubActive ? "#1B5E20" : "#FFFFFF",
-                        borderColor: isSubActive ? "#1B5E20" : "rgba(74, 120, 102, 0.35)",
-                        color: isSubActive ? "#FFFFFF" : "#1E2A24",
-                        fontWeight: isSubActive ? "bold" : "normal",
-                        whiteSpace: "nowrap",
-                      }}
-                    >
-                      {sub.label}
-                    </button>
-                  );
-                })}
+
+                <button
+                  onClick={() => MenuBarController.openPanel("SEEDS")}
+                  style={{
+                    ...buttonStyle,
+                    display: "flex",
+                    alignItems: "center",
+                    width: "100%",
+                    justifyContent: "space-between",
+                    padding: "6px 8px",
+                    backgroundColor: activeSeedTool !== "NONE" || activeCustomSeedPick ? "#FFF8E1" : lockedSeedCount > 0 ? "#E8F5E9" : "#FFFFFF",
+                    borderColor: activeSeedTool !== "NONE" || activeCustomSeedPick ? "#FFA000" : lockedSeedCount > 0 ? "#2E7D32" : "rgba(74, 120, 102, 0.35)",
+                    color: activeSeedTool !== "NONE" || activeCustomSeedPick ? "#B78103" : "#1E2A24",
+                    fontWeight: "bold",
+                  }}
+                >
+                  <span>🌱 Manual Seeds (Time + Price)</span>
+                  <span style={{ fontSize: "9.5px", opacity: 0.85 }}>
+                    {activeSeedTool !== "NONE" || activeCustomSeedPick
+                      ? "Picking..."
+                      : lockedSeedCount > 0
+                      ? `${lockedSeedCount} Locked`
+                      : "None"}
+                  </span>
+                </button>
+
+                <button
+                  onClick={() => toggleCrosshair()}
+                  style={{
+                    ...buttonStyle,
+                    display: "flex",
+                    alignItems: "center",
+                    width: "100%",
+                    justifyContent: "space-between",
+                    padding: "6px 8px",
+                    backgroundColor: showCrosshair ? "#E0F2F1" : "#FFFFFF",
+                    borderColor: showCrosshair ? "#00796B" : "rgba(74, 120, 102, 0.35)",
+                    color: showCrosshair ? "#004D40" : "#555",
+                    fontWeight: showCrosshair ? "bold" : "normal",
+                  }}
+                >
+                  <span>🎯 Precision Crosshair</span>
+                  <span style={{ fontSize: "9.5px" }}>{showCrosshair ? "ON" : "OFF"}</span>
+                </button>
               </div>
 
-              {/* Sub-Shelf (a): Drawing & Anchor Tools */}
-              {(activeToolsSubShelf === "ALL" || activeToolsSubShelf === "DRAWING_ANCHOR") && (
-                <div style={{ display: "flex", flexDirection: "column", gap: "5px" }}>
-                  <div style={{ fontSize: "8.5px", fontWeight: "bold", color: "#2E7D32", letterSpacing: "0.4px", textTransform: "uppercase" }}>
-                    (a) Drawing &amp; Anchor Tools
-                  </div>
-                  <button
-                    onClick={() => {
-                      setAnglePanelOpen(!isAnglePanelOpen);
-                    }}
-                    style={{
-                      ...buttonStyle,
-                      width: "100%",
-                      justifyContent: "space-between",
-                      padding: "6px 8px",
-                      backgroundColor: isAngleDrawMode ? "#FEE2E2" : isAnglePanelOpen ? "#E8F5E9" : "#FFFFFF",
-                      borderColor: isAngleDrawMode ? "#DC2626" : isAnglePanelOpen ? "#2E7D32" : "rgba(74, 120, 102, 0.35)",
-                      color: isAngleDrawMode ? "#991B1B" : "#1E2A24",
-                      fontWeight: "bold",
-                    }}
-                  >
-                    <span>📐 Gann Angles (8*1 – 1*8)</span>
-                    <span style={{ fontSize: "9.5px", opacity: 0.85 }}>
-                      {isAngleDrawMode ? "ARMED" : customAnglesCount > 0 ? `${customAnglesCount} drawn` : isAnglePanelOpen ? "Open" : "Off"}
-                    </span>
-                  </button>
-
-                  <button
-                    onClick={() => MenuBarController.openPanel("SEEDS")}
-                    style={{
-                      ...buttonStyle,
-                      width: "100%",
-                      justifyContent: "space-between",
-                      padding: "6px 8px",
-                      backgroundColor: activeSeedTool !== "NONE" || activeCustomSeedPick ? "#FFF8E1" : lockedSeedCount > 0 ? "#E8F5E9" : "#FFFFFF",
-                      borderColor: activeSeedTool !== "NONE" || activeCustomSeedPick ? "#FFA000" : lockedSeedCount > 0 ? "#2E7D32" : "rgba(74, 120, 102, 0.35)",
-                      color: activeSeedTool !== "NONE" || activeCustomSeedPick ? "#B78103" : "#1E2A24",
-                      fontWeight: "bold",
-                    }}
-                  >
-                    <span>🌱 Manual Seeds (Time + Price)</span>
-                    <span style={{ fontSize: "9.5px", opacity: 0.85 }}>
-                      {activeSeedTool !== "NONE" || activeCustomSeedPick
-                        ? "Picking..."
-                        : lockedSeedCount > 0
-                        ? `${lockedSeedCount} Locked`
-                        : "None"}
-                    </span>
-                  </button>
-
-                  <button
-                    onClick={() => toggleCrosshair()}
-                    style={{
-                      ...buttonStyle,
-                      width: "100%",
-                      justifyContent: "space-between",
-                      padding: "6px 8px",
-                      backgroundColor: showCrosshair ? "#E0F2F1" : "#FFFFFF",
-                      borderColor: showCrosshair ? "#00796B" : "rgba(74, 120, 102, 0.35)",
-                      color: showCrosshair ? "#004D40" : "#555",
-                      fontWeight: showCrosshair ? "bold" : "normal",
-                    }}
-                  >
-                    <span>🎯 Precision Crosshair</span>
-                    <span style={{ fontSize: "9.5px" }}>{showCrosshair ? "ON" : "OFF"}</span>
-                  </button>
-                </div>
-              )}
-
               {/* Sub-Shelf (b): SutraScale */}
-              {(activeToolsSubShelf === "ALL" || activeToolsSubShelf === "SUTRASCALE") && (
-                <div
+              <div
+                style={{
+                  display: "flex",
+                  flexDirection: "column",
+                  gap: "5px",
+                  borderTop: "1px solid rgba(74, 120, 102, 0.22)",
+                  paddingTop: "6px",
+                }}
+              >
+                <div style={{ fontSize: "8.5px", fontWeight: "bold", color: "#00695C", letterSpacing: "0.4px", textTransform: "uppercase" }}>
+                  (b) SutraScale
+                </div>
+                <button
+                  onClick={() => MenuBarController.openPanel("SUTRASCALE")}
                   style={{
+                    ...buttonStyle,
                     display: "flex",
-                    flexDirection: "column",
-                    gap: "5px",
-                    borderTop: activeToolsSubShelf === "ALL" ? "1px solid rgba(74, 120, 102, 0.22)" : "none",
-                    paddingTop: activeToolsSubShelf === "ALL" ? "6px" : "0px",
+                    alignItems: "center",
+                    width: "100%",
+                    justifyContent: "space-between",
+                    padding: "6px 8px",
+                    backgroundColor: scaleLockMode === "VIBRATION_LOCKED" ? "#E0F2F1" : "#E8F5E9",
+                    borderColor: scaleLockMode === "VIBRATION_LOCKED" ? "#00796B" : "#2E7D32",
+                    color: scaleLockMode === "VIBRATION_LOCKED" ? "#004D40" : "#1B5E20",
+                    fontWeight: "bold",
                   }}
                 >
-                  <div style={{ fontSize: "8.5px", fontWeight: "bold", color: "#00695C", letterSpacing: "0.4px", textTransform: "uppercase" }}>
-                    (b) SutraScale
-                  </div>
-                  <button
-                    onClick={() => MenuBarController.openPanel("SUTRASCALE")}
-                    style={{
-                      ...buttonStyle,
-                      width: "100%",
-                      justifyContent: "space-between",
-                      padding: "6px 8px",
-                      backgroundColor: scaleLockMode === "VIBRATION_LOCKED" ? "#E0F2F1" : "#E8F5E9",
-                      borderColor: scaleLockMode === "VIBRATION_LOCKED" ? "#00796B" : "#2E7D32",
-                      color: scaleLockMode === "VIBRATION_LOCKED" ? "#004D40" : "#1B5E20",
-                      fontWeight: "bold",
-                    }}
-                  >
-                    <span>⚡ SutraScale Verifier</span>
-                    <span style={{ fontSize: "9.5px" }}>
-                      {scaleLockMode === "VIBRATION_LOCKED" ? "LOCKED" : "Open"}
-                    </span>
-                  </button>
-                  <div style={{ fontSize: "8.5px", color: "#546E7A", lineHeight: 1.35, padding: "2px 2px" }}>
-                    Active Scale: <strong>₹{Number(pricePerUnit.toFixed(4))}/sq</strong> ({scaleLockMode}). Indian markets only (gold/silver/bullion excluded).
-                  </div>
+                  <span>⚡ SutraScale Verifier</span>
+                  <span style={{ fontSize: "9.5px" }}>
+                    {scaleLockMode === "VIBRATION_LOCKED" ? "LOCKED" : "Open"}
+                  </span>
+                </button>
+                <div style={{ fontSize: "8.5px", color: "#546E7A", lineHeight: 1.35, padding: "2px 2px" }}>
+                  Active Scale: <strong>₹{Number(pricePerUnit.toFixed(4))}/sq</strong> ({scaleLockMode}). Indian markets only (gold/silver/bullion excluded).
                 </div>
-              )}
+              </div>
 
               {/* Sub-Shelf (c): Analysis Tools */}
-              {(activeToolsSubShelf === "ALL" || activeToolsSubShelf === "ANALYSIS") && (
-                <div
-                  style={{
-                    display: "flex",
-                    flexDirection: "column",
-                    gap: "5px",
-                    borderTop: activeToolsSubShelf === "ALL" ? "1px solid rgba(74, 120, 102, 0.22)" : "none",
-                    paddingTop: activeToolsSubShelf === "ALL" ? "6px" : "0px",
-                  }}
-                >
-                  <div style={{ fontSize: "8.5px", fontWeight: "bold", color: "#37474F", letterSpacing: "0.4px", textTransform: "uppercase" }}>
-                    (c) Analysis Tools
-                  </div>
-                  {actionModuleTools.length > 0 ? (
-                    actionModuleTools.map((tool) => {
-                      const isActive = tool.isActive ? tool.isActive(GridBridge) : false;
-                      return (
-                        <button
-                          key={`${tool.moduleId}-${tool.id}`}
-                          onClick={() => {
-                            tool.onClick(GridBridge);
-                            MenuBarController.closeAll();
-                          }}
-                          style={{
-                            ...buttonStyle,
-                            width: "100%",
-                            justifyContent: "space-between",
-                            padding: "6px 8px",
-                            backgroundColor: isActive ? "#E8F5E9" : "#FFFFFF",
-                            borderColor: isActive ? "#2E7D32" : "rgba(74, 120, 102, 0.35)",
-                            color: isActive ? "#1B5E20" : "#2C3E35",
-                            fontWeight: isActive ? "bold" : "normal",
-                          }}
-                          title={tool.title || tool.label}
-                        >
-                          <span>
-                            {tool.icon && <span style={{ marginRight: 5 }}>{tool.icon}</span>}
-                            {tool.label}
-                          </span>
-                          <span style={{ fontSize: "9px", opacity: 0.7 }}>Run</span>
-                        </button>
-                      );
-                    })
-                  ) : (
-                    <div style={{ fontSize: "9px", color: "#64748B", padding: "4px 2px" }}>
-                      No additional analysis plugins active.
-                    </div>
-                  )}
+              <div
+                style={{
+                  display: "flex",
+                  flexDirection: "column",
+                  gap: "5px",
+                  borderTop: "1px solid rgba(74, 120, 102, 0.22)",
+                  paddingTop: "6px",
+                }}
+              >
+                <div style={{ fontSize: "8.5px", fontWeight: "bold", color: "#37474F", letterSpacing: "0.4px", textTransform: "uppercase" }}>
+                  (c) Analysis Tools
                 </div>
-              )}
+                {actionModuleTools.length > 0 ? (
+                  actionModuleTools.map((tool) => {
+                    const isActive = tool.isActive ? tool.isActive(GridBridge) : false;
+                    return (
+                      <button
+                        key={`${tool.moduleId}-${tool.id}`}
+                        onClick={() => {
+                          tool.onClick(GridBridge);
+                          MenuBarController.closeAll();
+                        }}
+                        style={{
+                          ...buttonStyle,
+                          display: "flex",
+                          alignItems: "center",
+                          width: "100%",
+                          justifyContent: "space-between",
+                          padding: "6px 8px",
+                          backgroundColor: isActive ? "#E8F5E9" : "#FFFFFF",
+                          borderColor: isActive ? "#2E7D32" : "rgba(74, 120, 102, 0.35)",
+                          color: isActive ? "#1B5E20" : "#2C3E35",
+                          fontWeight: isActive ? "bold" : "normal",
+                        }}
+                        title={tool.title || tool.label}
+                      >
+                        <span>
+                          {tool.icon && <span style={{ marginRight: 5 }}>{tool.icon}</span>}
+                          {tool.label}
+                        </span>
+                        <span style={{ fontSize: "9px", opacity: 0.7 }}>Run</span>
+                      </button>
+                    );
+                  })
+                ) : (
+                  <div style={{ fontSize: "9px", color: "#64748B", padding: "4px 2px" }}>
+                    No additional analysis plugins active.
+                  </div>
+                )}
+              </div>
             </div>
           )}
         </div>
