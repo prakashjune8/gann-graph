@@ -851,48 +851,103 @@ export const DraftingToolbar: React.FC<DraftingToolbarProps> = ({
                 <div
                   style={{
                     display: "flex",
+                    flexDirection: "column",
                     gap: "4px",
                     paddingTop: "4px",
                     borderTop: "1px solid rgba(15, 118, 110, 0.20)",
                   }}
                 >
-                  {selectedLineId && (
-                    <button
-                      onClick={() => MenuBarController.removeSelectedLine()}
-                      title="Remove the currently selected line (or press Delete)"
-                      style={{
-                        ...buttonStyle,
-                        flex: 1,
-                        justifyContent: "center",
-                        padding: "4px 6px",
-                        fontSize: "8.5px",
-                        backgroundColor: "#FEF2F2",
-                        borderColor: "#DC2626",
-                        color: "#B91C1C",
-                        fontWeight: "bold",
-                      }}
-                    >
-                      Remove Selected
-                    </button>
-                  )}
                   {lineDrawings.length > 0 && (
-                    <button
-                      onClick={() => MenuBarController.clearAllLines()}
-                      title="Clear all independent lines (undoable with Ctrl+Z)"
+                    <div
                       style={{
-                        ...buttonStyle,
-                        flex: 1,
-                        justifyContent: "center",
-                        padding: "4px 6px",
-                        fontSize: "8.5px",
-                        backgroundColor: "#FFFFFF",
-                        borderColor: "rgba(185, 28, 28, 0.45)",
-                        color: "#991B1B",
+                        maxHeight: "96px",
+                        overflowY: "auto",
+                        display: "flex",
+                        flexDirection: "column",
+                        gap: "2px",
                       }}
                     >
-                      Clear ({lineDrawings.length})
-                    </button>
+                      {lineDrawings.map((ln, idx) => {
+                        const isSel = ln.id === selectedLineId;
+                        const icon = ln.type === "HORIZONTAL" ? "─" : ln.type === "VERTICAL" ? "│" : "╱";
+                        const name = ln.type === "HORIZONTAL" ? "Horizontal" : ln.type === "VERTICAL" ? "Vertical" : "Trendline";
+                        return (
+                          <div
+                            key={ln.id}
+                            style={{
+                              display: "flex",
+                              alignItems: "center",
+                              justifyContent: "space-between",
+                              padding: "2px 5px",
+                              borderRadius: "3px",
+                              fontSize: "8.5px",
+                              backgroundColor: isSel ? "#EEF2FF" : "#FFFFFF",
+                              border: `1px solid ${isSel ? ln.color : "rgba(15, 118, 110, 0.22)"}`,
+                            }}
+                          >
+                            <span style={{ color: "#1E2A24", fontWeight: isSel ? "bold" : "normal" }}>
+                              <span style={{ color: ln.color, fontWeight: "bold", marginRight: "4px" }}>{icon}</span>
+                              {name} #{idx + 1}
+                            </span>
+                            <button
+                              onClick={() => useGridState.getState().deleteLineDrawing(ln.id)}
+                              title={`Delete ${name} #${idx + 1} (undoable with Ctrl+Z)`}
+                              style={{
+                                border: "none",
+                                background: "transparent",
+                                color: "#DC2626",
+                                cursor: "pointer",
+                                fontWeight: "bold",
+                                fontSize: "9.5px",
+                                padding: "0 4px",
+                              }}
+                            >
+                              ✕
+                            </button>
+                          </div>
+                        );
+                      })}
+                    </div>
                   )}
+                  <div style={{ display: "flex", gap: "4px" }}>
+                    {selectedLineId && (
+                      <button
+                        onClick={() => MenuBarController.removeSelectedLine()}
+                        title="Delete the currently selected line (or press Delete)"
+                        style={{
+                          ...buttonStyle,
+                          flex: 1,
+                          justifyContent: "center",
+                          padding: "4px 6px",
+                          fontSize: "8.5px",
+                          backgroundColor: "#FEF2F2",
+                          borderColor: "#DC2626",
+                          color: "#B91C1C",
+                          fontWeight: "bold",
+                        }}
+                      >
+                        🗑 Delete Selected
+                      </button>
+                    )}
+                    {lineDrawings.length > 0 && (
+                      <button
+                        onClick={() => MenuBarController.clearAllLines()}
+                        title="Delete all independent lines (undoable with Ctrl+Z)"
+                        style={{
+                          ...buttonStyle,
+                          flex: 1,
+                          justifyContent: "center",
+                          padding: "4px 6px",
+                          fontSize: "8.5px",
+                          backgroundColor: "#FFFFFF",
+                          borderColor: "rgba(185, 28, 28, 0.45)",
+                          color: "#991B1B",
+                        }}
+                      >
+                        Delete All ({lineDrawings.length})
+                      </button>
+                    )}
+                  </div>
                 </div>
               )}
             </div>
@@ -1135,6 +1190,36 @@ export const DraftingToolbar: React.FC<DraftingToolbarProps> = ({
                   </button>
                 );
               })}
+
+              {(showPatterns || showVolumeBars || showGannRay || activeOverlayCount > 0) && (
+                <button
+                  onClick={() => {
+                    if (showPatterns) setShowPatterns(false);
+                    if (showVolumeBars) setShowVolumeBars(false);
+                    if (showGannRay) setShowGannRay(false);
+                    for (const tool of overlayModuleTools) {
+                      if (tool.isActive && tool.isActive(GridBridge)) {
+                        tool.onClick(GridBridge);
+                      }
+                    }
+                  }}
+                  title="Delete / clear all active Gann & chart overlays at once"
+                  style={{
+                    ...buttonStyle,
+                    width: "100%",
+                    justifyContent: "center",
+                    padding: "5px 8px",
+                    marginTop: "2px",
+                    fontSize: "9.5px",
+                    backgroundColor: "#FEF2F2",
+                    borderColor: "#DC2626",
+                    color: "#B91C1C",
+                    fontWeight: "bold",
+                  }}
+                >
+                  🗑 Delete All Overlays
+                </button>
+              )}
 
               {/* Sub-group C: Four-Sided Axis Rulers */}
               <div
@@ -1836,7 +1921,10 @@ export const DraftingToolbar: React.FC<DraftingToolbarProps> = ({
 
               {transparentOverlay.enabled && (
                 <button
-                  onClick={() => updateTransparentOverlay({ enabled: false })}
+                  onClick={() =>
+                    updateTransparentOverlay({ enabled: false, timeRepeat: 1, priceRepeat: 1 })
+                  }
+                  title="Delete / remove the active Transparent Overlay Sheet and reset tiling"
                   style={{
                     ...buttonStyle,
                     width: "100%",
@@ -1849,7 +1937,7 @@ export const DraftingToolbar: React.FC<DraftingToolbarProps> = ({
                     fontWeight: "bold",
                   }}
                 >
-                  Hide Overlay Sheet
+                  🗑 Delete Overlay Sheet
                 </button>
               )}
 
@@ -2182,7 +2270,52 @@ export const DraftingToolbar: React.FC<DraftingToolbarProps> = ({
                     </div>
                   </div>
                 </div>
+
+                {master360Circle.enabled && (
+                  <button
+                    onClick={() =>
+                      updateMaster360Circle({ enabled: false, timeRepeat: 1, priceRepeat: 1 })
+                    }
+                    title="Delete / remove the active Master Chart 360 Circle overlay and reset cycles"
+                    style={{
+                      ...buttonStyle,
+                      width: "100%",
+                      justifyContent: "center",
+                      padding: "4px 6px",
+                      fontSize: "9px",
+                      backgroundColor: "#FEF2F2",
+                      borderColor: "#DC2626",
+                      color: "#B91C1C",
+                      fontWeight: "bold",
+                    }}
+                  >
+                    🗑 Delete Master 360 Circle
+                  </button>
+                )}
               </div>
+
+              {transparentOverlay.enabled && master360Circle.enabled && (
+                <button
+                  onClick={() => {
+                    updateTransparentOverlay({ enabled: false, timeRepeat: 1, priceRepeat: 1 });
+                    updateMaster360Circle({ enabled: false, timeRepeat: 1, priceRepeat: 1 });
+                  }}
+                  title="Delete / remove all active Transparent Sheets at once"
+                  style={{
+                    ...buttonStyle,
+                    width: "100%",
+                    justifyContent: "center",
+                    padding: "5px 6px",
+                    fontSize: "9px",
+                    backgroundColor: "#B91C1C",
+                    borderColor: "#991B1B",
+                    color: "#FFFFFF",
+                    fontWeight: "bold",
+                  }}
+                >
+                  🗑 Delete All Overlay Sheets
+                </button>
+              )}
             </div>
           )}
         </div>
