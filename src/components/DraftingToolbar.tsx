@@ -1360,6 +1360,28 @@ export const DraftingToolbar: React.FC<DraftingToolbarProps> = ({
                     <button
                       onClick={() =>
                         updateTransparentOverlay({
+                          timeRepeat: Math.max(1, (transparentOverlay.timeRepeat ?? 1) - 1),
+                        })
+                      }
+                      disabled={(transparentOverlay.timeRepeat ?? 1) <= 1}
+                      title="Remove -1 Time layer (minimum 1x)"
+                      style={{
+                        ...buttonStyle,
+                        padding: "2px 7px",
+                        fontSize: "9.5px",
+                        fontWeight: "bold",
+                        backgroundColor: "#F0FDFA",
+                        color: "#0F766E",
+                        borderColor: "#0F766E",
+                        opacity: (transparentOverlay.timeRepeat ?? 1) <= 1 ? 0.45 : 1,
+                        cursor: (transparentOverlay.timeRepeat ?? 1) <= 1 ? "not-allowed" : "pointer",
+                      }}
+                    >
+                      −
+                    </button>
+                    <button
+                      onClick={() =>
+                        updateTransparentOverlay({
                           timeRepeat: Math.min(12, (transparentOverlay.timeRepeat ?? 1) + 1),
                         })
                       }
@@ -1422,6 +1444,28 @@ export const DraftingToolbar: React.FC<DraftingToolbarProps> = ({
                         {transparentOverlay.priceRepeat}x
                       </span>
                     )}
+                    <button
+                      onClick={() =>
+                        updateTransparentOverlay({
+                          priceRepeat: Math.max(1, (transparentOverlay.priceRepeat ?? 1) - 1),
+                        })
+                      }
+                      disabled={(transparentOverlay.priceRepeat ?? 1) <= 1}
+                      title="Remove -1 Price layer (minimum 1x)"
+                      style={{
+                        ...buttonStyle,
+                        padding: "2px 7px",
+                        fontSize: "9.5px",
+                        fontWeight: "bold",
+                        backgroundColor: "#EFF6FF",
+                        color: "#1D4ED8",
+                        borderColor: "#1D4ED8",
+                        opacity: (transparentOverlay.priceRepeat ?? 1) <= 1 ? 0.45 : 1,
+                        cursor: (transparentOverlay.priceRepeat ?? 1) <= 1 ? "not-allowed" : "pointer",
+                      }}
+                    >
+                      −
+                    </button>
                     <button
                       onClick={() =>
                         updateTransparentOverlay({
