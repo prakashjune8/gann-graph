@@ -1,0 +1,211 @@
+import { RefObject } from "react";
+import { useGridState, ActiveToolbarPanel } from "../../store/useGridState";
+
+export type FrontlineShelfId =
+  | "TOOLS"
+  | "SEEDS"
+  | "OVERLAYS"
+  | "SHEETS"
+  | "TIME_CYCLES"
+  | "SCALING";
+
+export type ToolsSubShelfId = "DRAWING_ANCHOR" | "SUTRASCALE" | "ANALYSIS";
+
+export interface FrontlineShelfSpec {
+  id: FrontlineShelfId;
+  icon: string;
+  label: string;
+  title: string;
+  accentColor: string;
+  activeBg: string;
+}
+
+export interface ToolsSubShelfSpec {
+  id: ToolsSubShelfId;
+  icon: string;
+  label: string;
+  desc: string;
+}
+
+/**
+ * Tier 1 (Frontline Tools) declarative metadata for Shelf Mode.
+ */
+export const FRONTLINE_SHELF_SPECS: FrontlineShelfSpec[] = [
+  {
+    id: "TOOLS",
+    icon: "🛠",
+    label: "Tools",
+    title: "Tools Draw-Down Shelf: (a) Drawing & Anchor, (b) SutraScale, (c) Analysis Tools",
+    accentColor: "#1B5E20",
+    activeBg: "#E8F5E9",
+  },
+  {
+    id: "SEEDS",
+    icon: "📍",
+    label: "Seeds",
+    title: "Manual Seeds Shelf: Primary Lowest/Highest + Additional HH / LL / Custom Seeds (1M -> 1W -> 1D)",
+    accentColor: "#1B5E20",
+    activeBg: "#E8F5E9",
+  },
+  {
+    id: "OVERLAYS",
+    icon: "🗂",
+    label: "Overlays",
+    title: "Overlays Shelf: Candlestick Patterns, Volume Bars, Gann 45° Ray & Plugin Overlays",
+    accentColor: "#1B5E20",
+    activeBg: "#E8F5E9",
+  },
+  {
+    id: "SHEETS",
+    icon: "🪟",
+    label: "Transparent Sheet",
+    title: "Transparent Sheet Shelf: General Overlays (52/90/144/Circle 360), Permanent Charts (8–19), Tiling & Opacity",
+    accentColor: "#0F766E",
+    activeBg: "#CCFBF1",
+  },
+  {
+    id: "TIME_CYCLES",
+    icon: "🗓",
+    label: "Time Period",
+    title: "Time Period Shelf: Master Time-Cycle Table, Day-Range Shading & Two-Mode Custom Dates",
+    accentColor: "#6D28D9",
+    activeBg: "#F3E8FF",
+  },
+  {
+    id: "SCALING",
+    icon: "⚖️",
+    label: "Scaling",
+    title: "Scaling Shelf: Gann Harmonic Scales, Custom ₹/sq Lock, Auto-Fit & Isotropic Zoom",
+    accentColor: "#1B5E20",
+    activeBg: "#E8F5E9",
+  },
+];
+
+/**
+ * Tier 2 (Draw-Down Sub-Shelves under Tools):
+ * (a) Drawing & Anchor Tools, (b) SutraScale, (c) Analysis Tools.
+ */
+export const TOOLS_SUBSHELF_SPECS: ToolsSubShelfSpec[] = [
+  {
+    id: "DRAWING_ANCHOR",
+    icon: "✏️",
+    label: "Drawing & Anchor",
+    desc: "Custom Gann Angles (8*1–1*8), Manual Seeds (Time + Price) & Precision Crosshair",
+  },
+  {
+    id: "SUTRASCALE",
+    icon: "⚡",
+    label: "SutraScale",
+    desc: "SutraScale Vibration Verifier & Scale Calibration (Indian Markets, Bullion Excluded)",
+  },
+  {
+    id: "ANALYSIS",
+    icon: "📊",
+    label: "Analysis Tools",
+    desc: "Modular Analysis Actions, Auto-Fit Slice & Vault Series Helpers",
+  },
+];
+
+const DROPDOWN_SHELVES = new Set<ActiveToolbarPanel>([
+  "TOOLS",
+  "SEEDS",
+  "OVERLAYS",
+  "SHEETS",
+  "TIME_CYCLES",
+  "SCALING",
+]);
+
+/**
+ * Dedicated Menu Bar Controller — Single Source of Truth for the Two-Tier Shelf Mode UI.
+ *
+ * Centralizes:
+ * - Tier 1 (Frontline) -> Tier 2 (Draw-Down Shelf) state transitions
+ * - Strict mutual auto-close across all shelves, modals, and tool drawers
+ * - Global outside-click & Escape dismissal without mutating seeds, overlays, or Undo stack
+ * - Cross-tool Undo execution
+ */
+class MenuBarControllerClass {
+  public getActivePanel(): ActiveToolbarPanel {
+    return useGridState.getState().activeToolbarPanel;
+  }
+
+  public isFrontlineOpen(shelf: FrontlineShelfId): boolean {
+    return useGridState.getState().activeToolbarPanel === shelf;
+  }
+
+  /**
+   * Toggles a Frontline shelf. Opening a new shelf automatically closes any previously open
+   * shelf, modal (SutraScale), or side drawer (Custom Angles).
+   */
+  public toggleFrontline(shelf: FrontlineShelfId): void {
+    useGridState.getState().toggleToolbarPanel(shelf);
+  }
+
+  /**
+   * Opens any specific panel/modal/drawer exclusively, closing all others.
+   */
+  public openPanel(panel: ActiveToolbarPanel): void {
+    useGridState.getState().setActiveToolbarPanel(panel);
+  }
+
+  /**
+   * Closes all open shelves, modals, and tool drawers without mutating chart state or Undo history.
+   */
+  public closeAll(): void {
+    useGridState.getState().closeAllToolbarPanels();
+  }
+
+  /**
+   * Executes transactional Undo (Ctrl+Z) from the Frontline bar and surfaces a toast confirmation.
+   */
+  public executeUndo(): string | null {
+    const store = useGridState.getState();
+    const undone = store.undoLastChange();
+    if (undone) {
+      store.setVaultSyncBadge({
+        visible: true,
+        text: `↩ Undid: ${undone}`,
+        timestamp: Date.now(),
+      });
+    }
+    return undone;
+  }
+
+  /**
+   * Attaches centralized outside-click and Escape dismissal listeners for the active shelf.
+   * Returns a cleanup function for React useEffect.
+   */
+  public attachDismissListeners(
+    containerRef: RefObject<HTMLElement | null>
+  ): () => void {
+    const handleOutsideClick = (e: MouseEvent) => {
+      const active = useGridState.getState().activeToolbarPanel;
+      if (active === "NONE") return;
+      if (
+        DROPDOWN_SHELVES.has(active) &&
+        containerRef.current &&
+        !containerRef.current.contains(e.target as Node)
+      ) {
+        this.closeAll();
+      }
+    };
+
+    const handleEsc = (e: KeyboardEvent) => {
+      const active = useGridState.getState().activeToolbarPanel;
+      if (active === "NONE") return;
+      if (e.key === "Escape") {
+        e.preventDefault();
+        this.closeAll();
+      }
+    };
+
+    document.addEventListener("mousedown", handleOutsideClick);
+    window.addEventListener("keydown", handleEsc);
+    return () => {
+      document.removeEventListener("mousedown", handleOutsideClick);
+      window.removeEventListener("keydown", handleEsc);
+    };
+  }
+}
+
+export const MenuBarController = new MenuBarControllerClass();

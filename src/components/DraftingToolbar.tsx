@@ -22,6 +22,11 @@ import {
   PERMANENT_CHART_PRESETS,
   OVERLAY_PRICE_MULTIPLIERS,
 } from "../modules/transparent-overlay";
+import {
+  MenuBarController,
+  TOOLS_SUBSHELF_SPECS,
+  ToolsSubShelfId,
+} from "../modules/menu-bar";
 
 interface DraftingToolbarProps {
   showGannRay: boolean;
@@ -74,8 +79,6 @@ export const DraftingToolbar: React.FC<DraftingToolbarProps> = ({
   const removeCustomSeed = useGridState((s) => s.removeCustomSeed);
   const setActiveCustomSeedPick = useGridState((s) => s.setActiveCustomSeedPick);
   const undoStack = useGridState((s) => s.undoStack);
-  const undoLastChange = useGridState((s) => s.undoLastChange);
-  const setVaultSyncBadge = useGridState((s) => s.setVaultSyncBadge);
   const candles = useGridState((s) => s.candles);
   const hasCandles = useGridState((s) => s.candles.length > 0);
   const autoFitY = useGridState((s) => s.autoFitY);
@@ -91,7 +94,6 @@ export const DraftingToolbar: React.FC<DraftingToolbarProps> = ({
   const isAnglePanelOpen = useGridState((s) => s.isAnglePanelOpen);
   const setAnglePanelOpen = useGridState((s) => s.setAnglePanelOpen);
   const activeToolbarPanel = useGridState((s) => s.activeToolbarPanel);
-  const setActiveToolbarPanel = useGridState((s) => s.setActiveToolbarPanel);
   const closeAllToolbarPanels = useGridState((s) => s.closeAllToolbarPanels);
   const isAngleDrawMode = useGridState((s) => s.isAngleDrawMode);
   const customAnglesCount = useGridState((s) => s.customAngles.length);
@@ -141,17 +143,19 @@ export const DraftingToolbar: React.FC<DraftingToolbarProps> = ({
       ? activeToolbarPanel
       : "NONE";
 
+  const [activeToolsSubShelf, setActiveToolsSubShelf] = useState<ToolsSubShelfId>("DRAWING_ANCHOR");
+
   const setOpenMenu = (next: DropdownMenuKey | ((prev: DropdownMenuKey) => DropdownMenuKey)) => {
     const resolved = typeof next === "function" ? next(openMenu) : next;
-    setActiveToolbarPanel(resolved);
+    MenuBarController.openPanel(resolved);
   };
   const setIsSeedModalOpen = (next: boolean | ((prev: boolean) => boolean)) => {
     const resolved = typeof next === "function" ? next(isSeedModalOpen) : next;
-    setActiveToolbarPanel(resolved ? "SEEDS" : "NONE");
+    MenuBarController.openPanel(resolved ? "SEEDS" : "NONE");
   };
   const setIsSutraScaleModalOpen = (next: boolean | ((prev: boolean) => boolean)) => {
     const resolved = typeof next === "function" ? next(isSutraScaleModalOpen) : next;
-    setActiveToolbarPanel(resolved ? "SUTRASCALE" : "NONE");
+    MenuBarController.openPanel(resolved ? "SUTRASCALE" : "NONE");
   };
   const menuContainerRef = useRef<HTMLDivElement | null>(null);
 
@@ -179,28 +183,10 @@ export const DraftingToolbar: React.FC<DraftingToolbarProps> = ({
     return computeTimeCycleTableSummary(markers);
   }, [openMenu, candles, lowestSeed, highestSeed, customPinnedDates, timePerUnit]);
 
-  // Close any open dropdown/popover/panel on outside click or Escape without mutating chart state
+  // Centralized outside-click & Escape dismissal managed by MenuBarController
   useEffect(() => {
-    if (activeToolbarPanel === "NONE") return;
-    const isDropdownOrSeeds = openMenu !== "NONE" || isSeedModalOpen;
-    const handleOutsideClick = (e: MouseEvent) => {
-      if (isDropdownOrSeeds && menuContainerRef.current && !menuContainerRef.current.contains(e.target as Node)) {
-        closeAllToolbarPanels();
-      }
-    };
-    const handleEsc = (e: KeyboardEvent) => {
-      if (e.key === "Escape") {
-        e.preventDefault();
-        closeAllToolbarPanels();
-      }
-    };
-    document.addEventListener("mousedown", handleOutsideClick);
-    window.addEventListener("keydown", handleEsc);
-    return () => {
-      document.removeEventListener("mousedown", handleOutsideClick);
-      window.removeEventListener("keydown", handleEsc);
-    };
-  }, [activeToolbarPanel, openMenu, isSeedModalOpen, closeAllToolbarPanels]);
+    return MenuBarController.attachDismissListeners(menuContainerRef);
+  }, []);
 
   // Dynamic Modular Plugin Tools partitioned cleanly into Overlays vs Tools
   const moduleTools = useActiveModuleTools();
@@ -467,7 +453,7 @@ export const DraftingToolbar: React.FC<DraftingToolbarProps> = ({
                 top: "100%",
                 left: 0,
                 marginTop: "6px",
-                width: "260px",
+                width: "296px",
                 backgroundColor: "#FAF9F5",
                 border: "1.5px solid #2E7D32",
                 borderRadius: "6px",
@@ -476,157 +462,178 @@ export const DraftingToolbar: React.FC<DraftingToolbarProps> = ({
                 zIndex: 1000,
                 display: "flex",
                 flexDirection: "column",
-                gap: "5px",
+                gap: "6px",
                 fontFamily: "'Courier New', Courier, monospace",
               }}
             >
+              {/* Tier 2 Draw-Down Sub-Shelf Switcher: (a) Drawing & Anchor | (b) SutraScale | (c) Analysis */}
               <div
                 style={{
-                  fontSize: "9.5px",
-                  fontWeight: "bold",
-                  color: "#4A7866",
-                  borderBottom: "1px solid rgba(74, 120, 102, 0.22)",
-                  paddingBottom: "4px",
-                  marginBottom: "2px",
+                  display: "grid",
+                  gridTemplateColumns: "repeat(3, 1fr)",
+                  gap: "3px",
+                  borderBottom: "1px solid rgba(74, 120, 102, 0.24)",
+                  paddingBottom: "6px",
                 }}
               >
-                DRAWING & ANCHOR TOOLS
+                {TOOLS_SUBSHELF_SPECS.map((sub) => {
+                  const isSubActive = activeToolsSubShelf === sub.id;
+                  return (
+                    <button
+                      key={sub.id}
+                      onClick={() => setActiveToolsSubShelf(sub.id)}
+                      title={sub.desc}
+                      style={{
+                        ...buttonStyle,
+                        padding: "4px 3px",
+                        fontSize: "8.5px",
+                        justifyContent: "center",
+                        backgroundColor: isSubActive ? "#1B5E20" : "#FFFFFF",
+                        borderColor: isSubActive ? "#1B5E20" : "rgba(74, 120, 102, 0.35)",
+                        color: isSubActive ? "#FFFFFF" : "#1E2A24",
+                        fontWeight: isSubActive ? "bold" : "normal",
+                        whiteSpace: "nowrap",
+                      }}
+                    >
+                      {sub.label}
+                    </button>
+                  );
+                })}
               </div>
 
-              {/* Gann Angles 8*1 - 1*8 */}
-              <button
-                onClick={() => {
-                  setAnglePanelOpen(!isAnglePanelOpen);
-                }}
-                style={{
-                  ...buttonStyle,
-                  width: "100%",
-                  justifyContent: "space-between",
-                  padding: "6px 8px",
-                  backgroundColor: isAngleDrawMode ? "#FEE2E2" : isAnglePanelOpen ? "#E8F5E9" : "#FFFFFF",
-                  borderColor: isAngleDrawMode ? "#DC2626" : isAnglePanelOpen ? "#2E7D32" : "rgba(74, 120, 102, 0.35)",
-                  color: isAngleDrawMode ? "#991B1B" : "#1E2A24",
-                  fontWeight: "bold",
-                }}
-              >
-                <span>📐 Gann Angles (8*1 – 1*8)</span>
-                <span style={{ fontSize: "9.5px", opacity: 0.85 }}>
-                  {isAngleDrawMode ? "DRAWING" : customAnglesCount > 0 ? `${customAnglesCount} drawn` : isAnglePanelOpen ? "Open" : "Off"}
-                </span>
-              </button>
-
-              {/* Manual Seeds */}
-              <button
-                onClick={() => {
-                  setOpenMenu("NONE");
-                  setIsSeedModalOpen(true);
-                }}
-                style={{
-                  ...buttonStyle,
-                  width: "100%",
-                  justifyContent: "space-between",
-                  padding: "6px 8px",
-                  backgroundColor: activeSeedTool !== "NONE" ? "#FFF8E1" : lowestSeed || highestSeed ? "#E8F5E9" : "#FFFFFF",
-                  borderColor: activeSeedTool !== "NONE" ? "#FFA000" : lowestSeed || highestSeed ? "#2E7D32" : "rgba(74, 120, 102, 0.35)",
-                  color: activeSeedTool !== "NONE" ? "#B78103" : "#1E2A24",
-                  fontWeight: "bold",
-                }}
-              >
-                <span>🌱 Manual Seeds (Time + Price)</span>
-                <span style={{ fontSize: "9.5px", opacity: 0.85 }}>
-                  {activeSeedTool !== "NONE"
-                    ? "Picking..."
-                    : lowestSeed || highestSeed
-                    ? [lowestSeed ? "L" : "", highestSeed ? "H" : "", customSeeds.length > 0 ? `+${customSeeds.length}` : ""].filter(Boolean).join(" ")
-                    : "None"}
-                </span>
-              </button>
-
-              {/* Precision Crosshair */}
-              <button
-                onClick={() => toggleCrosshair()}
-                style={{
-                  ...buttonStyle,
-                  width: "100%",
-                  justifyContent: "space-between",
-                  padding: "6px 8px",
-                  backgroundColor: showCrosshair ? "#E0F2F1" : "#FFFFFF",
-                  borderColor: showCrosshair ? "#00796B" : "rgba(74, 120, 102, 0.35)",
-                  color: showCrosshair ? "#004D40" : "#555",
-                  fontWeight: showCrosshair ? "bold" : "normal",
-                }}
-              >
-                <span>🎯 Precision Crosshair</span>
-                <span style={{ fontSize: "9.5px" }}>{showCrosshair ? "ON" : "OFF"}</span>
-              </button>
-
-              <div
-                style={{
-                  fontSize: "9.5px",
-                  fontWeight: "bold",
-                  color: "#4A7866",
-                  borderBottom: "1px solid rgba(74, 120, 102, 0.22)",
-                  paddingBottom: "4px",
-                  marginTop: "4px",
-                  marginBottom: "2px",
-                }}
-              >
-                SUTRASCALE & ANALYSIS TOOLS
-              </div>
-
-              {/* SutraScale Vibration Verifier */}
-              <button
-                onClick={() => {
-                  setOpenMenu("NONE");
-                  setIsSutraScaleModalOpen(true);
-                }}
-                style={{
-                  ...buttonStyle,
-                  width: "100%",
-                  justifyContent: "space-between",
-                  padding: "6px 8px",
-                  backgroundColor: scaleLockMode === "VIBRATION_LOCKED" ? "#E0F2F1" : "#E8F5E9",
-                  borderColor: scaleLockMode === "VIBRATION_LOCKED" ? "#00796B" : "#2E7D32",
-                  color: scaleLockMode === "VIBRATION_LOCKED" ? "#004D40" : "#1B5E20",
-                  fontWeight: "bold",
-                }}
-              >
-                <span>⚡ SutraScale Verifier</span>
-                <span style={{ fontSize: "9.5px" }}>
-                  {scaleLockMode === "VIBRATION_LOCKED" ? "LOCKED" : "Open"}
-                </span>
-              </button>
-
-              {/* Dynamic Action Plugin Tools (e.g., Auto-Fit Slice, Load Vault NIFTY) */}
-              {actionModuleTools.map((tool) => {
-                const isActive = tool.isActive ? tool.isActive(GridBridge) : false;
-                return (
+              {/* Sub-Shelf (a): Drawing & Anchor Tools */}
+              {activeToolsSubShelf === "DRAWING_ANCHOR" && (
+                <div style={{ display: "flex", flexDirection: "column", gap: "5px" }}>
                   <button
-                    key={`${tool.moduleId}-${tool.id}`}
                     onClick={() => {
-                      tool.onClick(GridBridge);
-                      setOpenMenu("NONE");
+                      setAnglePanelOpen(!isAnglePanelOpen);
                     }}
                     style={{
                       ...buttonStyle,
                       width: "100%",
                       justifyContent: "space-between",
                       padding: "6px 8px",
-                      backgroundColor: isActive ? "#E8F5E9" : "#FFFFFF",
-                      borderColor: isActive ? "#2E7D32" : "rgba(74, 120, 102, 0.35)",
-                      color: isActive ? "#1B5E20" : "#2C3E35",
-                      fontWeight: isActive ? "bold" : "normal",
+                      backgroundColor: isAngleDrawMode ? "#FEE2E2" : isAnglePanelOpen ? "#E8F5E9" : "#FFFFFF",
+                      borderColor: isAngleDrawMode ? "#DC2626" : isAnglePanelOpen ? "#2E7D32" : "rgba(74, 120, 102, 0.35)",
+                      color: isAngleDrawMode ? "#991B1B" : "#1E2A24",
+                      fontWeight: "bold",
                     }}
-                    title={tool.title || tool.label}
                   >
-                    <span>
-                      {tool.icon && <span style={{ marginRight: 5 }}>{tool.icon}</span>}
-                      {tool.label}
+                    <span>Gann Angles (8*1 - 1*8)</span>
+                    <span style={{ fontSize: "9.5px", opacity: 0.85 }}>
+                      {isAngleDrawMode ? "DRAWING" : customAnglesCount > 0 ? `${customAnglesCount} drawn` : isAnglePanelOpen ? "Open" : "Off"}
                     </span>
-                    <span style={{ fontSize: "9px", opacity: 0.7 }}>Run</span>
                   </button>
-                );
-              })}
+
+                  <button
+                    onClick={() => MenuBarController.openPanel("SEEDS")}
+                    style={{
+                      ...buttonStyle,
+                      width: "100%",
+                      justifyContent: "space-between",
+                      padding: "6px 8px",
+                      backgroundColor: activeSeedTool !== "NONE" || activeCustomSeedPick ? "#FFF8E1" : lockedSeedCount > 0 ? "#E8F5E9" : "#FFFFFF",
+                      borderColor: activeSeedTool !== "NONE" || activeCustomSeedPick ? "#FFA000" : lockedSeedCount > 0 ? "#2E7D32" : "rgba(74, 120, 102, 0.35)",
+                      color: activeSeedTool !== "NONE" || activeCustomSeedPick ? "#B78103" : "#1E2A24",
+                      fontWeight: "bold",
+                    }}
+                  >
+                    <span>Manual Seeds (Time + Price)</span>
+                    <span style={{ fontSize: "9.5px", opacity: 0.85 }}>
+                      {activeSeedTool !== "NONE" || activeCustomSeedPick
+                        ? "Picking..."
+                        : lockedSeedCount > 0
+                        ? `${lockedSeedCount} Locked`
+                        : "None"}
+                    </span>
+                  </button>
+
+                  <button
+                    onClick={() => toggleCrosshair()}
+                    style={{
+                      ...buttonStyle,
+                      width: "100%",
+                      justifyContent: "space-between",
+                      padding: "6px 8px",
+                      backgroundColor: showCrosshair ? "#E0F2F1" : "#FFFFFF",
+                      borderColor: showCrosshair ? "#00796B" : "rgba(74, 120, 102, 0.35)",
+                      color: showCrosshair ? "#004D40" : "#555",
+                      fontWeight: showCrosshair ? "bold" : "normal",
+                    }}
+                  >
+                    <span>Precision Crosshair</span>
+                    <span style={{ fontSize: "9.5px" }}>{showCrosshair ? "ON" : "OFF"}</span>
+                  </button>
+                </div>
+              )}
+
+              {/* Sub-Shelf (b): SutraScale */}
+              {activeToolsSubShelf === "SUTRASCALE" && (
+                <div style={{ display: "flex", flexDirection: "column", gap: "5px" }}>
+                  <button
+                    onClick={() => MenuBarController.openPanel("SUTRASCALE")}
+                    style={{
+                      ...buttonStyle,
+                      width: "100%",
+                      justifyContent: "space-between",
+                      padding: "6px 8px",
+                      backgroundColor: scaleLockMode === "VIBRATION_LOCKED" ? "#E0F2F1" : "#E8F5E9",
+                      borderColor: scaleLockMode === "VIBRATION_LOCKED" ? "#00796B" : "#2E7D32",
+                      color: scaleLockMode === "VIBRATION_LOCKED" ? "#004D40" : "#1B5E20",
+                      fontWeight: "bold",
+                    }}
+                  >
+                    <span>SutraScale Verifier</span>
+                    <span style={{ fontSize: "9.5px" }}>
+                      {scaleLockMode === "VIBRATION_LOCKED" ? "LOCKED" : "Open"}
+                    </span>
+                  </button>
+                  <div style={{ fontSize: "8.5px", color: "#546E7A", lineHeight: 1.35, padding: "2px 2px" }}>
+                    Active Scale: <strong>{Number(pricePerUnit.toFixed(4))}/sq</strong> ({scaleLockMode}). Indian markets only (gold/silver/bullion excluded).
+                  </div>
+                </div>
+              )}
+
+              {/* Sub-Shelf (c): Analysis Tools */}
+              {activeToolsSubShelf === "ANALYSIS" && (
+                <div style={{ display: "flex", flexDirection: "column", gap: "5px" }}>
+                  {actionModuleTools.length > 0 ? (
+                    actionModuleTools.map((tool) => {
+                      const isActive = tool.isActive ? tool.isActive(GridBridge) : false;
+                      return (
+                        <button
+                          key={`${tool.moduleId}-${tool.id}`}
+                          onClick={() => {
+                            tool.onClick(GridBridge);
+                            MenuBarController.closeAll();
+                          }}
+                          style={{
+                            ...buttonStyle,
+                            width: "100%",
+                            justifyContent: "space-between",
+                            padding: "6px 8px",
+                            backgroundColor: isActive ? "#E8F5E9" : "#FFFFFF",
+                            borderColor: isActive ? "#2E7D32" : "rgba(74, 120, 102, 0.35)",
+                            color: isActive ? "#1B5E20" : "#2C3E35",
+                            fontWeight: isActive ? "bold" : "normal",
+                          }}
+                          title={tool.title || tool.label}
+                        >
+                          <span>
+                            {tool.icon && <span style={{ marginRight: 5 }}>{tool.icon}</span>}
+                            {tool.label}
+                          </span>
+                          <span style={{ fontSize: "9px", opacity: 0.7 }}>Run</span>
+                        </button>
+                      );
+                    })
+                  ) : (
+                    <div style={{ fontSize: "9px", color: "#64748B", padding: "4px 2px" }}>
+                      No additional analysis plugins active.
+                    </div>
+                  )}
+                </div>
+              )}
             </div>
           )}
         </div>
@@ -666,16 +673,7 @@ export const DraftingToolbar: React.FC<DraftingToolbarProps> = ({
         {/* Compact Transactional Undo Button (Ctrl+Z) — completely removes the last change */}
         <button
           disabled={undoStack.length === 0}
-          onClick={() => {
-            const undone = undoLastChange();
-            if (undone) {
-              setVaultSyncBadge({
-                visible: true,
-                text: `↩ Undid: ${undone}`,
-                timestamp: Date.now(),
-              });
-            }
-          }}
+          onClick={() => MenuBarController.executeUndo()}
           style={{
             ...buttonStyle,
             padding: "4px 7px",
