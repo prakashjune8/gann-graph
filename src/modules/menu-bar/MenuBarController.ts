@@ -92,7 +92,7 @@ export const TOOLS_SUBSHELF_SPECS: ToolsSubShelfSpec[] = [
     id: "DRAWING_ANCHOR",
     icon: "✏️",
     label: "Drawing & Anchor",
-    desc: "Custom Gann Angles (8*1–1*8), Manual Seeds (Time + Price) & Precision Crosshair",
+    desc: "Standard Trendline, Horizontal & Vertical Lines, Custom Gann Angles (8*1–1*8), Manual Seeds & Crosshair",
   },
   {
     id: "SUTRASCALE",

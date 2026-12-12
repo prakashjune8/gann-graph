@@ -28,6 +28,13 @@ import {
 } from "../modules/time-cycles";
 import { renderTransparentOverlaySheet, computeOverlayScreenBounds } from "../modules/transparent-overlay";
 import { renderMaster360CircleSheet } from "../modules/master-360-circle";
+import {
+  renderIndependentLineDrawings,
+  renderPendingLinePreview,
+  hitTestIndependentLines,
+  getLineToolLabel,
+  PendingLinePreview,
+} from "../modules/line-tools";
 
 // Classic drafting room color palette for Keuffel & Esser 8x8 engineering vellum
 const DRAFTING_THEME: GridTheme = {
@@ -152,6 +159,15 @@ export const GannCanvas: React.FC<GannCanvasProps> = ({
   const closeAllToolbarPanels = useGridState((s) => s.closeAllToolbarPanels);
   const transparentOverlay = useGridState((s) => s.transparentOverlay);
   const master360Circle = useGridState((s) => s.master360Circle);
+  const lineDrawings = useGridState((s) => s.lineDrawings);
+  const activeLineTool = useGridState((s) => s.activeLineTool);
+  const selectedLineId = useGridState((s) => s.selectedLineId);
+  const hoveredLineId = useGridState((s) => s.hoveredLineId);
+  const setActiveLineTool = useGridState((s) => s.setActiveLineTool);
+  const addLineDrawing = useGridState((s) => s.addLineDrawing);
+  const deleteLineDrawing = useGridState((s) => s.deleteLineDrawing);
+  const setSelectedLineId = useGridState((s) => s.setSelectedLineId);
+  const setHoveredLineId = useGridState((s) => s.setHoveredLineId);
 
   const activeSymbol = DataDisplayCoordinator.getState().activeSymbol || "NIFTY 50";
 
@@ -212,6 +228,17 @@ export const GannCanvas: React.FC<GannCanvasProps> = ({
   // Dirty-Rectangle Tracker for Crosshair Layer (Audit 4.2 & 4.3 Optimization)
   const prevDirtyRectsRef = useRef<DirtyRect[] | null>(null);
   const prevAngleDrawModeRef = useRef<boolean>(false);
+  const prevLineDrawModeRef = useRef<boolean>(false);
+  const pendingLineStartRef = useRef<{ col: number; price: number; date?: string } | null>(null);
+  const linePreviewRef = useRef<PendingLinePreview | null>(null);
+
+  // Clear pending Trendline start point whenever activeLineTool disarms (Esc, Undo/Redo, or tool switch)
+  useEffect(() => {
+    if (activeLineTool === "NONE") {
+      pendingLineStartRef.current = null;
+      linePreviewRef.current = null;
+    }
+  }, [activeLineTool]);
   const prevInOverlayCursorRef = useRef<boolean>(false);
   const prevPanZoomRef = useRef<{ panX: number; panY: number; zoom: number }>({
     panX: pan.x,
@@ -1148,6 +1175,26 @@ export const GannCanvas: React.FC<GannCanvasProps> = ({
       });
     }
 
+    // 5a2c. Independent Line Tools (Standard Trendline, Horizontal Line, Vertical Line — strictly Quadrant I)
+    if (lineDrawings.length > 0) {
+      const ovTopClip = showTopAxis ? 30 : 0;
+      const ovLeftClip = Math.max(mainLeft, Math.round(pan.x));
+      const ovBottomClip = Math.min(mainBottom, Math.round(pan.y));
+      renderIndependentLineDrawings({
+        ctx,
+        lines: lineDrawings,
+        selectedLineId,
+        hoveredLineId,
+        baseUnit,
+        q1ClipLeft: ovLeftClip,
+        q1ClipTop: ovTopClip,
+        q1ClipWidth: Math.max(0, mainRight - ovLeftClip),
+        q1ClipHeight: Math.max(0, ovBottomClip - ovTopClip),
+        worldToScreen,
+        priceToWorldY,
+      });
+    }
+
     // 5a3. Additional Custom Seed Point Highlighters (Higher High / Lower Low / Custom)
     // Distinct Diamond + Outer Ring + Compact Date/₹ Badge, clipped cleanly inside Quadrant I
     if (customSeeds.length > 0) {
@@ -1395,6 +1442,9 @@ export const GannCanvas: React.FC<GannCanvasProps> = ({
     customSeeds,
     transparentOverlay,
     master360Circle,
+    lineDrawings,
+    selectedLineId,
+    hoveredLineId,
     lowestSeed,
     highestSeed,
     selectedAngleId,
@@ -1808,10 +1858,13 @@ export const GannCanvas: React.FC<GannCanvasProps> = ({
       prevDirtyRectsRef.current = null;
     }
 
-    // 1. Erase previous microscopic dirty rectangles (if any) or full clear during/after Angle Draw Mode
+    // 1. Erase previous microscopic dirty rectangles (if any) or full clear during/after Angle or Line Draw Mode
+    const isLineDrawActive = activeLineTool !== "NONE";
     const exitedAngleDrawMode = prevAngleDrawModeRef.current && !isAngleDrawMode;
+    const exitedLineDrawMode = prevLineDrawModeRef.current && !isLineDrawActive;
     prevAngleDrawModeRef.current = isAngleDrawMode;
-    if (isAngleDrawMode || exitedAngleDrawMode) {
+    prevLineDrawModeRef.current = isLineDrawActive;
+    if (isAngleDrawMode || exitedAngleDrawMode || isLineDrawActive || exitedLineDrawMode) {
       ctx.clearRect(0, 0, width, height);
       prevDirtyRectsRef.current = null;
     } else if (prevDirtyRectsRef.current && prevDirtyRectsRef.current.length > 0) {
@@ -1819,6 +1872,28 @@ export const GannCanvas: React.FC<GannCanvasProps> = ({
         ctx.clearRect(r.x, r.y, r.w, r.h);
       }
       prevDirtyRectsRef.current = null;
+    }
+
+    // 1a. Live Dashed Preview when an Independent Line Tool (Trendline / Horizontal / Vertical) is armed
+    if (isHovered && isLineDrawActive && linePreviewRef.current) {
+      const leftRulerWidth = showLeftAxis ? 84 : 0;
+      const rightRulerWidth = showRightAxis ? 88 : 0;
+      const topRulerClip = showTopAxis ? 30 : 0;
+      const q1ClipLeft = Math.max(Math.round(leftRulerWidth), Math.round(pan.x));
+      const q1ClipBottom = Math.min(height, Math.round(pan.y));
+      const q1ClipW = Math.max(0, Math.round(width - rightRulerWidth) - q1ClipLeft);
+      const q1ClipH = Math.max(0, q1ClipBottom - topRulerClip);
+      renderPendingLinePreview({
+        ctx,
+        preview: linePreviewRef.current,
+        baseUnit,
+        q1ClipLeft,
+        q1ClipTop: topRulerClip,
+        q1ClipWidth: q1ClipW,
+        q1ClipHeight: q1ClipH,
+        worldToScreen,
+        priceToWorldY,
+      });
     }
 
     const newDirtyRects: DirtyRect[] = [];
@@ -2241,6 +2316,7 @@ export const GannCanvas: React.FC<GannCanvasProps> = ({
     showLeftAxis,
     showRightAxis,
     isAngleDrawMode,
+    activeLineTool,
     selectedAngleKey,
     selectedAngleTrend,
     candles,
@@ -2249,6 +2325,9 @@ export const GannCanvas: React.FC<GannCanvasProps> = ({
     shortTermBands,
     transparentOverlay,
     master360Circle,
+    lineDrawings,
+    selectedLineId,
+    hoveredLineId,
     lowestSeed,
     highestSeed,
     priceToWorldY,
@@ -2492,7 +2571,10 @@ export const GannCanvas: React.FC<GannCanvasProps> = ({
       switch (e.key) {
         case "Delete":
         case "Backspace":
-          if (selectedAngleId) {
+          if (selectedLineId) {
+            e.preventDefault();
+            deleteLineDrawing(selectedLineId);
+          } else if (selectedAngleId) {
             e.preventDefault();
             deleteCustomAngle(selectedAngleId);
             setAngleContextMenu(null);
@@ -2504,6 +2586,7 @@ export const GannCanvas: React.FC<GannCanvasProps> = ({
             activeCustomSeedPick ||
             isCustomDatePickMode ||
             isAngleDrawMode ||
+            activeLineTool !== "NONE" ||
             activeSeedTool !== "NONE"
           ) {
             e.preventDefault();
@@ -2512,10 +2595,14 @@ export const GannCanvas: React.FC<GannCanvasProps> = ({
             setCustomDatePickMode(false);
             setAngleDrawMode(false);
             anglePreviewRef.current = null;
+            setActiveLineTool("NONE");
+            pendingLineStartRef.current = null;
+            linePreviewRef.current = null;
             setActiveSeedTool("NONE");
             setHoveredSeedCandle(null);
-          } else if (selectedAngleId || angleContextMenu) {
+          } else if (selectedLineId || selectedAngleId || angleContextMenu) {
             e.preventDefault();
+            setSelectedLineId(null);
             setSelectedAngleId(null);
             setAngleContextMenu(null);
           }
@@ -2553,7 +2640,7 @@ export const GannCanvas: React.FC<GannCanvasProps> = ({
     return () => {
       window.removeEventListener("keydown", handleKeyDown);
     };
-  }, [panBy, panHorizontal, autoFitY, majorUnit, isAngleDrawMode, setAngleDrawMode, selectedAngleId, deleteCustomAngle, setSelectedAngleId, angleContextMenu]);
+  }, [panBy, panHorizontal, autoFitY, majorUnit, isAngleDrawMode, setAngleDrawMode, selectedAngleId, deleteCustomAngle, setSelectedAngleId, angleContextMenu, activeLineTool, setActiveLineTool, selectedLineId, deleteLineDrawing, setSelectedLineId]);
 
   /**
    * WHEEL & TRACKPAD INPUT NORMALIZER
@@ -2604,6 +2691,77 @@ export const GannCanvas: React.FC<GannCanvasProps> = ({
     mouseDownPosRef.current = { x: e.clientX, y: e.clientY };
     if (angleContextMenu) {
       setAngleContextMenu(null);
+    }
+
+    // 0a. Independent Line Tools Click-to-Place Capture (Standard Trendline, Horizontal, Vertical — Quadrant I)
+    if (activeLineTool !== "NONE" && e.button === 0) {
+      const container = containerRef.current;
+      if (!container) return;
+      const rect = container.getBoundingClientRect();
+      const screenX = e.clientX - rect.left;
+      const screenY = e.clientY - rect.top;
+      const world = screenToWorld(screenX, screenY);
+      const col = Math.max(0, world.x / baseUnit);
+      const price = Math.max(0, worldToPrice(world.y));
+      const nearestCandle = candles.find((c) => Math.abs(c.gridCol - Math.round(col)) === 0);
+      const dateStr = nearestCandle ? nearestCandle.timestamp.slice(0, 10) : undefined;
+
+      if (activeLineTool === "HORIZONTAL") {
+        addLineDrawing({
+          type: "HORIZONTAL",
+          startCol: col,
+          startPrice: price,
+          startDate: dateStr,
+          endCol: col,
+          endPrice: price,
+          endDate: dateStr,
+        });
+        linePreviewRef.current = null;
+        return;
+      }
+
+      if (activeLineTool === "VERTICAL") {
+        addLineDrawing({
+          type: "VERTICAL",
+          startCol: Math.round(col),
+          startPrice: price,
+          startDate: dateStr,
+          endCol: Math.round(col),
+          endPrice: price,
+          endDate: dateStr,
+        });
+        linePreviewRef.current = null;
+        return;
+      }
+
+      if (activeLineTool === "TRENDLINE") {
+        if (!pendingLineStartRef.current) {
+          pendingLineStartRef.current = { col, price, date: dateStr };
+          linePreviewRef.current = {
+            type: "TRENDLINE",
+            startCol: col,
+            startPrice: price,
+            cursorCol: col,
+            cursorPrice: price,
+            hasStartPoint: true,
+          };
+          return;
+        } else {
+          const st = pendingLineStartRef.current;
+          addLineDrawing({
+            type: "TRENDLINE",
+            startCol: st.col,
+            startPrice: st.price,
+            startDate: st.date,
+            endCol: col,
+            endPrice: price,
+            endDate: dateStr,
+          });
+          pendingLineStartRef.current = null;
+          linePreviewRef.current = null;
+          return;
+        }
+      }
     }
 
     // 0. Individual Custom Gann Angle Click-to-Place Capture (Never overwrites manual seeds)
@@ -2869,29 +3027,59 @@ export const GannCanvas: React.FC<GannCanvasProps> = ({
       return;
     }
 
-    if (e.button === 0 && !isAngleDrawMode && activeSeedTool === "NONE" && customAngles.length > 0) {
-      // 2. Single-Angle On-Graph Hit-Test Selection (within ~9px perpendicular distance)
+    if (e.button === 0 && !isAngleDrawMode && activeLineTool === "NONE" && activeSeedTool === "NONE") {
       const container = containerRef.current;
       if (container) {
         const rect = container.getBoundingClientRect();
         const screenX = e.clientX - rect.left;
         const screenY = e.clientY - rect.top;
-        const hit = hitTestCustomAngles({
-          screenX,
-          screenY,
-          customAngles,
-          baseUnit,
-          pricePerUnit: safePricePerUnit,
-          q1Left: Math.max(showLeftAxis ? 84 : 0, Math.round(pan.x)),
-          q1Right: Math.round(rect.width - (showRightAxis ? 88 : 0)),
-          q1Top: showTopAxis ? 30 : 0,
-          q1Bottom: Math.min(rect.height, Math.round(pan.y)),
-          worldToScreen,
-          priceToWorldY,
-        });
-        if (hit) {
-          setSelectedAngleId(hit.angle.id);
-          return;
+        const q1L = Math.max(showLeftAxis ? 84 : 0, Math.round(pan.x));
+        const q1R = Math.round(rect.width - (showRightAxis ? 88 : 0));
+        const q1T = showTopAxis ? 30 : 0;
+        const q1B = Math.min(rect.height, Math.round(pan.y));
+
+        // 2a. Independent Line Drawing Hit-Test Selection
+        if (lineDrawings.length > 0) {
+          const hitLine = hitTestIndependentLines({
+            screenX,
+            screenY,
+            lines: lineDrawings,
+            baseUnit,
+            q1Left: q1L,
+            q1Right: q1R,
+            q1Top: q1T,
+            q1Bottom: q1B,
+            worldToScreen,
+            priceToWorldY,
+          });
+          if (hitLine) {
+            setSelectedLineId(hitLine.id);
+            setSelectedAngleId(null);
+            return;
+          } else if (selectedLineId) {
+            setSelectedLineId(null);
+          }
+        }
+
+        // 2b. Single-Angle On-Graph Hit-Test Selection (within ~9px perpendicular distance)
+        if (customAngles.length > 0) {
+          const hit = hitTestCustomAngles({
+            screenX,
+            screenY,
+            customAngles,
+            baseUnit,
+            pricePerUnit: safePricePerUnit,
+            q1Left: q1L,
+            q1Right: q1R,
+            q1Top: q1T,
+            q1Bottom: q1B,
+            worldToScreen,
+            priceToWorldY,
+          });
+          if (hit) {
+            setSelectedAngleId(hit.angle.id);
+            return;
+          }
         }
       }
     }
@@ -2911,6 +3099,46 @@ export const GannCanvas: React.FC<GannCanvasProps> = ({
     const screenY = e.clientY - rect.top;
 
     updateCursor(screenX, screenY);
+
+    // Live Dashed Preview when an Independent Line Tool is armed
+    if (activeLineTool !== "NONE") {
+      const world = screenToWorld(screenX, screenY);
+      const col = Math.max(0, activeLineTool === "VERTICAL" ? Math.round(world.x / baseUnit) : world.x / baseUnit);
+      const price = Math.max(0, worldToPrice(world.y));
+      const st = pendingLineStartRef.current;
+      linePreviewRef.current = {
+        type: activeLineTool,
+        startCol: st ? st.col : col,
+        startPrice: st ? st.price : price,
+        cursorCol: col,
+        cursorPrice: price,
+        hasStartPoint: Boolean(st),
+      };
+    } else if (linePreviewRef.current !== null) {
+      linePreviewRef.current = null;
+    }
+
+    // Hover Hit-Testing for Independent Line Drawings (when idle)
+    if (activeLineTool === "NONE" && !isAngleDrawMode && activeSeedTool === "NONE" && !isDraggingRef.current && lineDrawings.length > 0) {
+      const hitLine = hitTestIndependentLines({
+        screenX,
+        screenY,
+        lines: lineDrawings,
+        baseUnit,
+        q1Left: Math.max(showLeftAxis ? 84 : 0, Math.round(pan.x)),
+        q1Right: Math.round(rect.width - (showRightAxis ? 88 : 0)),
+        q1Top: showTopAxis ? 30 : 0,
+        q1Bottom: Math.min(rect.height, Math.round(pan.y)),
+        worldToScreen,
+        priceToWorldY,
+      });
+      const nextHoverId = hitLine ? hitLine.id : null;
+      if (hoveredLineId !== nextHoverId) {
+        setHoveredLineId(nextHoverId);
+      }
+    } else if (hoveredLineId !== null && (activeLineTool !== "NONE" || isDraggingRef.current)) {
+      setHoveredLineId(null);
+    }
 
     // Live Weak Magnet / Free Anchor Preview when Angle Draw Mode is active
     if (isAngleDrawMode) {
@@ -3350,6 +3578,59 @@ export const GannCanvas: React.FC<GannCanvasProps> = ({
               borderRadius: "4px",
               border: "1px solid #C2410C",
               backgroundColor: "#C2410C",
+              color: "#FFFFFF",
+              cursor: "pointer",
+            }}
+          >
+            Cancel (Esc)
+          </button>
+        </div>
+      )}
+
+      {/* Floating Independent Line Tool Status Pill (Standard Trendline, Horizontal, Vertical) */}
+      {activeLineTool !== "NONE" && (
+        <div
+          onMouseDown={(e) => e.stopPropagation()}
+          style={{
+            position: "fixed",
+            bottom: "94px",
+            left: "50%",
+            transform: "translateX(-50%)",
+            zIndex: 92,
+            display: "flex",
+            alignItems: "center",
+            gap: "8px",
+            padding: "5px 12px",
+            backgroundColor: "rgba(250, 249, 245, 0.96)",
+            border: "1.5px solid #0F766E",
+            borderRadius: "20px",
+            boxShadow: "0 4px 14px rgba(15, 118, 110, 0.18)",
+            fontFamily: "'Courier New', Courier, monospace",
+            fontSize: "10.5px",
+            color: "#1E2A24",
+            whiteSpace: "nowrap",
+          }}
+        >
+          <strong>✏️ {getLineToolLabel(activeLineTool).toUpperCase()}:</strong>
+          <span>
+            {activeLineTool === "TRENDLINE"
+              ? pendingLineStartRef.current
+                ? "Click second point to finish Trendline"
+                : "Click start point in Quadrant I"
+              : activeLineTool === "HORIZONTAL"
+              ? "Click anywhere in Quadrant I to place Horizontal Line"
+              : "Click anywhere in Quadrant I to place Vertical Line"}
+          </span>
+          <button
+            onClick={() => setActiveLineTool("NONE")}
+            style={{
+              padding: "2px 8px",
+              fontSize: "9.5px",
+              fontWeight: "bold",
+              fontFamily: "'Courier New', Courier, monospace",
+              borderRadius: "4px",
+              border: "1px solid #0F766E",
+              backgroundColor: "#0F766E",
               color: "#FFFFFF",
               cursor: "pointer",
             }}

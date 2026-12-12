@@ -7,6 +7,7 @@ import {
 } from "../modules/time-cycles";
 import { TransparentOverlayConfig } from "../modules/transparent-overlay";
 import { Master360CircleConfig } from "../modules/master-360-circle";
+import { IndependentLineDrawing } from "../modules/line-tools";
 
 const STORAGE_KEY = "gann_script_workspaces_v1";
 const BULLION_BLOCKLIST_RE =
@@ -21,6 +22,7 @@ export interface ScriptWorkspaceSnapshot {
   customSeeds: CustomSeedPoint[];
   customAngles: CustomGannAngle[];
   customPinnedDates: CustomPinnedDate[];
+  lineDrawings?: IndependentLineDrawing[];
   transparentOverlay: TransparentOverlayConfig;
   master360Circle?: Master360CircleConfig;
   importantDateToggles: Record<ImportantDateCategory, boolean>;
@@ -43,6 +45,7 @@ export function hasMeaningfulScriptWork(snap: ScriptWorkspaceSnapshot): boolean 
   if (snap.customSeeds && snap.customSeeds.length > 0) return true;
   if (snap.customAngles && snap.customAngles.length > 0) return true;
   if (snap.customPinnedDates && snap.customPinnedDates.length > 0) return true;
+  if (snap.lineDrawings && snap.lineDrawings.length > 0) return true;
   if (snap.transparentOverlay?.enabled) return true;
   if (snap.master360Circle?.enabled) return true;
   if (snap.showPatterns || snap.showVolumeBars || snap.showGannRay) return true;

@@ -37,6 +37,12 @@ import {
   clampMaster360ScaleFactor,
   clampMaster360Repeat,
 } from "../modules/master-360-circle";
+import {
+  IndependentLineDrawing,
+  ActiveLineDrawTool,
+  getDefaultLineColor,
+  getLineToolLabel,
+} from "../modules/line-tools";
 
 // Hysteresis Cache Reset: Purge any persisted grid-state-storage from localStorage on reload
 if (typeof window !== "undefined") {
@@ -161,6 +167,7 @@ export interface DraftingUndoSnapshot {
   customSeeds: CustomSeedPoint[];
   customAngles: CustomGannAngle[];
   customPinnedDates: CustomPinnedDate[];
+  lineDrawings: IndependentLineDrawing[];
 }
 
 function buildDraftingSnapshot(s: GridState, label: string): DraftingUndoSnapshot {
@@ -171,6 +178,7 @@ function buildDraftingSnapshot(s: GridState, label: string): DraftingUndoSnapsho
     customSeeds: s.customSeeds.map((cs) => ({ ...cs })),
     customAngles: s.customAngles.map((a) => ({ ...a })),
     customPinnedDates: s.customPinnedDates.map((p) => ({ ...p })),
+    lineDrawings: s.lineDrawings.map((l) => ({ ...l })),
   };
 }
 
@@ -321,6 +329,18 @@ export interface GridState {
   master360Circle: Master360CircleConfig;
   toggleMaster360Circle: () => void;
   updateMaster360Circle: (partial: Partial<Master360CircleConfig>) => void;
+
+  // Independent Line Tools (Standard Trendline, Horizontal Line, Vertical Line — Quadrant I, Undo/Redo tracked)
+  lineDrawings: IndependentLineDrawing[];
+  activeLineTool: ActiveLineDrawTool;
+  selectedLineId: string | null;
+  hoveredLineId: string | null;
+  setActiveLineTool: (tool: ActiveLineDrawTool) => void;
+  addLineDrawing: (line: Omit<IndependentLineDrawing, "id" | "createdAt" | "color" | "lineWidth"> & { color?: string; lineWidth?: number }) => void;
+  deleteLineDrawing: (id: string) => void;
+  clearAllLineDrawings: () => void;
+  setSelectedLineId: (id: string | null) => void;
+  setHoveredLineId: (id: string | null) => void;
 
   // Actions
   setXAxisTimeMode: (mode: XAxisTimeMode) => void;
@@ -655,6 +675,79 @@ export const useGridState = create<GridState>((set, get) => ({
       return { customOverlayPresets: updated };
     }),
 
+  // Independent Line Tools State & Actions (never records arm/disarm/select in Undo/Redo; records add/delete/clear)
+  lineDrawings: [],
+  activeLineTool: "NONE",
+  selectedLineId: null,
+  hoveredLineId: null,
+  setActiveLineTool: (tool) =>
+    set((s) => ({
+      activeLineTool: tool,
+      selectedLineId: tool !== "NONE" ? null : s.selectedLineId,
+      hoveredLineId: tool !== "NONE" ? null : s.hoveredLineId,
+      // Disarm competing pick/draw tools and close dropdown shelf when arming a line tool
+      isAngleDrawMode: tool !== "NONE" ? false : s.isAngleDrawMode,
+      activeSeedTool: tool !== "NONE" ? "NONE" : s.activeSeedTool,
+      activeCustomSeedPick: tool !== "NONE" ? null : s.activeCustomSeedPick,
+      isCustomDatePickMode: tool !== "NONE" ? false : s.isCustomDatePickMode,
+      activeToolbarPanel: tool !== "NONE" ? "NONE" : s.activeToolbarPanel,
+      isAnglePanelOpen: tool !== "NONE" ? false : s.isAnglePanelOpen,
+    })),
+  addLineDrawing: (line) =>
+    set((s) => {
+      const id = `line-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
+      const clampedStartCol = Math.max(0, Number.isFinite(line.startCol) ? line.startCol : 0);
+      const clampedStartPrice = Math.max(0, Number.isFinite(line.startPrice) ? line.startPrice : 0);
+      const clampedEndCol = Math.max(0, Number.isFinite(line.endCol) ? line.endCol : clampedStartCol);
+      const clampedEndPrice = Math.max(0, Number.isFinite(line.endPrice) ? line.endPrice : clampedStartPrice);
+      const nextLine: IndependentLineDrawing = {
+        id,
+        type: line.type,
+        startCol: clampedStartCol,
+        startPrice: Math.round(clampedStartPrice * 100) / 100,
+        startDate: line.startDate,
+        endCol: clampedEndCol,
+        endPrice: Math.round(clampedEndPrice * 100) / 100,
+        endDate: line.endDate,
+        color: line.color || getDefaultLineColor(line.type),
+        lineWidth: line.lineWidth || 1.75,
+        createdAt: Date.now(),
+      };
+      return {
+        undoStack: captureUndoSnapshot(s, `Draw ${getLineToolLabel(line.type)}`),
+        redoStack: [],
+        lineDrawings: [...s.lineDrawings, nextLine],
+        selectedLineId: id,
+        activeLineTool: "NONE",
+      };
+    }),
+  deleteLineDrawing: (id) =>
+    set((s) => {
+      const target = s.lineDrawings.find((l) => l.id === id);
+      if (!target) return s;
+      return {
+        undoStack: captureUndoSnapshot(s, `Delete ${getLineToolLabel(target.type)}`),
+        redoStack: [],
+        lineDrawings: s.lineDrawings.filter((l) => l.id !== id),
+        selectedLineId: s.selectedLineId === id ? null : s.selectedLineId,
+        hoveredLineId: s.hoveredLineId === id ? null : s.hoveredLineId,
+      };
+    }),
+  clearAllLineDrawings: () =>
+    set((s) => {
+      if (s.lineDrawings.length === 0) return s;
+      return {
+        undoStack: captureUndoSnapshot(s, "Clear All Line Drawings"),
+        redoStack: [],
+        lineDrawings: [],
+        selectedLineId: null,
+        hoveredLineId: null,
+        activeLineTool: "NONE",
+      };
+    }),
+  setSelectedLineId: (id) => set({ selectedLineId: id }),
+  setHoveredLineId: (id) => set({ hoveredLineId: id }),
+
   // Dual X-Axis Time Display & Color-Coded Important Dates State & Actions
   xAxisTimeMode: "T_PLUS_KEY_DATES",
   importantDateToggles: {
@@ -685,10 +778,14 @@ export const useGridState = create<GridState>((set, get) => ({
       customSeeds: prev.customSeeds,
       customAngles: prev.customAngles,
       customPinnedDates: prev.customPinnedDates,
+      lineDrawings: prev.lineDrawings || [],
       activeSeedTool: "NONE",
       activeCustomSeedPick: null,
       isCustomDatePickMode: false,
       isAngleDrawMode: false,
+      activeLineTool: "NONE",
+      selectedLineId: null,
+      hoveredLineId: null,
       selectedAngleId: null,
       hoveredAngleId: null,
       editingAngleId: null,
@@ -710,10 +807,14 @@ export const useGridState = create<GridState>((set, get) => ({
       customSeeds: nextState.customSeeds,
       customAngles: nextState.customAngles,
       customPinnedDates: nextState.customPinnedDates,
+      lineDrawings: nextState.lineDrawings || [],
       activeSeedTool: "NONE",
       activeCustomSeedPick: null,
       isCustomDatePickMode: false,
       isAngleDrawMode: false,
+      activeLineTool: "NONE",
+      selectedLineId: null,
+      hoveredLineId: null,
       selectedAngleId: null,
       hoveredAngleId: null,
       editingAngleId: null,
@@ -814,6 +915,7 @@ export const useGridState = create<GridState>((set, get) => ({
       isCustomDatePickMode: active,
       activeSeedTool: active ? "NONE" : s.activeSeedTool,
       isAngleDrawMode: active ? false : s.isAngleDrawMode,
+      activeLineTool: active ? "NONE" : s.activeLineTool,
     })),
   // Individual Custom Gann Angle Drawing State & Actions (Never overwrites manual seeds)
   customAngles: [],
@@ -865,6 +967,7 @@ export const useGridState = create<GridState>((set, get) => ({
     set((s) => ({
       isAngleDrawMode: active,
       activeSeedTool: active ? "NONE" : s.activeSeedTool,
+      activeLineTool: active ? "NONE" : s.activeLineTool,
       hoveredAngleId: active ? null : s.hoveredAngleId,
     })),
   setSelectedAngleKey: (ratioKey) => {
@@ -1034,6 +1137,7 @@ export const useGridState = create<GridState>((set, get) => ({
     set((s) => ({
       activeSeedTool: tool,
       isAngleDrawMode: tool !== "NONE" ? false : s.isAngleDrawMode,
+      activeLineTool: tool !== "NONE" ? "NONE" : s.activeLineTool,
     })),
   clearManualSeeds: () =>
     set((s) => ({
@@ -1096,6 +1200,7 @@ export const useGridState = create<GridState>((set, get) => ({
       activeSeedTool: pick ? "NONE" : s.activeSeedTool,
       isCustomDatePickMode: pick ? false : s.isCustomDatePickMode,
       isAngleDrawMode: pick ? false : s.isAngleDrawMode,
+      activeLineTool: pick ? "NONE" : s.activeLineTool,
     })),
 
   setPan: (pan) => {
@@ -1248,6 +1353,10 @@ export const useGridState = create<GridState>((set, get) => ({
       customSeeds: [],
       customAngles: [],
       customPinnedDates: [],
+      lineDrawings: [],
+      activeLineTool: "NONE",
+      selectedLineId: null,
+      hoveredLineId: null,
       transparentOverlay: { ...DEFAULT_TRANSPARENT_OVERLAY_CONFIG, enabled: false },
       master360Circle: { ...DEFAULT_MASTER_360_CIRCLE_CONFIG, enabled: false },
       importantDateToggles: {
@@ -1291,6 +1400,26 @@ export const useGridState = create<GridState>((set, get) => ({
       customSeeds: (snap.customSeeds || []).map((cs) => resyncSeed(cs) || cs),
       customAngles: snap.customAngles || [],
       customPinnedDates: snap.customPinnedDates || [],
+      lineDrawings: (snap.lineDrawings || []).map((l) => {
+        const resyncCol = (dateStr: string | undefined, fallbackCol: number): number => {
+          if (dateStr && candles.length > 0) {
+            const prefix = dateStr.slice(0, 10);
+            const exact = candles.find((c) => c.timestamp.startsWith(prefix));
+            if (exact) return Math.max(0, exact.gridCol);
+          }
+          return Math.max(0, Number.isFinite(fallbackCol) ? fallbackCol : 0);
+        };
+        return {
+          ...l,
+          startCol: resyncCol(l.startDate, l.startCol),
+          endCol: resyncCol(l.endDate, l.endCol),
+          startPrice: Math.max(0, Number.isFinite(l.startPrice) ? l.startPrice : 0),
+          endPrice: Math.max(0, Number.isFinite(l.endPrice) ? l.endPrice : 0),
+        };
+      }),
+      activeLineTool: "NONE",
+      selectedLineId: null,
+      hoveredLineId: null,
       transparentOverlay: snap.transparentOverlay
         ? { ...DEFAULT_TRANSPARENT_OVERLAY_CONFIG, ...snap.transparentOverlay }
         : { ...DEFAULT_TRANSPARENT_OVERLAY_CONFIG, enabled: false },
@@ -1350,6 +1479,7 @@ export const useGridState = create<GridState>((set, get) => ({
       customSeeds: s.customSeeds,
       customAngles: s.customAngles,
       customPinnedDates: s.customPinnedDates,
+      lineDrawings: s.lineDrawings,
       transparentOverlay: s.transparentOverlay,
       master360Circle: s.master360Circle,
       importantDateToggles: s.importantDateToggles,

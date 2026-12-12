@@ -113,6 +113,12 @@ export const DraftingToolbar: React.FC<DraftingToolbarProps> = ({
   const master360Circle = useGridState((s) => s.master360Circle);
   const toggleMaster360Circle = useGridState((s) => s.toggleMaster360Circle);
   const updateMaster360Circle = useGridState((s) => s.updateMaster360Circle);
+  const lineDrawings = useGridState((s) => s.lineDrawings);
+  const activeLineTool = useGridState((s) => s.activeLineTool);
+  const selectedLineId = useGridState((s) => s.selectedLineId);
+  const setActiveLineTool = useGridState((s) => s.setActiveLineTool);
+  const deleteLineDrawing = useGridState((s) => s.deleteLineDrawing);
+  const clearAllLineDrawings = useGridState((s) => s.clearAllLineDrawings);
 
   const [pinDateInput, setPinDateInput] = useState("");
   const [pinLabelInput, setPinLabelInput] = useState("");
@@ -445,13 +451,15 @@ export const DraftingToolbar: React.FC<DraftingToolbarProps> = ({
             }}
             style={MenuBarUISupport.getFrontlinePillStyle({
               active: openMenu === "TOOLS" || isAnglePanelOpen,
-              armed: isAngleDrawMode || activeSeedTool !== "NONE",
+              armed: isAngleDrawMode || activeSeedTool !== "NONE" || activeLineTool !== "NONE",
             })}
-            title="Tools Shelf: Gann Angles (8*1–1*8), Manual Seeds, Crosshair, SutraScale Verifier & Analysis Tools"
+            title="Tools Shelf: Line Tools (Trendline, Horizontal, Vertical), Gann Angles (8*1–1*8), Manual Seeds, Crosshair, SutraScale & Analysis"
           >
             🛠 Tools
-            {customAnglesCount > 0 ? ` (${customAnglesCount})` : ""}
-            {isAngleDrawMode ? " ●" : ""} ▾
+            {customAnglesCount + lineDrawings.length > 0
+              ? ` (${customAnglesCount + lineDrawings.length})`
+              : ""}
+            {isAngleDrawMode || activeLineTool !== "NONE" ? " ●" : ""} ▾
           </button>
 
           {openMenu === "TOOLS" && (
@@ -479,6 +487,112 @@ export const DraftingToolbar: React.FC<DraftingToolbarProps> = ({
                 <div style={{ fontSize: "8.5px", fontWeight: "bold", color: "#2E7D32", letterSpacing: "0.4px", textTransform: "uppercase" }}>
                   (a) Drawing &amp; Anchor Tools
                 </div>
+                {/* Independent Line Tools: Standard Trendline, Horizontal Line, Vertical Line */}
+                <div
+                  style={{
+                    display: "flex",
+                    flexDirection: "column",
+                    gap: "4px",
+                    padding: "5px 6px",
+                    backgroundColor: "#F5F3EC",
+                    border: "1px solid rgba(74, 120, 102, 0.28)",
+                    borderRadius: "4px",
+                  }}
+                >
+                  <div
+                    style={{
+                      display: "flex",
+                      justifyContent: "space-between",
+                      alignItems: "center",
+                      fontSize: "8.5px",
+                      fontWeight: "bold",
+                      color: "#1E2A24",
+                    }}
+                  >
+                    <span>LINE TOOLS (INDEPENDENT)</span>
+                    <span style={{ fontWeight: "normal", color: "#546E7A" }}>
+                      {activeLineTool !== "NONE"
+                        ? "ARMED"
+                        : lineDrawings.length > 0
+                        ? `${lineDrawings.length} drawn`
+                        : "Off"}
+                    </span>
+                  </div>
+                  <div style={{ display: "flex", gap: "4px" }}>
+                    {(
+                      [
+                        { id: "TRENDLINE", icon: "╱", label: "Trendline", color: "#0F766E", bg: "#CCFBF1" },
+                        { id: "HORIZONTAL", icon: "─", label: "Horizontal", color: "#1D4ED8", bg: "#DBEAFE" },
+                        { id: "VERTICAL", icon: "│", label: "Vertical", color: "#B45309", bg: "#FEF3C7" },
+                      ] as const
+                    ).map((lt) => {
+                      const isArmed = activeLineTool === lt.id;
+                      return (
+                        <button
+                          key={lt.id}
+                          onClick={() => setActiveLineTool(isArmed ? "NONE" : lt.id)}
+                          title={`${lt.label}: Draw independent ${lt.label.toLowerCase()} in Quadrant I (Esc to cancel)`}
+                          style={{
+                            ...buttonStyle,
+                            flex: 1,
+                            justifyContent: "center",
+                            padding: "5px 4px",
+                            fontSize: "9px",
+                            backgroundColor: isArmed ? lt.bg : "#FFFFFF",
+                            borderColor: isArmed ? lt.color : "rgba(74, 120, 102, 0.35)",
+                            color: isArmed ? lt.color : "#1E2A24",
+                            fontWeight: isArmed ? "bold" : "normal",
+                          }}
+                        >
+                          <span>{lt.icon}</span>
+                          <span>{lt.label}</span>
+                        </button>
+                      );
+                    })}
+                  </div>
+                  {(selectedLineId || lineDrawings.length > 0) && (
+                    <div style={{ display: "flex", gap: "4px", marginTop: "1px" }}>
+                      {selectedLineId && (
+                        <button
+                          onClick={() => deleteLineDrawing(selectedLineId)}
+                          title="Remove the currently selected independent line (or press Delete)"
+                          style={{
+                            ...buttonStyle,
+                            flex: 1,
+                            justifyContent: "center",
+                            padding: "3px 6px",
+                            fontSize: "8.5px",
+                            backgroundColor: "#FEF2F2",
+                            borderColor: "#DC2626",
+                            color: "#B91C1C",
+                            fontWeight: "bold",
+                          }}
+                        >
+                          Remove Selected
+                        </button>
+                      )}
+                      {lineDrawings.length > 0 && (
+                        <button
+                          onClick={() => clearAllLineDrawings()}
+                          title="Clear all independent line drawings (undoable with Ctrl+Z)"
+                          style={{
+                            ...buttonStyle,
+                            flex: 1,
+                            justifyContent: "center",
+                            padding: "3px 6px",
+                            fontSize: "8.5px",
+                            backgroundColor: "#FFFFFF",
+                            borderColor: "rgba(185, 28, 28, 0.45)",
+                            color: "#991B1B",
+                          }}
+                        >
+                          Clear Lines ({lineDrawings.length})
+                        </button>
+                      )}
+                    </div>
+                  )}
+                </div>
+
                 <button
                   onClick={() => {
                     setAnglePanelOpen(!isAnglePanelOpen);
