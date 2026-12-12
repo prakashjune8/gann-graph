@@ -59,9 +59,8 @@ export function clampMaster360Repeat(val: number | undefined): number {
   return Math.max(1, Math.min(MAX_MASTER_360_REPEAT, Math.round(val as number)));
 }
 
-// Reference chart grid structure (exact match to W.D. Gann Master 360° Circle Chart, Page 401)
-const TOTAL_COLS = 18; // 12 (Cycle 1) + 5 (Cycle 2 populated) + 1 (Cycle 2 blank completion col)
-const POPULATED_COLS = 17; // Columns 1..17 carry numbers 15..6120; Column 18 is blank like the reference
+// Reference chart grid structure: 1 full 360° cycle = 12 columns (30° each) × 24 inner rows (15° each)
+const TOTAL_COLS = 12; // Exact 12-column (360°) cycle per X-Cycle tile — zero blank columns, seamless repetition
 const TOTAL_ROWS = 24; // 24 inner rows (1..24, bottom to top = 360°)
 const BASE_GRID_COLS_PER_CHART_COL = 6; // At 1×: 6 grid cols per chart col -> 3 cols = 18 squares
 const BASE_GRID_ROWS_PER_CHART_ROW = 3; // At 1×: 3 grid rows per chart row -> 6 rows = 18 squares (exact 1:1!)
@@ -393,7 +392,7 @@ export function renderMaster360CircleSheet(params: {
       ctx.stroke();
       ctx.restore();
 
-      // 5. Exact Cell Numbers (15..6120 across Columns 1..17, Rows 1..24)
+      // 5. Exact Cell Numbers — continuous across X-Cycles: (tx * 12 + c) * 360 + row * 15
       if (cellW >= 15 && cellH >= 7.5) {
         const fontSize = Math.max(6.5, Math.min(11, Math.floor(Math.min(cellW * 0.27, cellH * 0.68))));
         ctx.font = `bold ${fontSize}px 'Courier New', Courier, monospace`;
@@ -403,15 +402,16 @@ export function renderMaster360CircleSheet(params: {
         ctx.textBaseline = "middle";
 
         const firstVisCol = Math.max(0, Math.floor((q1ClipLeft - rectLeft) / cellW));
-        const lastVisCol = Math.min(POPULATED_COLS - 1, Math.ceil((q1ClipRight - rectLeft) / cellW));
+        const lastVisCol = Math.min(TOTAL_COLS - 1, Math.ceil((q1ClipRight - rectLeft) / cellW));
         const firstVisRow = Math.max(0, Math.floor((rectBottom - q1ClipBottom) / cellH));
         const lastVisRow = Math.min(TOTAL_ROWS - 1, Math.ceil((rectBottom - q1ClipTop) / cellH));
 
         for (let c = firstVisCol; c <= lastVisCol; c++) {
           const cx = rectLeft + (c + 0.5) * cellW;
+          const globalCol1Based = tx * TOTAL_COLS + c + 1;
           for (let r = firstVisRow; r <= lastVisRow; r++) {
             const cy = rectBottom - (r + 0.5) * cellH;
-            const val = getMaster360CellValue(c + 1, r + 1);
+            const val = getMaster360CellValue(globalCol1Based, r + 1);
             ctx.fillText(String(val), cx, cy);
           }
         }
@@ -470,7 +470,7 @@ export function renderMaster360CircleSheet(params: {
       ctx.fillStyle = inkColor;
       ctx.textAlign = "center";
       ctx.textBaseline = "middle";
-      for (let c = 0; c < POPULATED_COLS; c++) {
+      for (let c = 0; c < TOTAL_COLS; c++) {
         const cx = tileLeft + (c + 0.5) * cellW;
         if (cx < q1ClipLeft - 10 || cx > q1ClipRight + 10) continue;
         const colLabel = String((c % 12) + 1);
@@ -675,7 +675,7 @@ export function renderMaster360CircleSheet(params: {
       ctx.font = `bold ${degFont}px 'Courier New', Courier, monospace`;
       ctx.textAlign = "center";
       ctx.textBaseline = "middle";
-      for (let c = 0; c < POPULATED_COLS; c++) {
+      for (let c = 0; c < TOTAL_COLS; c++) {
         const cx = tileLeft + (c + 0.5) * cellW;
         if (cx < q1ClipLeft - 10 || cx > q1ClipRight + 10) continue;
         const spec = BOTTOM_COL_LABELS[c % 12];
