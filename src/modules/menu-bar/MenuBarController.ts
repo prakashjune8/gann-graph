@@ -1,5 +1,6 @@
 import { RefObject } from "react";
 import { useGridState, ActiveToolbarPanel } from "../../store/useGridState";
+import { clearScriptWorkspace } from "../../utils/scriptWorkspacePersistence";
 import { MenuBarUISupport } from "./MenuBarUISupport";
 
 export type FrontlineShelfId =
@@ -205,6 +206,20 @@ class MenuBarControllerClass {
       this.showActionToast(`↪ Redid: ${redone}`);
     }
     return redone;
+  }
+
+  /**
+   * Resets ONLY the currently active script back to a pristine pure bar graph
+   * (all tools, overlays, time cycles, angles, and seeds OFF) and removes only
+   * that script's saved workspace without touching any other instrument.
+   */
+  public resetActiveScriptToPureBarGraph(symbol: string): void {
+    const cleanSym = (symbol || "NIFTY 50").trim();
+    clearScriptWorkspace(cleanSym);
+    const store = useGridState.getState();
+    store.resetWorkspaceToPureBarGraph();
+    store.fitViewportToActiveCandles();
+    this.showActionToast(`🧼 Reset ${cleanSym} to Pure Bar Graph`);
   }
 
   /**

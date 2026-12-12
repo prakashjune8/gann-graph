@@ -100,3 +100,17 @@ export function loadScriptWorkspace(symbol: string): ScriptWorkspaceSnapshot | n
   if (!snap || !hasMeaningfulScriptWork(snap)) return null;
   return snap;
 }
+
+/**
+ * Deletes ONLY the saved workspace snapshot for a single script, leaving all
+ * other instruments' saved workspaces completely untouched.
+ */
+export function clearScriptWorkspace(symbol: string): void {
+  const key = normalizeSymbol(symbol);
+  if (!key) return;
+  const all = readAllWorkspaces();
+  if (key in all) {
+    delete all[key];
+    writeAllWorkspaces(all);
+  }
+}

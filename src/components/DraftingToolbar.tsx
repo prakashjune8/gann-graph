@@ -3194,7 +3194,7 @@ export const DraftingToolbar: React.FC<DraftingToolbarProps> = ({
         </button>
 
         {isMoreMenuOpen && (
-          <div style={MenuBarUISupport.getPopoverStyle({ width: "205px", alignRight: true })}>
+          <div style={MenuBarUISupport.getPopoverStyle({ width: "240px", alignRight: true })}>
             <div style={{ fontSize: "8.5px", fontWeight: "bold", color: "#546E7A", letterSpacing: "0.4px", textTransform: "uppercase" }}>
               Workspace &amp; Vault
             </div>
@@ -3250,6 +3250,29 @@ export const DraftingToolbar: React.FC<DraftingToolbarProps> = ({
             >
               <span>🏛️ {isVaultLoading ? "Loading..." : "Reload Vault"}</span>
               <span style={{ fontSize: "9px", opacity: 0.75 }}>Sync</span>
+            </button>
+
+            <button
+              onClick={() => {
+                setIsMoreMenuOpen(false);
+                MenuBarController.resetActiveScriptToPureBarGraph(coordinatorState.activeSymbol);
+              }}
+              style={{
+                ...buttonStyle,
+                display: "flex",
+                alignItems: "center",
+                justifyContent: "space-between",
+                width: "100%",
+                padding: "6px 8px",
+                backgroundColor: "#FFFBEB",
+                borderColor: "#D97706",
+                color: "#92400E",
+                fontWeight: "bold",
+              }}
+              title={`Reset only ${coordinatorState.activeSymbol} back to a pure bar graph (all tools/overlays/seeds OFF) without affecting other scripts`}
+            >
+              <span>🧼 Reset Script to Pure Bar</span>
+              <span style={{ fontSize: "9px", opacity: 0.75 }}>Fresh</span>
             </button>
 
             <button
