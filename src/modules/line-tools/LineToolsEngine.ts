@@ -83,9 +83,17 @@ function distToSegment(
   return Math.hypot(px - projX, py - projY);
 }
 
+export type LineHitPart = "START" | "END" | "BODY";
+
+export interface LineHitResult {
+  line: IndependentLineDrawing;
+  part: LineHitPart;
+}
+
 /**
  * Hit-tests independent line drawings within a comfortable screen-pixel tolerance (default 9px).
- * Returns the closest matching line drawing or null.
+ * For Standard Trendlines, prioritizes START/END endpoint handles (within 11px) so the user can
+ * effortlessly grab either end to extend, shorten, or re-angle the line, or grab BODY to move it.
  */
 export function hitTestIndependentLines(params: {
   screenX: number;
@@ -99,7 +107,7 @@ export function hitTestIndependentLines(params: {
   worldToScreen: (wx: number, wy: number) => Point2D;
   priceToWorldY: (price: number) => number;
   tolerancePx?: number;
-}): IndependentLineDrawing | null {
+}): LineHitResult | null {
   const {
     screenX,
     screenY,
@@ -119,7 +127,23 @@ export function hitTestIndependentLines(params: {
     return null;
   }
 
-  let bestLine: IndependentLineDrawing | null = null;
+  const handleTolerance = Math.max(11, tolerancePx + 2);
+
+  // Pass 1: Prioritize Trendline START/END endpoint handles so extending/shortening is always easy
+  for (let i = lines.length - 1; i >= 0; i--) {
+    const line = lines[i];
+    if (line.type !== "TRENDLINE") continue;
+    const p1 = worldToScreen(Math.max(0, line.startCol) * baseUnit, priceToWorldY(Math.max(0, line.startPrice)));
+    const p2 = worldToScreen(Math.max(0, line.endCol) * baseUnit, priceToWorldY(Math.max(0, line.endPrice)));
+    const d1 = Math.hypot(screenX - p1.x, screenY - p1.y);
+    const d2 = Math.hypot(screenX - p2.x, screenY - p2.y);
+    if (d1 <= handleTolerance || d2 <= handleTolerance) {
+      return { line, part: d1 <= d2 ? "START" : "END" };
+    }
+  }
+
+  // Pass 2: Line bodies (Horizontal, Vertical, Trendline segment)
+  let bestHit: LineHitResult | null = null;
   let bestDist = tolerancePx;
 
   for (let i = lines.length - 1; i >= 0; i--) {
@@ -144,11 +168,11 @@ export function hitTestIndependentLines(params: {
 
     if (d <= bestDist) {
       bestDist = d;
-      bestLine = line;
+      bestHit = { line, part: "BODY" };
     }
   }
 
-  return bestLine;
+  return bestHit;
 }
 
 /**

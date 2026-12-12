@@ -338,6 +338,11 @@ export interface GridState {
   hoveredLineId: string | null;
   setActiveLineTool: (tool: ActiveLineDrawTool) => void;
   addLineDrawing: (line: Omit<IndependentLineDrawing, "id" | "createdAt" | "color" | "lineWidth"> & { color?: string; lineWidth?: number }) => void;
+  updateLineDrawingLive: (
+    id: string,
+    partial: Partial<Pick<IndependentLineDrawing, "startCol" | "startPrice" | "startDate" | "endCol" | "endPrice" | "endDate">>
+  ) => void;
+  commitLineDrawingDrag: (id: string, beforeLine: IndependentLineDrawing) => void;
   deleteLineDrawing: (id: string) => void;
   clearAllLineDrawings: () => void;
   setSelectedLineId: (id: string | null) => void;
@@ -720,6 +725,57 @@ export const useGridState = create<GridState>((set, get) => ({
         lineDrawings: [...s.lineDrawings, nextLine],
         selectedLineId: id,
         activeLineTool: "NONE",
+      };
+    }),
+  updateLineDrawingLive: (id, partial) =>
+    set((s) => ({
+      lineDrawings: s.lineDrawings.map((l) => {
+        if (l.id !== id) return l;
+        const startCol =
+          partial.startCol !== undefined
+            ? Math.max(0, Number.isFinite(partial.startCol) ? partial.startCol : l.startCol)
+            : l.startCol;
+        const startPrice =
+          partial.startPrice !== undefined
+            ? Math.max(0, Math.round((Number.isFinite(partial.startPrice) ? partial.startPrice : l.startPrice) * 100) / 100)
+            : l.startPrice;
+        const endCol =
+          partial.endCol !== undefined
+            ? Math.max(0, Number.isFinite(partial.endCol) ? partial.endCol : l.endCol)
+            : l.endCol;
+        const endPrice =
+          partial.endPrice !== undefined
+            ? Math.max(0, Math.round((Number.isFinite(partial.endPrice) ? partial.endPrice : l.endPrice) * 100) / 100)
+            : l.endPrice;
+        return {
+          ...l,
+          startCol,
+          startPrice,
+          startDate: partial.startDate !== undefined ? partial.startDate : l.startDate,
+          endCol,
+          endPrice,
+          endDate: partial.endDate !== undefined ? partial.endDate : l.endDate,
+        };
+      }),
+    })),
+  commitLineDrawingDrag: (id, beforeLine) =>
+    set((s) => {
+      const afterLine = s.lineDrawings.find((l) => l.id === id);
+      if (!afterLine) return s;
+      const moved =
+        Math.abs(afterLine.startCol - beforeLine.startCol) > 1e-4 ||
+        Math.abs(afterLine.startPrice - beforeLine.startPrice) > 1e-4 ||
+        Math.abs(afterLine.endCol - beforeLine.endCol) > 1e-4 ||
+        Math.abs(afterLine.endPrice - beforeLine.endPrice) > 1e-4;
+      if (!moved) return s;
+      // Record a single atomic Undo snapshot containing the pre-drag line state
+      const preDragState: GridState = {
+        ...s,
+        lineDrawings: s.lineDrawings.map((l) => (l.id === id ? { ...beforeLine } : l)),
+      };
+      return {
+        undoStack: captureUndoSnapshot(preDragState, `Adjust ${getLineToolLabel(afterLine.type)}`),
+        redoStack: [],
       };
     }),
   deleteLineDrawing: (id) =>

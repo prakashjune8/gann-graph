@@ -34,6 +34,8 @@ import {
   hitTestIndependentLines,
   getLineToolLabel,
   PendingLinePreview,
+  IndependentLineDrawing,
+  LineHitPart,
 } from "../modules/line-tools";
 
 // Classic drafting room color palette for Keuffel & Esser 8x8 engineering vellum
@@ -165,6 +167,8 @@ export const GannCanvas: React.FC<GannCanvasProps> = ({
   const hoveredLineId = useGridState((s) => s.hoveredLineId);
   const setActiveLineTool = useGridState((s) => s.setActiveLineTool);
   const addLineDrawing = useGridState((s) => s.addLineDrawing);
+  const updateLineDrawingLive = useGridState((s) => s.updateLineDrawingLive);
+  const commitLineDrawingDrag = useGridState((s) => s.commitLineDrawingDrag);
   const deleteLineDrawing = useGridState((s) => s.deleteLineDrawing);
   const setSelectedLineId = useGridState((s) => s.setSelectedLineId);
   const setHoveredLineId = useGridState((s) => s.setHoveredLineId);
@@ -231,6 +235,14 @@ export const GannCanvas: React.FC<GannCanvasProps> = ({
   const prevLineDrawModeRef = useRef<boolean>(false);
   const pendingLineStartRef = useRef<{ col: number; price: number; date?: string } | null>(null);
   const linePreviewRef = useRef<PendingLinePreview | null>(null);
+  const draggingLineRef = useRef<{
+    lineId: string;
+    part: LineHitPart;
+    beforeLine: IndependentLineDrawing;
+    grabCol: number;
+    grabPrice: number;
+  } | null>(null);
+  const [lineHoverCursor, setLineHoverCursor] = useState<string | null>(null);
 
   // Clear pending Trendline start point whenever activeLineTool disarms (Esc, Undo/Redo, or tool switch)
   useEffect(() => {
@@ -3038,7 +3050,7 @@ export const GannCanvas: React.FC<GannCanvasProps> = ({
         const q1T = showTopAxis ? 30 : 0;
         const q1B = Math.min(rect.height, Math.round(pan.y));
 
-        // 2a. Independent Line Drawing Hit-Test Selection
+        // 2a. Independent Line Drawing Hit-Test Selection & Drag-to-Adjust / Extend
         if (lineDrawings.length > 0) {
           const hitLine = hitTestIndependentLines({
             screenX,
@@ -3053,8 +3065,18 @@ export const GannCanvas: React.FC<GannCanvasProps> = ({
             priceToWorldY,
           });
           if (hitLine) {
-            setSelectedLineId(hitLine.id);
+            const world = screenToWorld(screenX, screenY);
+            const grabCol = Math.max(0, world.x / baseUnit);
+            const grabPrice = Math.max(0, worldToPrice(world.y));
+            setSelectedLineId(hitLine.line.id);
             setSelectedAngleId(null);
+            draggingLineRef.current = {
+              lineId: hitLine.line.id,
+              part: hitLine.part,
+              beforeLine: { ...hitLine.line },
+              grabCol,
+              grabPrice,
+            };
             return;
           } else if (selectedLineId) {
             setSelectedLineId(null);
@@ -3100,6 +3122,65 @@ export const GannCanvas: React.FC<GannCanvasProps> = ({
 
     updateCursor(screenX, screenY);
 
+    // Live Drag-to-Adjust / Extend an existing Independent Line Drawing (Horizontal, Vertical, or Trendline)
+    if (draggingLineRef.current) {
+      const drag = draggingLineRef.current;
+      const world = screenToWorld(screenX, screenY);
+      const currCol = Math.max(0, world.x / baseUnit);
+      const currPrice = Math.max(0, worldToPrice(world.y));
+      const nearestCandle = candles.find((c) => Math.abs(c.gridCol - Math.round(currCol)) === 0);
+      const dateStr = nearestCandle ? nearestCandle.timestamp.slice(0, 10) : undefined;
+      const before = drag.beforeLine;
+
+      if (before.type === "HORIZONTAL") {
+        updateLineDrawingLive(drag.lineId, {
+          startPrice: currPrice,
+          endPrice: currPrice,
+        });
+      } else if (before.type === "VERTICAL") {
+        const snappedCol = Math.max(0, Math.round(currCol));
+        updateLineDrawingLive(drag.lineId, {
+          startCol: snappedCol,
+          endCol: snappedCol,
+          startDate: dateStr,
+          endDate: dateStr,
+        });
+      } else if (before.type === "TRENDLINE") {
+        if (drag.part === "START") {
+          updateLineDrawingLive(drag.lineId, {
+            startCol: currCol,
+            startPrice: currPrice,
+            startDate: dateStr,
+          });
+        } else if (drag.part === "END") {
+          updateLineDrawingLive(drag.lineId, {
+            endCol: currCol,
+            endPrice: currPrice,
+            endDate: dateStr,
+          });
+        } else {
+          // Translate entire Trendline while clamping both endpoints strictly inside Quadrant I (>= 0)
+          const minCol = Math.min(before.startCol, before.endCol);
+          const minPrice = Math.min(before.startPrice, before.endPrice);
+          const dCol = Math.max(-minCol, currCol - drag.grabCol);
+          const dPrice = Math.max(-minPrice, currPrice - drag.grabPrice);
+          const newStartCol = before.startCol + dCol;
+          const newEndCol = before.endCol + dCol;
+          const startCandle = candles.find((c) => Math.abs(c.gridCol - Math.round(newStartCol)) === 0);
+          const endCandle = candles.find((c) => Math.abs(c.gridCol - Math.round(newEndCol)) === 0);
+          updateLineDrawingLive(drag.lineId, {
+            startCol: newStartCol,
+            startPrice: before.startPrice + dPrice,
+            startDate: startCandle ? startCandle.timestamp.slice(0, 10) : undefined,
+            endCol: newEndCol,
+            endPrice: before.endPrice + dPrice,
+            endDate: endCandle ? endCandle.timestamp.slice(0, 10) : undefined,
+          });
+        }
+      }
+      return;
+    }
+
     // Live Dashed Preview when an Independent Line Tool is armed
     if (activeLineTool !== "NONE") {
       const world = screenToWorld(screenX, screenY);
@@ -3132,12 +3213,27 @@ export const GannCanvas: React.FC<GannCanvasProps> = ({
         worldToScreen,
         priceToWorldY,
       });
-      const nextHoverId = hitLine ? hitLine.id : null;
+      const nextHoverId = hitLine ? hitLine.line.id : null;
       if (hoveredLineId !== nextHoverId) {
         setHoveredLineId(nextHoverId);
       }
-    } else if (hoveredLineId !== null && (activeLineTool !== "NONE" || isDraggingRef.current)) {
-      setHoveredLineId(null);
+      const nextCursor = hitLine
+        ? hitLine.line.type === "HORIZONTAL"
+          ? "ns-resize"
+          : hitLine.line.type === "VERTICAL"
+          ? "ew-resize"
+          : hitLine.part === "BODY"
+          ? "move"
+          : "grab"
+        : null;
+      if (lineHoverCursor !== nextCursor) {
+        setLineHoverCursor(nextCursor);
+      }
+    } else if (hoveredLineId !== null || lineHoverCursor !== null) {
+      if (activeLineTool !== "NONE" || isDraggingRef.current || lineDrawings.length === 0) {
+        setHoveredLineId(null);
+        setLineHoverCursor(null);
+      }
     }
 
     // Live Weak Magnet / Free Anchor Preview when Angle Draw Mode is active
@@ -3267,6 +3363,13 @@ export const GannCanvas: React.FC<GannCanvasProps> = ({
   };
 
   const handleMouseUp = (e: React.MouseEvent<HTMLDivElement>) => {
+    if (draggingLineRef.current) {
+      const drag = draggingLineRef.current;
+      draggingLineRef.current = null;
+      commitLineDrawingDrag(drag.lineId, drag.beforeLine);
+      return;
+    }
+
     const wasDragging = isDraggingRef.current;
     isDraggingRef.current = false;
 
@@ -3319,9 +3422,16 @@ export const GannCanvas: React.FC<GannCanvasProps> = ({
   };
 
   const handleMouseLeave = () => {
+    if (draggingLineRef.current) {
+      const drag = draggingLineRef.current;
+      draggingLineRef.current = null;
+      commitLineDrawingDrag(drag.lineId, drag.beforeLine);
+    }
     isDraggingRef.current = false;
     setHovered(false);
     setHoveredAngleId(null);
+    setHoveredLineId(null);
+    setLineHoverCursor(null);
     setAngleHoverTooltip(null);
     if (animFrameCrosshairRef.current) cancelAnimationFrame(animFrameCrosshairRef.current);
     animFrameCrosshairRef.current = requestAnimationFrame(renderCrosshair);
@@ -3347,7 +3457,16 @@ export const GannCanvas: React.FC<GannCanvasProps> = ({
         height: "100%",
         overflow: "hidden",
         backgroundColor: DRAFTING_THEME.paperBackground,
-        cursor: isDraggingRef.current ? "grabbing" : angleHoverTooltip ? "pointer" : "crosshair",
+        cursor:
+          draggingLineRef.current
+            ? "grabbing"
+            : isDraggingRef.current
+            ? "grabbing"
+            : lineHoverCursor
+            ? lineHoverCursor
+            : angleHoverTooltip
+            ? "pointer"
+            : "crosshair",
         pointerEvents: "auto",
       }}
     >

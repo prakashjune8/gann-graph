@@ -11,4 +11,6 @@ export type {
   ActiveLineDrawTool,
   IndependentLineDrawing,
   PendingLinePreview,
+  LineHitPart,
+  LineHitResult,
 } from "./LineToolsEngine";
