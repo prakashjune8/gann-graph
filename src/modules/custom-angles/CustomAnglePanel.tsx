@@ -43,6 +43,41 @@ export const CustomAnglePanel: React.FC = () => {
   const [customP, setCustomP] = useState<string>("");
   const [customT, setCustomT] = useState<string>("");
   const rowRefs = useRef<Record<string, HTMLDivElement | null>>({});
+  const panelRef = useRef<HTMLDivElement | null>(null);
+  const [dragPos, setDragPos] = useState<{ x: number; y: number } | null>(null);
+  const [isDragging, setIsDragging] = useState(false);
+  const dragOffsetRef = useRef<{ dx: number; dy: number }>({ dx: 0, dy: 0 });
+
+  // Reset custom drag offset whenever the panel is closed so reopening always docks cleanly below toolbar
+  useEffect(() => {
+    if (!isAnglePanelOpen) {
+      setDragPos(null);
+      setIsDragging(false);
+    }
+  }, [isAnglePanelOpen]);
+
+  // Smooth viewport-clamped dragging from the header bar
+  useEffect(() => {
+    if (!isDragging) return;
+    const handleMove = (e: MouseEvent) => {
+      const toolbarEl = document.getElementById("gann-drafting-toolbar");
+      const minY = toolbarEl ? Math.ceil(toolbarEl.getBoundingClientRect().bottom + 8) : 96;
+      const minX = 90;
+      const panelW = panelRef.current?.offsetWidth ?? 286;
+      const maxX = Math.max(minX, window.innerWidth - panelW - 12);
+      const maxY = Math.max(minY, window.innerHeight - 120);
+      const nextX = Math.min(maxX, Math.max(minX, e.clientX - dragOffsetRef.current.dx));
+      const nextY = Math.min(maxY, Math.max(minY, e.clientY - dragOffsetRef.current.dy));
+      setDragPos({ x: Math.round(nextX), y: Math.round(nextY) });
+    };
+    const handleUp = () => setIsDragging(false);
+    window.addEventListener("mousemove", handleMove);
+    window.addEventListener("mouseup", handleUp);
+    return () => {
+      window.removeEventListener("mousemove", handleMove);
+      window.removeEventListener("mouseup", handleUp);
+    };
+  }, [isDragging]);
 
   // Scroll matching row into view whenever an angle is selected on the canvas
   useEffect(() => {
@@ -145,12 +180,15 @@ export const CustomAnglePanel: React.FC = () => {
 
   return (
     <div
+      ref={panelRef}
       style={{
         position: "fixed",
-        top: "88px",
-        left: "12px",
+        top: dragPos ? `${dragPos.y}px` : "var(--gann-toolbar-bottom, 146px)",
+        left: dragPos ? `${dragPos.x}px` : "var(--gann-toolbar-left, 90px)",
         width: "286px",
-        maxHeight: "calc(100vh - 148px)",
+        maxHeight: dragPos
+          ? `calc(100vh - ${dragPos.y + 44}px)`
+          : "calc(100vh - var(--gann-toolbar-bottom, 146px) - 44px)",
         display: "flex",
         flexDirection: "column",
         backgroundColor: "rgba(247, 246, 240, 0.96)",
@@ -159,12 +197,21 @@ export const CustomAnglePanel: React.FC = () => {
         boxShadow: "0 4px 16px rgba(30, 42, 36, 0.14)",
         fontFamily: "'Courier New', Courier, monospace",
         color: "#2C2C2C",
-        zIndex: 85,
+        zIndex: 115,
         overflow: "hidden",
       }}
     >
-      {/* Header */}
+      {/* Draggable Header (double-click to snap back under toolbar) */}
       <div
+        onMouseDown={(e) => {
+          if ((e.target as HTMLElement).closest("button")) return;
+          const rect = panelRef.current?.getBoundingClientRect();
+          if (!rect) return;
+          dragOffsetRef.current = { dx: e.clientX - rect.left, dy: e.clientY - rect.top };
+          setIsDragging(true);
+        }}
+        onDoubleClick={() => setDragPos(null)}
+        title="Drag to move panel · Double-click to reset position"
         style={{
           display: "flex",
           alignItems: "center",
@@ -172,6 +219,8 @@ export const CustomAnglePanel: React.FC = () => {
           padding: "7px 10px",
           backgroundColor: "rgba(74, 120, 102, 0.12)",
           borderBottom: "1px solid rgba(74, 120, 102, 0.25)",
+          cursor: isDragging ? "grabbing" : "grab",
+          userSelect: "none",
         }}
       >
         <span style={{ fontSize: "11px", fontWeight: "bold", color: "#1E2A24" }}>

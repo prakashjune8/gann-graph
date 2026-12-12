@@ -153,6 +153,37 @@ export const DraftingToolbar: React.FC<DraftingToolbarProps> = ({
     MenuBarController.openPanel(resolved ? "SUTRASCALE" : "NONE");
   };
   const menuContainerRef = useRef<HTMLDivElement | null>(null);
+  const toolbarRef = useRef<HTMLDivElement | null>(null);
+
+  // Dynamically broadcast the toolbar's live bottom/left edge so floating drawers
+  // (like CustomAnglePanel) always dock cleanly below the toolbar and clear of the Y-axis ruler,
+  // even when the toolbar wraps to 2 or 3 rows on narrower screens.
+  useEffect(() => {
+    const syncToolbarMetrics = () => {
+      const el = toolbarRef.current;
+      const root = document.documentElement;
+      const leftPx = showLeftAxis ? 90 : 10;
+      root.style.setProperty("--gann-toolbar-left", `${leftPx}px`);
+      if (el) {
+        const rect = el.getBoundingClientRect();
+        root.style.setProperty("--gann-toolbar-bottom", `${Math.ceil(rect.bottom + 8)}px`);
+      } else {
+        root.style.setProperty("--gann-toolbar-bottom", `${showTopAxis ? 146 : 120}px`);
+      }
+    };
+
+    syncToolbarMetrics();
+    let ro: ResizeObserver | null = null;
+    if (typeof ResizeObserver !== "undefined" && toolbarRef.current) {
+      ro = new ResizeObserver(syncToolbarMetrics);
+      ro.observe(toolbarRef.current);
+    }
+    window.addEventListener("resize", syncToolbarMetrics);
+    return () => {
+      ro?.disconnect();
+      window.removeEventListener("resize", syncToolbarMetrics);
+    };
+  }, [showTopAxis, showLeftAxis]);
 
   // Live Visual Time-Cycle Master Table summary (counts + latest matched date/tag per layer)
   const timeCycleSummary = useMemo(() => {
@@ -244,6 +275,7 @@ export const DraftingToolbar: React.FC<DraftingToolbarProps> = ({
   return (
     <div
       id="gann-drafting-toolbar"
+      ref={toolbarRef}
       style={{
         position: "absolute",
         top: showTopAxis ? 34 : 8,
