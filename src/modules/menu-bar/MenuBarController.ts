@@ -210,6 +210,10 @@ class MenuBarControllerClass {
     }, 2400);
   }
 
+  public showToast(text: string): void {
+    this.showActionToast(text);
+  }
+
   public getActivePanel(): ActiveToolbarPanel {
     return useGridState.getState().activeToolbarPanel;
   }

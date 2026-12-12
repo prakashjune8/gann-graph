@@ -21,3 +21,20 @@ export type {
   MenuBarThemeTokens,
   ToolbarLayoutMetrics,
 } from "./MenuBarUISupport";
+
+export {
+  MenuLabelRegistry,
+  MENU_LABEL_DEFINITIONS,
+  MENU_LABEL_GROUP_TITLES,
+  useMenuLabels,
+} from "./MenuLabelRegistry";
+export type {
+  MenuLabelGroup,
+  MenuLabelDefinition,
+} from "./MenuLabelRegistry";
+
+export {
+  QuickRenameDialog,
+  RenameMenuManagerModal,
+} from "./RenameMenuModal";
+export type { QuickRenameTarget } from "./RenameMenuModal";

@@ -22,7 +22,17 @@ import {
   PERMANENT_CHART_PRESETS,
   OVERLAY_PRICE_MULTIPLIERS,
 } from "../modules/transparent-overlay";
-import { MenuBarController, MenuBarUISupport, useMenuBarLayout, LINE_TOOL_MENU_ITEMS } from "../modules/menu-bar";
+import {
+  MenuBarController,
+  MenuBarUISupport,
+  useMenuBarLayout,
+  LINE_TOOL_MENU_ITEMS,
+  useMenuLabels,
+  QuickRenameDialog,
+  QuickRenameTarget,
+  RenameMenuManagerModal,
+  MenuLabelDefinition,
+} from "../modules/menu-bar";
 
 interface DraftingToolbarProps {
   showGannRay: boolean;
@@ -151,6 +161,25 @@ export const DraftingToolbar: React.FC<DraftingToolbarProps> = ({
   const [isBarCollapsed, setIsBarCollapsed] = useState(false);
   const [isTimeframeOpen, setIsTimeframeOpen] = useState(false);
   const [isMoreMenuOpen, setIsMoreMenuOpen] = useState(false);
+  const [isRenameManagerOpen, setIsRenameManagerOpen] = useState(false);
+  const [quickRenameTarget, setQuickRenameTarget] = useState<QuickRenameTarget | null>(null);
+
+  const { getLabel, getDefaultLabel, hasCustomLabel, customCount: customLabelCount } = useMenuLabels();
+
+  const onRenameContext = (key: string, fallbackDefault?: string, contextTitle?: string) => (
+    e: React.MouseEvent
+  ) => {
+    e.preventDefault();
+    e.stopPropagation();
+    const def = getDefaultLabel(key, fallbackDefault);
+    const cur = getLabel(key, def);
+    setQuickRenameTarget({
+      key,
+      defaultLabel: def,
+      currentLabel: cur,
+      contextTitle: contextTitle || def,
+    });
+  };
 
   const setOpenMenu = (next: DropdownMenuKey | ((prev: DropdownMenuKey) => DropdownMenuKey)) => {
     const resolved = typeof next === "function" ? next(openMenu) : next;
@@ -447,13 +476,14 @@ export const DraftingToolbar: React.FC<DraftingToolbarProps> = ({
               setIsSeedModalOpen(false);
               setOpenMenu((prev) => (prev === "TOOLS" ? "NONE" : "TOOLS"));
             }}
+            onContextMenu={onRenameContext("frontline.TOOLS", "Tools", "Frontline Tools Menu")}
             style={MenuBarUISupport.getFrontlinePillStyle({
               active: openMenu === "TOOLS" || isAnglePanelOpen,
               armed: isAngleDrawMode || activeSeedTool !== "NONE",
             })}
-            title="Tools Shelf: Gann Angles (8*1–1*8), Manual Seeds, Crosshair, SutraScale Verifier & Analysis Tools"
+            title="Tools Shelf: Gann Angles (8*1–1*8), Manual Seeds, Crosshair, SutraScale Verifier & Analysis Tools (Right-click to rename)"
           >
-            🛠 Tools
+            🛠 {getLabel("frontline.TOOLS", "Tools")}
             {customAnglesCount > 0 ? ` (${customAnglesCount})` : ""}
             {isAngleDrawMode ? " ●" : ""} ▾
           </button>
@@ -480,13 +510,19 @@ export const DraftingToolbar: React.FC<DraftingToolbarProps> = ({
             >
               {/* Sub-Shelf (a): Drawing & Anchor Tools */}
               <div style={{ display: "flex", flexDirection: "column", gap: "5px" }}>
-                <div style={{ fontSize: "8.5px", fontWeight: "bold", color: "#2E7D32", letterSpacing: "0.4px", textTransform: "uppercase" }}>
-                  (a) Drawing &amp; Anchor Tools
+                <div
+                  onContextMenu={onRenameContext("tools.sub.DRAWING_ANCHOR", "(a) Drawing & Anchor Tools", "Tools Sub-Shelf (a) Header")}
+                  title="Right-click to rename"
+                  style={{ fontSize: "8.5px", fontWeight: "bold", color: "#2E7D32", letterSpacing: "0.4px", textTransform: "uppercase" }}
+                >
+                  {getLabel("tools.sub.DRAWING_ANCHOR", "(a) Drawing & Anchor Tools")}
                 </div>
                 <button
                   onClick={() => {
                     setAnglePanelOpen(!isAnglePanelOpen);
                   }}
+                  onContextMenu={onRenameContext("tools.GANN_ANGLES", "Gann Angles (8*1 – 1*8)", "Gann Angles Tool")}
+                  title="Right-click to rename"
                   style={{
                     ...buttonStyle,
                     display: "flex",
@@ -500,7 +536,7 @@ export const DraftingToolbar: React.FC<DraftingToolbarProps> = ({
                     fontWeight: "bold",
                   }}
                 >
-                  <span>📐 Gann Angles (8*1 – 1*8)</span>
+                  <span>📐 {getLabel("tools.GANN_ANGLES", "Gann Angles (8*1 – 1*8)")}</span>
                   <span style={{ fontSize: "9.5px", opacity: 0.85 }}>
                     {isAngleDrawMode ? "ARMED" : customAnglesCount > 0 ? `${customAnglesCount} drawn` : isAnglePanelOpen ? "Open" : "Off"}
                   </span>
@@ -508,6 +544,8 @@ export const DraftingToolbar: React.FC<DraftingToolbarProps> = ({
 
                 <button
                   onClick={() => MenuBarController.openPanel("SEEDS")}
+                  onContextMenu={onRenameContext("tools.MANUAL_SEEDS", "Manual Seeds (Time + Price)", "Manual Seeds Tool")}
+                  title="Right-click to rename"
                   style={{
                     ...buttonStyle,
                     display: "flex",
@@ -521,7 +559,7 @@ export const DraftingToolbar: React.FC<DraftingToolbarProps> = ({
                     fontWeight: "bold",
                   }}
                 >
-                  <span>🌱 Manual Seeds (Time + Price)</span>
+                  <span>🌱 {getLabel("tools.MANUAL_SEEDS", "Manual Seeds (Time + Price)")}</span>
                   <span style={{ fontSize: "9.5px", opacity: 0.85 }}>
                     {activeSeedTool !== "NONE" || activeCustomSeedPick
                       ? "Picking..."
@@ -533,6 +571,8 @@ export const DraftingToolbar: React.FC<DraftingToolbarProps> = ({
 
                 <button
                   onClick={() => toggleCrosshair()}
+                  onContextMenu={onRenameContext("tools.CROSSHAIR", "Precision Crosshair", "Precision Crosshair Tool")}
+                  title="Right-click to rename"
                   style={{
                     ...buttonStyle,
                     display: "flex",
@@ -546,7 +586,7 @@ export const DraftingToolbar: React.FC<DraftingToolbarProps> = ({
                     fontWeight: showCrosshair ? "bold" : "normal",
                   }}
                 >
-                  <span>🎯 Precision Crosshair</span>
+                  <span>🎯 {getLabel("tools.CROSSHAIR", "Precision Crosshair")}</span>
                   <span style={{ fontSize: "9.5px" }}>{showCrosshair ? "ON" : "OFF"}</span>
                 </button>
               </div>
@@ -561,11 +601,17 @@ export const DraftingToolbar: React.FC<DraftingToolbarProps> = ({
                   paddingTop: "6px",
                 }}
               >
-                <div style={{ fontSize: "8.5px", fontWeight: "bold", color: "#00695C", letterSpacing: "0.4px", textTransform: "uppercase" }}>
-                  (b) SutraScale
+                <div
+                  onContextMenu={onRenameContext("tools.sub.SUTRASCALE", "(b) SutraScale", "Tools Sub-Shelf (b) Header")}
+                  title="Right-click to rename"
+                  style={{ fontSize: "8.5px", fontWeight: "bold", color: "#00695C", letterSpacing: "0.4px", textTransform: "uppercase" }}
+                >
+                  {getLabel("tools.sub.SUTRASCALE", "(b) SutraScale")}
                 </div>
                 <button
                   onClick={() => MenuBarController.openPanel("SUTRASCALE")}
+                  onContextMenu={onRenameContext("tools.SUTRASCALE_VERIFIER", "SutraScale Verifier", "SutraScale Verifier Tool")}
+                  title="Right-click to rename"
                   style={{
                     ...buttonStyle,
                     display: "flex",
@@ -579,7 +625,7 @@ export const DraftingToolbar: React.FC<DraftingToolbarProps> = ({
                     fontWeight: "bold",
                   }}
                 >
-                  <span>⚡ SutraScale Verifier</span>
+                  <span>⚡ {getLabel("tools.SUTRASCALE_VERIFIER", "SutraScale Verifier")}</span>
                   <span style={{ fontSize: "9.5px" }}>
                     {scaleLockMode === "VIBRATION_LOCKED" ? "LOCKED" : "Open"}
                   </span>
@@ -599,12 +645,17 @@ export const DraftingToolbar: React.FC<DraftingToolbarProps> = ({
                   paddingTop: "6px",
                 }}
               >
-                <div style={{ fontSize: "8.5px", fontWeight: "bold", color: "#37474F", letterSpacing: "0.4px", textTransform: "uppercase" }}>
-                  (c) Analysis Tools
+                <div
+                  onContextMenu={onRenameContext("tools.sub.ANALYSIS", "(c) Analysis Tools", "Tools Sub-Shelf (c) Header")}
+                  title="Right-click to rename"
+                  style={{ fontSize: "8.5px", fontWeight: "bold", color: "#37474F", letterSpacing: "0.4px", textTransform: "uppercase" }}
+                >
+                  {getLabel("tools.sub.ANALYSIS", "(c) Analysis Tools")}
                 </div>
                 {actionModuleTools.length > 0 ? (
                   actionModuleTools.map((tool) => {
                     const isActive = tool.isActive ? tool.isActive(GridBridge) : false;
+                    const toolKey = `tools.module.${tool.id}`;
                     return (
                       <button
                         key={`${tool.moduleId}-${tool.id}`}
@@ -612,6 +663,7 @@ export const DraftingToolbar: React.FC<DraftingToolbarProps> = ({
                           tool.onClick(GridBridge);
                           MenuBarController.closeAll();
                         }}
+                        onContextMenu={onRenameContext(toolKey, tool.label, `Analysis Tool: ${tool.label}`)}
                         style={{
                           ...buttonStyle,
                           display: "flex",
@@ -624,11 +676,11 @@ export const DraftingToolbar: React.FC<DraftingToolbarProps> = ({
                           color: isActive ? "#1B5E20" : "#2C3E35",
                           fontWeight: isActive ? "bold" : "normal",
                         }}
-                        title={tool.title || tool.label}
+                        title={`${tool.title || tool.label} (Right-click to rename)`}
                       >
                         <span>
                           {tool.icon && <span style={{ marginRight: 5 }}>{tool.icon}</span>}
-                          {tool.label}
+                          {getLabel(toolKey, tool.label)}
                         </span>
                         <span style={{ fontSize: "9px", opacity: 0.7 }}>Run</span>
                       </button>
@@ -651,16 +703,17 @@ export const DraftingToolbar: React.FC<DraftingToolbarProps> = ({
               setIsSeedModalOpen(false);
               MenuBarController.toggleFrontline("LINES");
             }}
+            onContextMenu={onRenameContext("frontline.LINES", "Lines", "Frontline Lines Menu")}
             style={MenuBarUISupport.getFrontlinePillStyle({
               active: openMenu === "LINES" || lineDrawings.length > 0,
               armed: activeLineTool !== "NONE",
               accentColor: "#0F766E",
               activeBg: "#CCFBF1",
             })}
-            title="Independent Line Tools: Standard Trendline, Horizontal Line & Vertical Line (Quadrant I)"
+            title="Independent Line Tools: Standard Trendline, Horizontal Line & Vertical Line (Right-click to rename)"
           >
             <span>╱</span>
-            {!barLayout.isCompactViewport && <span>Lines</span>}
+            {!barLayout.isCompactViewport && <span>{getLabel("frontline.LINES", "Lines")}</span>}
             {lineDrawings.length > 0 && (
               <span style={MenuBarUISupport.getBadgeStyle("#0F766E", "#FFFFFF")}>
                 {lineDrawings.length}
@@ -690,6 +743,8 @@ export const DraftingToolbar: React.FC<DraftingToolbarProps> = ({
               }}
             >
               <div
+                onContextMenu={onRenameContext("lines.HEADER", "LINE TOOLS", "Lines Shelf Header")}
+                title="Right-click to rename"
                 style={{
                   fontSize: "9px",
                   fontWeight: "bold",
@@ -701,7 +756,7 @@ export const DraftingToolbar: React.FC<DraftingToolbarProps> = ({
                   alignItems: "center",
                 }}
               >
-                <span>LINE TOOLS</span>
+                <span>{getLabel("lines.HEADER", "LINE TOOLS")}</span>
                 <span style={{ fontSize: "8.5px", fontWeight: "normal", color: "#546E7A" }}>
                   {activeLineTool !== "NONE"
                     ? "ARMED"
@@ -713,11 +768,13 @@ export const DraftingToolbar: React.FC<DraftingToolbarProps> = ({
 
               {LINE_TOOL_MENU_ITEMS.map((lt) => {
                 const isArmed = activeLineTool === lt.id;
+                const ltKey = `lines.${lt.id}`;
                 return (
                   <button
                     key={`menu-${lt.id}`}
                     onClick={() => MenuBarController.toggleLineTool(lt.id)}
-                    title={lt.desc}
+                    onContextMenu={onRenameContext(ltKey, lt.label, `Line Tool: ${lt.label}`)}
+                    title={`${lt.desc} (Right-click to rename)`}
                     style={{
                       ...buttonStyle,
                       display: "flex",
@@ -736,7 +793,7 @@ export const DraftingToolbar: React.FC<DraftingToolbarProps> = ({
                       <span style={{ marginRight: "6px", fontWeight: "bold", color: lt.color }}>
                         {lt.icon}
                       </span>
-                      {lt.label}
+                      {getLabel(ltKey, lt.label)}
                     </span>
                     <span style={{ fontSize: "9px", opacity: isArmed ? 1 : 0.72 }}>
                       {isArmed ? "● ARMED" : "Draw"}
@@ -858,16 +915,17 @@ export const DraftingToolbar: React.FC<DraftingToolbarProps> = ({
             setOpenMenu("NONE");
             setIsSeedModalOpen((prev) => !prev);
           }}
+          onContextMenu={onRenameContext("frontline.SEEDS", "Seeds", "Frontline Seeds Menu")}
           style={MenuBarUISupport.getFrontlinePillStyle({
             active: isSeedModalOpen || lockedSeedCount > 0,
             armed: activeSeedTool !== "NONE" || Boolean(activeCustomSeedPick),
             accentColor: "#1B5E20",
             activeBg: "#E8F5E9",
           })}
-          title="Manual Seeds (Primary Lowest/Highest + Custom Higher High / Lower Low / Custom Seeds)"
+          title="Manual Seeds (Primary Lowest/Highest + Custom Seeds) (Right-click to rename)"
         >
           <span>📍</span>
-          {!barLayout.isCompactViewport && <span>Seeds</span>}
+          {!barLayout.isCompactViewport && <span>{getLabel("frontline.SEEDS", "Seeds")}</span>}
           {lockedSeedCount > 0 && (
             <span style={MenuBarUISupport.getBadgeStyle("#1B5E20", "#FFFFFF")}>
               {lockedSeedCount}
@@ -923,13 +981,14 @@ export const DraftingToolbar: React.FC<DraftingToolbarProps> = ({
               setIsSeedModalOpen(false);
               setOpenMenu((prev) => (prev === "OVERLAYS" ? "NONE" : "OVERLAYS"));
             }}
+            onContextMenu={onRenameContext("frontline.OVERLAYS", "Overlays", "Frontline Overlays Menu")}
             style={MenuBarUISupport.getFrontlinePillStyle({
               active: openMenu === "OVERLAYS" || activeOverlayCount > 0,
             })}
-            title="Overlays Shelf: Chart Mode, Patterns, Volume, 1x1 Ray, Genesis Nodes, 3-Day Swings, Octave Levels & Axis Rulers"
+            title="Overlays Shelf: Chart Mode, Patterns, Volume, 1x1 Ray, Genesis Nodes, 3-Day Swings, Octave Levels & Axis Rulers (Right-click to rename)"
           >
             <span>🗂</span>
-            {!barLayout.isCompactViewport && <span>Overlays</span>}
+            {!barLayout.isCompactViewport && <span>{getLabel("frontline.OVERLAYS", "Overlays")}</span>}
             {activeOverlayCount > 0 && (
               <span style={MenuBarUISupport.getBadgeStyle("#1B5E20", "#FFFFFF")}>
                 {activeOverlayCount}
@@ -961,6 +1020,8 @@ export const DraftingToolbar: React.FC<DraftingToolbarProps> = ({
             >
               {/* Sub-group A: Chart Display Style */}
               <div
+                onContextMenu={onRenameContext("overlays.sec.CHART_MODE", "CHART DISPLAY MODE", "Chart Display Mode Header")}
+                title="Right-click to rename"
                 style={{
                   fontSize: "9.5px",
                   fontWeight: "bold",
@@ -969,7 +1030,7 @@ export const DraftingToolbar: React.FC<DraftingToolbarProps> = ({
                   paddingBottom: "3px",
                 }}
               >
-                CHART DISPLAY MODE
+                {getLabel("overlays.sec.CHART_MODE", "CHART DISPLAY MODE")}
               </div>
               <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: "4px" }}>
                 {modes.map((m) => {
@@ -998,6 +1059,8 @@ export const DraftingToolbar: React.FC<DraftingToolbarProps> = ({
 
               {/* Sub-group B: Visual Price & Gann Overlays */}
               <div
+                onContextMenu={onRenameContext("overlays.sec.GANN_OVERLAYS", "GANN & CHART OVERLAYS", "Gann & Chart Overlays Header")}
+                title="Right-click to rename"
                 style={{
                   fontSize: "9.5px",
                   fontWeight: "bold",
@@ -1007,11 +1070,13 @@ export const DraftingToolbar: React.FC<DraftingToolbarProps> = ({
                   marginTop: "2px",
                 }}
               >
-                GANN & CHART OVERLAYS
+                {getLabel("overlays.sec.GANN_OVERLAYS", "GANN & CHART OVERLAYS")}
               </div>
 
               <button
                 onClick={() => setShowPatterns(!showPatterns)}
+                onContextMenu={onRenameContext("overlays.PATTERNS", "Candlestick Patterns", "Candlestick Patterns Toggle")}
+                title="Right-click to rename"
                 style={{
                   ...buttonStyle,
                   width: "100%",
@@ -1023,12 +1088,14 @@ export const DraftingToolbar: React.FC<DraftingToolbarProps> = ({
                   fontWeight: showPatterns ? "bold" : "normal",
                 }}
               >
-                <span>🕯️ Candlestick Patterns</span>
+                <span>🕯️ {getLabel("overlays.PATTERNS", "Candlestick Patterns")}</span>
                 <span>{showPatterns ? "✓ ON" : "OFF"}</span>
               </button>
 
               <button
                 onClick={() => setShowVolumeBars(!showVolumeBars)}
+                onContextMenu={onRenameContext("overlays.VOLUME", "Volume Histogram", "Volume Histogram Toggle")}
+                title="Right-click to rename"
                 style={{
                   ...buttonStyle,
                   width: "100%",
@@ -1040,12 +1107,14 @@ export const DraftingToolbar: React.FC<DraftingToolbarProps> = ({
                   fontWeight: showVolumeBars ? "bold" : "normal",
                 }}
               >
-                <span>📊 Volume Histogram</span>
+                <span>📊 {getLabel("overlays.VOLUME", "Volume Histogram")}</span>
                 <span>{showVolumeBars ? "✓ ON" : "OFF"}</span>
               </button>
 
               <button
                 onClick={() => setShowGannRay(!showGannRay)}
+                onContextMenu={onRenameContext("overlays.GANN_RAY", "Origin 1×1 (45°) Ray", "Origin 1x1 Ray Toggle")}
+                title="Right-click to rename"
                 style={{
                   ...buttonStyle,
                   width: "100%",
@@ -1057,17 +1126,19 @@ export const DraftingToolbar: React.FC<DraftingToolbarProps> = ({
                   fontWeight: showGannRay ? "bold" : "normal",
                 }}
               >
-                <span>📏 Origin 1×1 (45°) Ray</span>
+                <span>📏 {getLabel("overlays.GANN_RAY", "Origin 1×1 (45°) Ray")}</span>
                 <span>{showGannRay ? "✓ ON" : "OFF"}</span>
               </button>
 
               {/* Modular Gann Visual Overlays (Genesis Nodes, 3-Day Swings, Octave Levels) */}
               {overlayModuleTools.map((tool) => {
                 const isActive = tool.isActive ? tool.isActive(GridBridge) : false;
+                const ovKey = `overlays.module.${tool.id}`;
                 return (
                   <button
                     key={`${tool.moduleId}-${tool.id}`}
                     onClick={() => tool.onClick(GridBridge)}
+                    onContextMenu={onRenameContext(ovKey, tool.label, `Overlay: ${tool.label}`)}
                     style={{
                       ...buttonStyle,
                       width: "100%",
@@ -1078,11 +1149,11 @@ export const DraftingToolbar: React.FC<DraftingToolbarProps> = ({
                       color: isActive ? "#1B5E20" : "#555",
                       fontWeight: isActive ? "bold" : "normal",
                     }}
-                    title={tool.title || tool.label}
+                    title={`${tool.title || tool.label} (Right-click to rename)`}
                   >
                     <span>
                       {tool.icon && <span style={{ marginRight: 5 }}>{tool.icon}</span>}
-                      {tool.label}
+                      {getLabel(ovKey, tool.label)}
                     </span>
                     <span>{isActive ? "✓ ON" : "OFF"}</span>
                   </button>
@@ -1121,6 +1192,8 @@ export const DraftingToolbar: React.FC<DraftingToolbarProps> = ({
 
               {/* Sub-group C: Four-Sided Axis Rulers */}
               <div
+                onContextMenu={onRenameContext("overlays.sec.AXIS_RULERS", "AXIS RULERS", "Axis Rulers Header")}
+                title="Right-click to rename"
                 style={{
                   fontSize: "9.5px",
                   fontWeight: "bold",
@@ -1130,7 +1203,7 @@ export const DraftingToolbar: React.FC<DraftingToolbarProps> = ({
                   marginTop: "2px",
                 }}
               >
-                AXIS RULERS
+                {getLabel("overlays.sec.AXIS_RULERS", "AXIS RULERS")}
               </div>
               <div style={{ display: "grid", gridTemplateColumns: "repeat(4, 1fr)", gap: "4px" }}>
                 <button
@@ -1223,15 +1296,16 @@ export const DraftingToolbar: React.FC<DraftingToolbarProps> = ({
               setIsSeedModalOpen(false);
               setOpenMenu((prev) => (prev === "SHEETS" ? "NONE" : "SHEETS"));
             }}
+            onContextMenu={onRenameContext("frontline.SHEETS", "Sheet", "Frontline Transparent Sheet Menu")}
             style={MenuBarUISupport.getFrontlinePillStyle({
               active: openMenu === "SHEETS" || transparentOverlay.enabled || master360Circle.enabled,
               accentColor: "#0F766E",
               activeBg: "#CCFBF1",
             })}
-            title="Transparent Sheet Overlay: General (Sq 52/90/144/Circle 360), Permanent Charts (8–19), Master 360° Circle Chart, Tiling & Opacity"
+            title="Transparent Sheet Overlay: General (Sq 52/90/144/Circle 360), Permanent Charts (8–19), Master 360° Circle Chart (Right-click to rename)"
           >
             <span>🪟</span>
-            {!barLayout.isCompactViewport && <span>Sheet</span>}
+            {!barLayout.isCompactViewport && <span>{getLabel("frontline.SHEETS", "Sheet")}</span>}
             {(transparentOverlay.enabled || master360Circle.enabled) && (
               <span style={MenuBarUISupport.getBadgeStyle("#0F766E", "#FFFFFF")}>ON</span>
             )}
@@ -1258,6 +1332,8 @@ export const DraftingToolbar: React.FC<DraftingToolbarProps> = ({
               }}
             >
               <div
+                onContextMenu={onRenameContext("sheets.sec.GENERAL", "GENERAL OVERLAY SHEETS", "General Overlay Sheets Header")}
+                title="Right-click to rename"
                 style={{
                   fontSize: "9.5px",
                   fontWeight: "bold",
@@ -1269,7 +1345,7 @@ export const DraftingToolbar: React.FC<DraftingToolbarProps> = ({
                   alignItems: "center",
                 }}
               >
-                <span>GENERAL OVERLAY SHEETS</span>
+                <span>{getLabel("sheets.sec.GENERAL", "GENERAL OVERLAY SHEETS")}</span>
                 <span style={{ fontSize: "8.5px", fontWeight: "normal", color: "#546E7A" }}>
                   {transparentOverlay.enabled
                     ? transparentOverlay.mode === "PERMANENT"
@@ -1281,6 +1357,7 @@ export const DraftingToolbar: React.FC<DraftingToolbarProps> = ({
 
               {(["SQ52", "SQ90", "SQ144", "CIRCLE360"] as GeneralSheetType[]).map((st) => {
                 const spec = GENERAL_SHEET_SPECS[st];
+                const stKey = `sheets.${st}`;
                 const isActive =
                   transparentOverlay.enabled &&
                   transparentOverlay.mode === "GENERAL" &&
@@ -1299,7 +1376,8 @@ export const DraftingToolbar: React.FC<DraftingToolbarProps> = ({
                         });
                       }
                     }}
-                    title={spec.desc}
+                    onContextMenu={onRenameContext(stKey, spec.label, `Overlay Sheet: ${spec.label}`)}
+                    title={`${spec.desc} (Right-click to rename)`}
                     style={{
                       ...buttonStyle,
                       display: "flex",
@@ -1314,7 +1392,7 @@ export const DraftingToolbar: React.FC<DraftingToolbarProps> = ({
                       fontWeight: isActive ? "bold" : "normal",
                     }}
                   >
-                    <span>{spec.label}</span>
+                    <span>{getLabel(stKey, spec.label)}</span>
                     <span style={{ fontSize: "9px", opacity: isActive ? 1 : 0.72 }}>
                       {isActive ? "✓ ON" : st === "CIRCLE360" ? "360°" : `${spec.units}×${spec.units}`}
                     </span>
@@ -1324,6 +1402,8 @@ export const DraftingToolbar: React.FC<DraftingToolbarProps> = ({
 
               {/* PERMANENT CHART (N×N): 8, 9, 10, 12, 16, 19 (361), Custom */}
               <div
+                onContextMenu={onRenameContext("sheets.sec.PERMANENT", "PERMANENT CHART (N×N)", "Permanent Chart Header")}
+                title="Right-click to rename"
                 style={{
                   fontSize: "9.5px",
                   fontWeight: "bold",
@@ -1336,7 +1416,7 @@ export const DraftingToolbar: React.FC<DraftingToolbarProps> = ({
                   alignItems: "center",
                 }}
               >
-                <span>PERMANENT CHART (N×N)</span>
+                <span>{getLabel("sheets.sec.PERMANENT", "PERMANENT CHART (N×N)")}</span>
                 <span style={{ fontSize: "8.5px", fontWeight: "normal", color: "#546E7A" }}>
                   {transparentOverlay.enabled && transparentOverlay.mode === "PERMANENT"
                     ? `${transparentOverlay.permanentSize}² = ${transparentOverlay.permanentSize * transparentOverlay.permanentSize}`
@@ -1851,6 +1931,8 @@ export const DraftingToolbar: React.FC<DraftingToolbarProps> = ({
                 }}
               >
                 <div
+                  onContextMenu={onRenameContext("sheets.sec.MASTER360", "MASTER 360° CIRCLE CHART", "Master 360 Circle Header")}
+                  title="Right-click to rename"
                   style={{
                     fontSize: "9.5px",
                     fontWeight: "bold",
@@ -1862,7 +1944,7 @@ export const DraftingToolbar: React.FC<DraftingToolbarProps> = ({
                     alignItems: "center",
                   }}
                 >
-                  <span>MASTER 360° CIRCLE CHART</span>
+                  <span>{getLabel("sheets.sec.MASTER360", "MASTER 360° CIRCLE CHART")}</span>
                   <span style={{ fontSize: "8.5px", fontWeight: "normal", color: "#546E7A" }}>
                     {master360Circle.enabled
                       ? `${master360Circle.scaleFactor ?? 1}× • ${master360Circle.timeRepeat ?? 1}×${master360Circle.priceRepeat ?? 1}`
@@ -1872,7 +1954,8 @@ export const DraftingToolbar: React.FC<DraftingToolbarProps> = ({
 
                 <button
                   onClick={() => toggleMaster360Circle()}
-                  title="W.D. Gann Master 360° Circle Chart (Square of 12, 12-column continuous 360° cycles, 90° quarter blocks, 1/3 & 2/3 divisions, and 45° X-crosses) attached to Quadrant I and ₹/sq scale."
+                  onContextMenu={onRenameContext("sheets.MASTER360", "Master Chart 360 Circle", "Master Chart 360 Circle Toggle")}
+                  title="W.D. Gann Master 360° Circle Chart attached to Quadrant I and ₹/sq scale. (Right-click to rename)"
                   style={{
                     ...buttonStyle,
                     display: "flex",
@@ -1887,7 +1970,7 @@ export const DraftingToolbar: React.FC<DraftingToolbarProps> = ({
                     fontWeight: master360Circle.enabled ? "bold" : "normal",
                   }}
                 >
-                  <span>Master Chart 360 Circle</span>
+                  <span>{getLabel("sheets.MASTER360", "Master Chart 360 Circle")}</span>
                   <span style={{ fontSize: "9px", opacity: master360Circle.enabled ? 1 : 0.72 }}>
                     {master360Circle.enabled ? "✓ ON" : "360°"}
                   </span>
@@ -2221,15 +2304,16 @@ export const DraftingToolbar: React.FC<DraftingToolbarProps> = ({
               setIsSeedModalOpen(false);
               setOpenMenu((prev) => (prev === "TIME_CYCLES" ? "NONE" : "TIME_CYCLES"));
             }}
+            onContextMenu={onRenameContext("frontline.TIME_CYCLES", "Cycles", "Frontline Time Cycles Menu")}
             style={MenuBarUISupport.getFrontlinePillStyle({
               active: openMenu === "TIME_CYCLES" || activeTimeCyclesCount > 0,
               accentColor: "#6D28D9",
               activeBg: "#F3E8FF",
             })}
-            title="Time Period & Seasonal Cycles: X-Axis Time Mode, Solar/Seasonal, Short-Term Day-Range Shading & Custom Dates"
+            title="Time Period & Seasonal Cycles: X-Axis Time Mode, Solar/Seasonal, Short-Term Day-Range Shading & Custom Dates (Right-click to rename)"
           >
             <span>🗓</span>
-            {!barLayout.isCompactViewport && <span>Cycles</span>}
+            {!barLayout.isCompactViewport && <span>{getLabel("frontline.TIME_CYCLES", "Cycles")}</span>}
             {activeTimeCyclesCount > 0 && (
               <span style={MenuBarUISupport.getBadgeStyle("#6D28D9", "#FFFFFF")}>
                 {activeTimeCyclesCount}
@@ -2261,6 +2345,8 @@ export const DraftingToolbar: React.FC<DraftingToolbarProps> = ({
             >
               {/* Sub-group D: Dual X-Axis Time Display Mode */}
               <div
+                onContextMenu={onRenameContext("cycles.sec.XAXIS_MODE", "X-AXIS TIME DISPLAY", "X-Axis Time Display Header")}
+                title="Right-click to rename"
                 style={{
                   fontSize: "9.5px",
                   fontWeight: "bold",
@@ -2270,7 +2356,7 @@ export const DraftingToolbar: React.FC<DraftingToolbarProps> = ({
                   marginTop: "3px",
                 }}
               >
-                X-AXIS TIME DISPLAY
+                {getLabel("cycles.sec.XAXIS_MODE", "X-AXIS TIME DISPLAY")}
               </div>
               <div style={{ display: "grid", gridTemplateColumns: "repeat(3, 1fr)", gap: "4px" }}>
                 {(
@@ -2379,6 +2465,8 @@ export const DraftingToolbar: React.FC<DraftingToolbarProps> = ({
                 }}
               >
                 <div
+                  onContextMenu={onRenameContext("cycles.sec.SHORT_TERM", "SHORT-TERM DAY-RANGE SHADING", "Short-Term Shading Header")}
+                  title="Right-click to rename"
                   style={{
                     display: "flex",
                     justifyContent: "space-between",
@@ -2388,7 +2476,7 @@ export const DraftingToolbar: React.FC<DraftingToolbarProps> = ({
                     color: "#B45309",
                   }}
                 >
-                  <span>SHORT-TERM DAY-RANGE SHADING</span>
+                  <span>{getLabel("cycles.sec.SHORT_TERM", "SHORT-TERM DAY-RANGE SHADING")}</span>
                   <span style={{ fontWeight: "normal", opacity: 0.85 }}>Dashed Band</span>
                 </div>
                 <div style={{ display: "flex", flexWrap: "wrap", gap: "4px" }}>
@@ -2431,6 +2519,8 @@ export const DraftingToolbar: React.FC<DraftingToolbarProps> = ({
                 }}
               >
                 <div
+                  onContextMenu={onRenameContext("cycles.sec.CUSTOM_DATES", "CUSTOM PINNED DATES", "Custom Pinned Dates Header")}
+                  title="Right-click to rename"
                   style={{
                     display: "flex",
                     justifyContent: "space-between",
@@ -2440,7 +2530,7 @@ export const DraftingToolbar: React.FC<DraftingToolbarProps> = ({
                     color: "#BE185D",
                   }}
                 >
-                  <span>CUSTOM PINNED DATES ({customPinnedDates.length})</span>
+                  <span>{getLabel("cycles.sec.CUSTOM_DATES", "CUSTOM PINNED DATES")} ({customPinnedDates.length})</span>
                   {customPinnedDates.length > 0 && (
                     <button
                       onClick={() => clearCustomPinnedDates()}
@@ -2728,6 +2818,7 @@ export const DraftingToolbar: React.FC<DraftingToolbarProps> = ({
               setIsSeedModalOpen(false);
               setOpenMenu((prev) => (prev === "SCALING" ? "NONE" : "SCALING"));
             }}
+            onContextMenu={onRenameContext("frontline.SCALING", "Scale", "Frontline Scaling Menu")}
             style={MenuBarUISupport.getFrontlinePillStyle({
               active: openMenu === "SCALING" || customScaleLocked || scaleLockMode === "VIBRATION_LOCKED",
               accentColor:
@@ -2743,9 +2834,12 @@ export const DraftingToolbar: React.FC<DraftingToolbarProps> = ({
                   ? "#FEF3C7"
                   : "#E8F5E9",
             })}
-            title="Scaling Menu: Custom ₹/sq Lock, Gann Harmonic Presets, Auto-Fit Y, Zoom (+/-/1:1) & Origin Reset"
+            title="Scaling Menu: Custom ₹/sq Lock, Gann Harmonic Presets, Auto-Fit Y, Zoom (+/-/1:1) & Origin Reset (Right-click to rename)"
           >
             <span>⚖️</span>
+            {hasCustomLabel("frontline.SCALING") && !barLayout.isCompactViewport && (
+              <span>{getLabel("frontline.SCALING", "Scale")}</span>
+            )}
             <span>₹{pricePerUnit ? Number(pricePerUnit.toFixed(2)) : 25}</span>
             {customScaleLocked && <span style={{ fontSize: "9px" }}>🔒</span>}
           </button>
@@ -2774,6 +2868,8 @@ export const DraftingToolbar: React.FC<DraftingToolbarProps> = ({
             >
               {/* Status Header */}
               <div
+                onContextMenu={onRenameContext("scaling.sec.HARMONIC", "GANN HARMONIC SCALES (₹ / 1/8\" SQ)", "Harmonic Scales Header")}
+                title="Right-click to rename"
                 style={{
                   display: "flex",
                   alignItems: "center",
@@ -2785,7 +2881,7 @@ export const DraftingToolbar: React.FC<DraftingToolbarProps> = ({
                   paddingBottom: "5px",
                 }}
               >
-                <span>GANN HARMONIC SCALES (₹ / 1/8" SQ)</span>
+                <span>{getLabel("scaling.sec.HARMONIC", "GANN HARMONIC SCALES (₹ / 1/8\" SQ)")}</span>
                 <span
                   style={{
                     fontSize: "8.5px",
@@ -2998,12 +3094,18 @@ export const DraftingToolbar: React.FC<DraftingToolbarProps> = ({
                   gap: "6px",
                 }}
               >
-                <div style={{ fontSize: "9px", fontWeight: "bold", color: "#4A7866" }}>
-                  AUTO-FIT & DISPLAY
+                <div
+                  onContextMenu={onRenameContext("scaling.sec.AUTOFIT", "AUTO-FIT & DISPLAY", "Auto-Fit & Display Header")}
+                  title="Right-click to rename"
+                  style={{ fontSize: "9px", fontWeight: "bold", color: "#4A7866" }}
+                >
+                  {getLabel("scaling.sec.AUTOFIT", "AUTO-FIT & DISPLAY")}
                 </div>
 
                 <button
                   onClick={toggleAutoFitY}
+                  onContextMenu={onRenameContext("scaling.AUTO_FIT_Y", "Auto-Fit Y (Centered)", "Auto-Fit Y Toggle")}
+                  title="Right-click to rename"
                   style={{
                     ...buttonStyle,
                     width: "100%",
@@ -3015,7 +3117,7 @@ export const DraftingToolbar: React.FC<DraftingToolbarProps> = ({
                     fontWeight: autoFitY ? "bold" : "normal",
                   }}
                 >
-                  <span>✓ Auto-Fit Y (Centered)</span>
+                  <span>✓ {getLabel("scaling.AUTO_FIT_Y", "Auto-Fit Y (Centered)")}</span>
                   <span>{autoFitY ? "ON" : "OFF"}</span>
                 </button>
 
@@ -3024,6 +3126,8 @@ export const DraftingToolbar: React.FC<DraftingToolbarProps> = ({
                     fitViewportToActiveCandles();
                     setOpenMenu("NONE");
                   }}
+                  onContextMenu={onRenameContext("scaling.CENTER_NOW", "Center Visible Candles Now", "Center Visible Candles Button")}
+                  title="Right-click to rename"
                   style={{
                     ...buttonStyle,
                     width: "100%",
@@ -3034,7 +3138,7 @@ export const DraftingToolbar: React.FC<DraftingToolbarProps> = ({
                     color: "#1E2A24",
                   }}
                 >
-                  <span>🎯 Center Visible Candles Now</span>
+                  <span>🎯 {getLabel("scaling.CENTER_NOW", "Center Visible Candles Now")}</span>
                   <span style={{ fontSize: "9px", opacity: 0.7 }}>Fit</span>
                 </button>
 
@@ -3068,8 +3172,12 @@ export const DraftingToolbar: React.FC<DraftingToolbarProps> = ({
                   gap: "5px",
                 }}
               >
-                <div style={{ fontSize: "9px", fontWeight: "bold", color: "#4A7866" }}>
-                  ISOTROPIC ZOOM & ORIGIN
+                <div
+                  onContextMenu={onRenameContext("scaling.sec.ZOOM", "ISOTROPIC ZOOM & ORIGIN", "Isotropic Zoom Header")}
+                  title="Right-click to rename"
+                  style={{ fontSize: "9px", fontWeight: "bold", color: "#4A7866" }}
+                >
+                  {getLabel("scaling.sec.ZOOM", "ISOTROPIC ZOOM & ORIGIN")}
                 </div>
                 <div style={{ display: "grid", gridTemplateColumns: "repeat(4, 1fr)", gap: "4px" }}>
                   <button
@@ -3138,8 +3246,12 @@ export const DraftingToolbar: React.FC<DraftingToolbarProps> = ({
                 paddingBottom: "6px",
               }}
             >
-              <strong style={{ fontSize: "12px", color: "#1B5E20" }}>
-                🌱 MANUAL SEEDS (TIME + PRICE)
+              <strong
+                onContextMenu={onRenameContext("seeds.HEADER", "MANUAL SEEDS (TIME + PRICE)", "Seeds Modal Header")}
+                title="Right-click to rename"
+                style={{ fontSize: "12px", color: "#1B5E20" }}
+              >
+                🌱 {getLabel("seeds.HEADER", "MANUAL SEEDS (TIME + PRICE)")}
               </strong>
               <button
                 onClick={() => setIsSeedModalOpen(false)}
@@ -3174,8 +3286,12 @@ export const DraftingToolbar: React.FC<DraftingToolbarProps> = ({
                   marginBottom: "4px",
                 }}
               >
-                <span style={{ fontWeight: "bold", fontSize: "11px", color: "#B78103" }}>
-                  ★ LOWEST SEED (BULL ANCHOR)
+                <span
+                  onContextMenu={onRenameContext("seeds.LOWEST", "LOWEST SEED (BULL ANCHOR)", "Lowest Seed Header")}
+                  title="Right-click to rename"
+                  style={{ fontWeight: "bold", fontSize: "11px", color: "#B78103" }}
+                >
+                  ★ {getLabel("seeds.LOWEST", "LOWEST SEED (BULL ANCHOR)")}
                 </span>
                 {lowestSeed && (
                   <button
@@ -3307,8 +3423,12 @@ export const DraftingToolbar: React.FC<DraftingToolbarProps> = ({
                   marginBottom: "4px",
                 }}
               >
-                <span style={{ fontWeight: "bold", fontSize: "11px", color: "#00838F" }}>
-                  ★ HIGHEST SEED (BEAR ANCHOR)
+                <span
+                  onContextMenu={onRenameContext("seeds.HIGHEST", "HIGHEST SEED (BEAR ANCHOR)", "Highest Seed Header")}
+                  title="Right-click to rename"
+                  style={{ fontWeight: "bold", fontSize: "11px", color: "#00838F" }}
+                >
+                  ★ {getLabel("seeds.HIGHEST", "HIGHEST SEED (BEAR ANCHOR)")}
                 </span>
                 {highestSeed && (
                   <button
@@ -3819,6 +3939,32 @@ export const DraftingToolbar: React.FC<DraftingToolbarProps> = ({
               Workspace &amp; Vault
             </div>
 
+            <button
+              onClick={() => {
+                setIsMoreMenuOpen(false);
+                closeAllToolbarPanels();
+                setIsRenameManagerOpen(true);
+              }}
+              style={{
+                ...buttonStyle,
+                display: "flex",
+                alignItems: "center",
+                justifyContent: "space-between",
+                width: "100%",
+                padding: "6px 8px",
+                backgroundColor: "#ECFDF5",
+                borderColor: "#047857",
+                color: "#047857",
+                fontWeight: "bold",
+              }}
+              title="Rename frontline menu buttons and any shelf component (asks for confirmation before saving)"
+            >
+              <span>✏️ Rename Menus &amp; Items</span>
+              <span style={{ fontSize: "9px", opacity: 0.8 }}>
+                {customLabelCount > 0 ? `${customLabelCount} custom` : "Edit"}
+              </span>
+            </button>
+
             {onOpenVaultBackup && (
               <button
                 onClick={() => {
@@ -3958,6 +4104,38 @@ export const DraftingToolbar: React.FC<DraftingToolbarProps> = ({
         isOpen={isSutraScaleModalOpen}
         onClose={() => setIsSutraScaleModalOpen(false)}
         onOpenSeedModal={() => setIsSeedModalOpen(true)}
+      />
+
+      {/* Quick Rename Dialog (Right-Click any frontline menu or shelf component) */}
+      <QuickRenameDialog
+        target={quickRenameTarget}
+        onClose={() => setQuickRenameTarget(null)}
+        onConfirmed={(msg) => MenuBarController.showToast(msg)}
+      />
+
+      {/* Full Rename Menus & Components Manager Modal */}
+      <RenameMenuManagerModal
+        isOpen={isRenameManagerOpen}
+        onClose={() => setIsRenameManagerOpen(false)}
+        extraItems={[
+          ...actionModuleTools.map(
+            (t): MenuLabelDefinition => ({
+              key: `tools.module.${t.id}`,
+              group: "TOOLS",
+              defaultLabel: t.label,
+              description: `Analysis Tool (${t.moduleId})`,
+            })
+          ),
+          ...overlayModuleTools.map(
+            (t): MenuLabelDefinition => ({
+              key: `overlays.module.${t.id}`,
+              group: "OVERLAYS",
+              defaultLabel: t.label,
+              description: `Overlay Plugin (${t.moduleId})`,
+            })
+          ),
+        ]}
+        onConfirmed={(msg) => MenuBarController.showToast(msg)}
       />
     </div>
 

@@ -1,0 +1,230 @@
+import { useEffect, useState } from "react";
+
+export type MenuLabelGroup =
+  | "FRONTLINE"
+  | "TOOLS"
+  | "LINES"
+  | "SEEDS"
+  | "OVERLAYS"
+  | "SHEETS"
+  | "TIME_CYCLES"
+  | "SCALING";
+
+export interface MenuLabelDefinition {
+  key: string;
+  group: MenuLabelGroup;
+  defaultLabel: string;
+  description: string;
+}
+
+export const MENU_LABEL_GROUP_TITLES: Record<MenuLabelGroup, string> = {
+  FRONTLINE: "Frontline Menu Bar",
+  TOOLS: "Tools Shelf Components",
+  LINES: "Lines Shelf Components",
+  SEEDS: "Seeds Shelf Components",
+  OVERLAYS: "Overlays Shelf Components",
+  SHEETS: "Transparent Sheet Components",
+  TIME_CYCLES: "Time Cycles Components",
+  SCALING: "Scaling Shelf Components",
+};
+
+export const MENU_LABEL_DEFINITIONS: readonly MenuLabelDefinition[] = [
+  // Frontline Menu Bar Pills
+  { key: "frontline.TOOLS", group: "FRONTLINE", defaultLabel: "Tools", description: "Frontline Tools menu button" },
+  { key: "frontline.LINES", group: "FRONTLINE", defaultLabel: "Lines", description: "Frontline Line Tools menu button" },
+  { key: "frontline.SEEDS", group: "FRONTLINE", defaultLabel: "Seeds", description: "Frontline Manual Seeds menu button" },
+  { key: "frontline.OVERLAYS", group: "FRONTLINE", defaultLabel: "Overlays", description: "Frontline Overlays menu button" },
+  { key: "frontline.SHEETS", group: "FRONTLINE", defaultLabel: "Sheet", description: "Frontline Transparent Sheet menu button" },
+  { key: "frontline.TIME_CYCLES", group: "FRONTLINE", defaultLabel: "Cycles", description: "Frontline Time Cycles menu button" },
+  { key: "frontline.SCALING", group: "FRONTLINE", defaultLabel: "Scale", description: "Frontline Scale prefix (shown beside ₹/sq when customized)" },
+
+  // Tools Shelf Components
+  { key: "tools.sub.DRAWING_ANCHOR", group: "TOOLS", defaultLabel: "(a) Drawing & Anchor Tools", description: "Tools sub-shelf (a) header" },
+  { key: "tools.GANN_ANGLES", group: "TOOLS", defaultLabel: "Gann Angles (8*1 – 1*8)", description: "Custom Gann Angles button" },
+  { key: "tools.MANUAL_SEEDS", group: "TOOLS", defaultLabel: "Manual Seeds (Time + Price)", description: "Manual Seeds button inside Tools" },
+  { key: "tools.CROSSHAIR", group: "TOOLS", defaultLabel: "Precision Crosshair", description: "Crosshair toggle button" },
+  { key: "tools.sub.SUTRASCALE", group: "TOOLS", defaultLabel: "(b) SutraScale", description: "Tools sub-shelf (b) header" },
+  { key: "tools.SUTRASCALE_VERIFIER", group: "TOOLS", defaultLabel: "SutraScale Verifier", description: "SutraScale verifier button" },
+  { key: "tools.sub.ANALYSIS", group: "TOOLS", defaultLabel: "(c) Analysis Tools", description: "Tools sub-shelf (c) header" },
+
+  // Lines Shelf Components
+  { key: "lines.HEADER", group: "LINES", defaultLabel: "LINE TOOLS", description: "Lines shelf title header" },
+  { key: "lines.TRENDLINE", group: "LINES", defaultLabel: "Standard Trendline", description: "2-point trendline tool" },
+  { key: "lines.HORIZONTAL", group: "LINES", defaultLabel: "Horizontal Line", description: "Horizontal price line tool" },
+  { key: "lines.VERTICAL", group: "LINES", defaultLabel: "Vertical Line", description: "Vertical time line tool" },
+
+  // Seeds Shelf Components
+  { key: "seeds.HEADER", group: "SEEDS", defaultLabel: "MANUAL SEEDS (TIME + PRICE)", description: "Seeds panel title header" },
+  { key: "seeds.LOWEST", group: "SEEDS", defaultLabel: "LOWEST SEED (BULL ANCHOR)", description: "Lowest seed section title" },
+  { key: "seeds.HIGHEST", group: "SEEDS", defaultLabel: "HIGHEST SEED (BEAR ANCHOR)", description: "Highest seed section title" },
+
+  // Overlays Shelf Components
+  { key: "overlays.sec.CHART_MODE", group: "OVERLAYS", defaultLabel: "CHART DISPLAY MODE", description: "Chart Display Mode section header" },
+  { key: "overlays.sec.GANN_OVERLAYS", group: "OVERLAYS", defaultLabel: "GANN & CHART OVERLAYS", description: "Gann & Chart Overlays section header" },
+  { key: "overlays.PATTERNS", group: "OVERLAYS", defaultLabel: "Candlestick Patterns", description: "Candlestick Patterns toggle" },
+  { key: "overlays.VOLUME", group: "OVERLAYS", defaultLabel: "Volume Histogram", description: "Volume Histogram toggle" },
+  { key: "overlays.GANN_RAY", group: "OVERLAYS", defaultLabel: "Origin 1×1 (45°) Ray", description: "Origin 1x1 Ray toggle" },
+  { key: "overlays.sec.AXIS_RULERS", group: "OVERLAYS", defaultLabel: "AXIS RULERS", description: "Axis Rulers section header" },
+
+  // Transparent Sheet Components
+  { key: "sheets.sec.GENERAL", group: "SHEETS", defaultLabel: "GENERAL OVERLAY SHEETS", description: "General Overlay Sheets section header" },
+  { key: "sheets.SQ52", group: "SHEETS", defaultLabel: "Square of 52", description: "Square of 52 sheet toggle" },
+  { key: "sheets.SQ90", group: "SHEETS", defaultLabel: "Square of 90", description: "Square of 90 sheet toggle" },
+  { key: "sheets.SQ144", group: "SHEETS", defaultLabel: "Square of 144", description: "Square of 144 sheet toggle" },
+  { key: "sheets.CIRCLE360", group: "SHEETS", defaultLabel: "Circle of 360", description: "Circle of 360 sheet toggle" },
+  { key: "sheets.sec.PERMANENT", group: "SHEETS", defaultLabel: "PERMANENT CHART (N×N)", description: "Permanent Chart section header" },
+  { key: "sheets.sec.MASTER360", group: "SHEETS", defaultLabel: "MASTER 360° CIRCLE CHART", description: "Master 360 Circle section header" },
+  { key: "sheets.MASTER360", group: "SHEETS", defaultLabel: "Master Chart 360 Circle", description: "Master Chart 360 Circle toggle" },
+
+  // Time Cycles Components
+  { key: "cycles.sec.XAXIS_MODE", group: "TIME_CYCLES", defaultLabel: "X-AXIS TIME DISPLAY", description: "X-Axis Time Display section header" },
+  { key: "cycles.sec.SHORT_TERM", group: "TIME_CYCLES", defaultLabel: "SHORT-TERM DAY-RANGE SHADING", description: "Short-Term Day-Range Shading header" },
+  { key: "cycles.sec.CUSTOM_DATES", group: "TIME_CYCLES", defaultLabel: "CUSTOM PINNED DATES", description: "Custom Pinned Dates section header" },
+
+  // Scaling Components
+  { key: "scaling.sec.HARMONIC", group: "SCALING", defaultLabel: "GANN HARMONIC SCALES (₹ / 1/8\" SQ)", description: "Harmonic Scales section header" },
+  { key: "scaling.sec.AUTOFIT", group: "SCALING", defaultLabel: "AUTO-FIT & DISPLAY", description: "Auto-Fit & Display section header" },
+  { key: "scaling.AUTO_FIT_Y", group: "SCALING", defaultLabel: "Auto-Fit Y (Centered)", description: "Auto-Fit Y toggle" },
+  { key: "scaling.CENTER_NOW", group: "SCALING", defaultLabel: "Center Visible Candles Now", description: "Center Visible Candles button" },
+  { key: "scaling.sec.ZOOM", group: "SCALING", defaultLabel: "ISOTROPIC ZOOM & ORIGIN", description: "Isotropic Zoom section header" },
+];
+
+const STORAGE_KEY = "gann_custom_menu_labels_v1";
+const DEFAULT_MAP: Record<string, string> = Object.fromEntries(
+  MENU_LABEL_DEFINITIONS.map((d) => [d.key, d.defaultLabel])
+);
+
+type Listener = () => void;
+
+class MenuLabelRegistryClass {
+  private overrides: Record<string, string> = {};
+  private listeners = new Set<Listener>();
+
+  constructor() {
+    this.overrides = this.loadFromStorage();
+  }
+
+  private loadFromStorage(): Record<string, string> {
+    try {
+      const raw = localStorage.getItem(STORAGE_KEY);
+      if (!raw) return {};
+      const parsed = JSON.parse(raw);
+      if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
+        const clean: Record<string, string> = {};
+        for (const [k, v] of Object.entries(parsed)) {
+          if (typeof v === "string" && v.trim().length > 0) {
+            clean[k] = v.trim();
+          }
+        }
+        return clean;
+      }
+    } catch {
+      // ignore storage read errors
+    }
+    return {};
+  }
+
+  private persist(): void {
+    try {
+      if (Object.keys(this.overrides).length === 0) {
+        localStorage.removeItem(STORAGE_KEY);
+      } else {
+        localStorage.setItem(STORAGE_KEY, JSON.stringify(this.overrides));
+      }
+    } catch {
+      // ignore storage write errors
+    }
+  }
+
+  private emit(): void {
+    for (const l of this.listeners) {
+      l();
+    }
+  }
+
+  public subscribe(listener: Listener): () => void {
+    this.listeners.add(listener);
+    return () => {
+      this.listeners.delete(listener);
+    };
+  }
+
+  public getDefaultLabel(key: string, fallback?: string): string {
+    return DEFAULT_MAP[key] ?? fallback ?? key;
+  }
+
+  public getLabel(key: string, fallback?: string): string {
+    const custom = this.overrides[key];
+    if (custom && custom.trim().length > 0) return custom;
+    return this.getDefaultLabel(key, fallback);
+  }
+
+  public hasCustomLabel(key: string): boolean {
+    return typeof this.overrides[key] === "string" && this.overrides[key].trim().length > 0;
+  }
+
+  public getAllOverrides(): Record<string, string> {
+    return { ...this.overrides };
+  }
+
+  public getCustomCount(): number {
+    return Object.keys(this.overrides).length;
+  }
+
+  /**
+   * Commits a confirmed rename. If the new label matches the default label, clears the override.
+   * Never touches chart Undo/Redo history.
+   */
+  public setLabel(key: string, nextLabel: string, fallbackDefault?: string): boolean {
+    const trimmed = nextLabel.trim();
+    if (!trimmed) return false;
+    const def = this.getDefaultLabel(key, fallbackDefault);
+    if (trimmed === def) {
+      if (!(key in this.overrides)) return false;
+      delete this.overrides[key];
+    } else {
+      if (this.overrides[key] === trimmed) return false;
+      this.overrides[key] = trimmed;
+    }
+    this.persist();
+    this.emit();
+    return true;
+  }
+
+  public resetLabel(key: string): boolean {
+    if (!(key in this.overrides)) return false;
+    delete this.overrides[key];
+    this.persist();
+    this.emit();
+    return true;
+  }
+
+  public resetAll(): boolean {
+    if (Object.keys(this.overrides).length === 0) return false;
+    this.overrides = {};
+    this.persist();
+    this.emit();
+    return true;
+  }
+}
+
+export const MenuLabelRegistry = new MenuLabelRegistryClass();
+
+/**
+ * React hook subscribing to custom menu & component label overrides.
+ */
+export function useMenuLabels() {
+  const [, setVersion] = useState(0);
+
+  useEffect(() => {
+    return MenuLabelRegistry.subscribe(() => setVersion((v) => v + 1));
+  }, []);
+
+  return {
+    getLabel: (key: string, fallback?: string) => MenuLabelRegistry.getLabel(key, fallback),
+    getDefaultLabel: (key: string, fallback?: string) => MenuLabelRegistry.getDefaultLabel(key, fallback),
+    hasCustomLabel: (key: string) => MenuLabelRegistry.hasCustomLabel(key),
+    customCount: MenuLabelRegistry.getCustomCount(),
+    overrides: MenuLabelRegistry.getAllOverrides(),
+  };
+}
