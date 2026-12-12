@@ -7,7 +7,8 @@ export type GeneralSheetType = "SQ52" | "SQ90" | "SQ144" | "CIRCLE360";
 export type OverlaySubdivision = 8 | 12 | 16;
 export type OverlayAnchorSource = "AUTO_SEED" | "LOWEST_SEED" | "HIGHEST_SEED";
 export type OverlayDirection = "UP" | "DOWN";
-export type OverlayRepeatCount = 1 | 2 | 3;
+export type OverlayRepeatCount = number;
+export const MAX_OVERLAY_REPEAT = 12;
 
 export const PERMANENT_CHART_PRESETS = [8, 9, 10, 12, 16, 19] as const;
 
@@ -29,9 +30,9 @@ export interface TransparentOverlayConfig {
   generalType: GeneralSheetType;
   permanentSize: number;      // Permanent Chart N×N (8, 9, 10, 12, 16, 19, or Custom N)
   opacity: number;            // 0.15 to 0.60 (default 0.35)
-  priceMultiplier: number;    // 0.1x, 0.25x, 0.5x, 1x, 2x, 5x, 10x, or custom (> 0)
-  timeRepeat: OverlayRepeatCount;  // Authentic Gann edge-to-edge Time extension (1x, 2x, 3x East)
-  priceRepeat: OverlayRepeatCount; // Authentic Gann edge-to-edge Price extension (1x, 2x, 3x North/South)
+  priceMultiplier: number;    // 1x or custom (> 0)
+  timeRepeat: OverlayRepeatCount;  // Authentic Gann edge-to-edge Time extension (1x, 2x, 3x, + ... East)
+  priceRepeat: OverlayRepeatCount; // Authentic Gann edge-to-edge Price extension (1x, 2x, 3x, + ... North/South)
   showSixteenths: boolean;    // Optional 1/16th fine subdivisions toggle
   circleSqrtLevels: boolean;  // Optional √P angular price steps (45°/90°/180°/360°) for Circle 360
   anchorSource: OverlayAnchorSource;
@@ -42,7 +43,7 @@ export interface TransparentOverlayConfig {
   customRays: string[];
 }
 
-export const OVERLAY_PRICE_MULTIPLIERS = [0.1, 0.25, 0.5, 1, 2, 5, 10];
+export const OVERLAY_PRICE_MULTIPLIERS = [1];
 
 export const GENERAL_SHEET_SPECS: Record<
   GeneralSheetType,
@@ -183,10 +184,7 @@ export function clampPriceMultiplier(val: number): number {
 
 export function clampRepeatCount(val: number): OverlayRepeatCount {
   if (!Number.isFinite(val)) return 1;
-  const r = Math.round(val);
-  if (r <= 1) return 1;
-  if (r >= 3) return 3;
-  return 2;
+  return Math.max(1, Math.min(MAX_OVERLAY_REPEAT, Math.round(val)));
 }
 
 export interface CircleSqrtPriceLevel {

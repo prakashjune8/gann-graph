@@ -1233,7 +1233,7 @@ export const DraftingToolbar: React.FC<DraftingToolbarProps> = ({
                     ×{transparentOverlay.priceMultiplier} (₹{Math.round(pricePerUnit * transparentOverlay.priceMultiplier * 10000) / 10000}/sq)
                   </span>
                 </div>
-                <div style={{ display: "flex", flexWrap: "wrap", gap: "3px", alignItems: "center" }}>
+                <div style={{ display: "flex", gap: "4px", alignItems: "center" }}>
                   {OVERLAY_PRICE_MULTIPLIERS.map((m) => {
                     const isActive = Math.abs(transparentOverlay.priceMultiplier - m) < 0.0001;
                     return (
@@ -1242,7 +1242,7 @@ export const DraftingToolbar: React.FC<DraftingToolbarProps> = ({
                         onClick={() => updateTransparentOverlay({ priceMultiplier: m })}
                         style={{
                           ...buttonStyle,
-                          padding: "2px 4px",
+                          padding: "3px 8px",
                           fontSize: "8.5px",
                           backgroundColor: isActive ? "#0F766E" : "#FFFFFF",
                           color: isActive ? "#FFFFFF" : "#1E2A24",
@@ -1258,7 +1258,7 @@ export const DraftingToolbar: React.FC<DraftingToolbarProps> = ({
                     type="number"
                     step="any"
                     min={0.01}
-                    placeholder="Custom"
+                    placeholder="Custom (e.g. 2)"
                     value={customOverlayMult}
                     onChange={(e) => setCustomOverlayMult(e.target.value)}
                     onKeyDown={(e) => {
@@ -1270,7 +1270,19 @@ export const DraftingToolbar: React.FC<DraftingToolbarProps> = ({
                         }
                       }
                     }}
-                    onBlur={() => {
+                    style={{
+                      flex: 1,
+                      minWidth: "60px",
+                      padding: "3px 5px",
+                      fontSize: "8.5px",
+                      fontFamily: "'Courier New', Courier, monospace",
+                      border: "1px solid rgba(15, 118, 110, 0.45)",
+                      borderRadius: "3px",
+                    }}
+                    title="Enter custom Price-Unit Multiplier and press Set or Enter"
+                  />
+                  <button
+                    onClick={() => {
                       const v = parseFloat(customOverlayMult);
                       if (Number.isFinite(v) && v > 0) {
                         updateTransparentOverlay({ priceMultiplier: v });
@@ -1278,24 +1290,26 @@ export const DraftingToolbar: React.FC<DraftingToolbarProps> = ({
                       }
                     }}
                     style={{
-                      width: "46px",
-                      padding: "1px 3px",
+                      ...buttonStyle,
+                      padding: "3px 7px",
                       fontSize: "8.5px",
-                      fontFamily: "'Courier New', Courier, monospace",
-                      border: "1px solid rgba(15, 118, 110, 0.45)",
-                      borderRadius: "3px",
+                      backgroundColor: "#CCFBF1",
+                      borderColor: "#0F766E",
+                      color: "#0F766E",
+                      fontWeight: "bold",
                     }}
-                    title="Custom Price-Unit Multiplier (Enter)"
-                  />
+                    title="Apply custom Price Multiplier"
+                  >
+                    Custom
+                  </button>
                 </div>
               </div>
 
-              {/* Compact W.D. Gann Edge-to-Edge Tiling Row: Time [1x 2x 3x] | Price [1x 2x 3x] */}
+              {/* Compact W.D. Gann Edge-to-Edge Tiling Controls: Time [1x 2x 3x +] | Price [1x 2x 3x +] */}
               <div
                 style={{
                   display: "flex",
-                  alignItems: "center",
-                  justifyContent: "space-between",
+                  flexDirection: "column",
                   gap: "4px",
                   paddingTop: "4px",
                   borderTop: "1px solid rgba(15, 118, 110, 0.18)",
@@ -1303,54 +1317,134 @@ export const DraftingToolbar: React.FC<DraftingToolbarProps> = ({
                   color: "#37474F",
                 }}
               >
-                <div style={{ display: "flex", alignItems: "center", gap: "2px" }}>
-                  <span style={{ fontWeight: "bold", marginRight: "1px" }}>Time:</span>
-                  {([1, 2, 3] as const).map((r) => {
-                    const active = (transparentOverlay.timeRepeat ?? 1) === r;
-                    return (
-                      <button
-                        key={`t-${r}`}
-                        onClick={() => updateTransparentOverlay({ timeRepeat: r })}
-                        title={`Extend overlay ${r}x East in Time (edge-to-edge identical squares)`}
+                {/* Time Repeat Row */}
+                <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: "3px" }}>
+                  <span style={{ fontWeight: "bold", minWidth: "38px" }}>Time:</span>
+                  <div style={{ display: "flex", alignItems: "center", gap: "3px", flex: 1, justifyContent: "flex-end" }}>
+                    {[1, 2, 3].map((r) => {
+                      const active = (transparentOverlay.timeRepeat ?? 1) === r;
+                      return (
+                        <button
+                          key={`t-${r}`}
+                          onClick={() => updateTransparentOverlay({ timeRepeat: r })}
+                          title={`Extend overlay ${r}x East in Time (edge-to-edge identical squares)`}
+                          style={{
+                            ...buttonStyle,
+                            padding: "2px 6px",
+                            fontSize: "8.5px",
+                            backgroundColor: active ? "#0F766E" : "#FFFFFF",
+                            color: active ? "#FFFFFF" : "#1E2A24",
+                            borderColor: active ? "#0F766E" : "rgba(15, 118, 110, 0.35)",
+                            fontWeight: active ? "bold" : "normal",
+                          }}
+                        >
+                          {r}x
+                        </button>
+                      );
+                    })}
+                    {(transparentOverlay.timeRepeat ?? 1) > 3 && (
+                      <span
                         style={{
-                          ...buttonStyle,
-                          padding: "1.5px 4px",
+                          padding: "2px 6px",
                           fontSize: "8.5px",
-                          backgroundColor: active ? "#0F766E" : "#FFFFFF",
-                          color: active ? "#FFFFFF" : "#1E2A24",
-                          borderColor: active ? "#0F766E" : "rgba(15, 118, 110, 0.35)",
-                          fontWeight: active ? "bold" : "normal",
+                          fontWeight: "bold",
+                          borderRadius: "3px",
+                          backgroundColor: "#0F766E",
+                          color: "#FFFFFF",
+                          border: "1px solid #0F766E",
                         }}
                       >
-                        {r}x
-                      </button>
-                    );
-                  })}
+                        {transparentOverlay.timeRepeat}x
+                      </span>
+                    )}
+                    <button
+                      onClick={() =>
+                        updateTransparentOverlay({
+                          timeRepeat: Math.min(12, (transparentOverlay.timeRepeat ?? 1) + 1),
+                        })
+                      }
+                      disabled={(transparentOverlay.timeRepeat ?? 1) >= 12}
+                      title="Add +1 Time layer East (up to 12x, edge-to-edge)"
+                      style={{
+                        ...buttonStyle,
+                        padding: "2px 7px",
+                        fontSize: "9.5px",
+                        fontWeight: "bold",
+                        backgroundColor: "#CCFBF1",
+                        color: "#0F766E",
+                        borderColor: "#0F766E",
+                        opacity: (transparentOverlay.timeRepeat ?? 1) >= 12 ? 0.45 : 1,
+                        cursor: (transparentOverlay.timeRepeat ?? 1) >= 12 ? "not-allowed" : "pointer",
+                      }}
+                    >
+                      +
+                    </button>
+                  </div>
                 </div>
-                <span style={{ color: "rgba(74, 120, 102, 0.45)" }}>|</span>
-                <div style={{ display: "flex", alignItems: "center", gap: "2px" }}>
-                  <span style={{ fontWeight: "bold", marginRight: "1px" }}>Price:</span>
-                  {([1, 2, 3] as const).map((r) => {
-                    const active = (transparentOverlay.priceRepeat ?? 1) === r;
-                    return (
-                      <button
-                        key={`p-${r}`}
-                        onClick={() => updateTransparentOverlay({ priceRepeat: r })}
-                        title={`Extend overlay ${r}x North/South in Price (same ₹/sq, clamped >= ₹0)`}
+
+                {/* Price Repeat Row */}
+                <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: "3px" }}>
+                  <span style={{ fontWeight: "bold", minWidth: "38px" }}>Price:</span>
+                  <div style={{ display: "flex", alignItems: "center", gap: "3px", flex: 1, justifyContent: "flex-end" }}>
+                    {[1, 2, 3].map((r) => {
+                      const active = (transparentOverlay.priceRepeat ?? 1) === r;
+                      return (
+                        <button
+                          key={`p-${r}`}
+                          onClick={() => updateTransparentOverlay({ priceRepeat: r })}
+                          title={`Extend overlay ${r}x North/South in Price (same ₹/sq, clamped >= ₹0)`}
+                          style={{
+                            ...buttonStyle,
+                            padding: "2px 6px",
+                            fontSize: "8.5px",
+                            backgroundColor: active ? "#1D4ED8" : "#FFFFFF",
+                            color: active ? "#FFFFFF" : "#1E2A24",
+                            borderColor: active ? "#1D4ED8" : "rgba(29, 78, 216, 0.35)",
+                            fontWeight: active ? "bold" : "normal",
+                          }}
+                        >
+                          {r}x
+                        </button>
+                      );
+                    })}
+                    {(transparentOverlay.priceRepeat ?? 1) > 3 && (
+                      <span
                         style={{
-                          ...buttonStyle,
-                          padding: "1.5px 4px",
+                          padding: "2px 6px",
                           fontSize: "8.5px",
-                          backgroundColor: active ? "#1D4ED8" : "#FFFFFF",
-                          color: active ? "#FFFFFF" : "#1E2A24",
-                          borderColor: active ? "#1D4ED8" : "rgba(29, 78, 216, 0.35)",
-                          fontWeight: active ? "bold" : "normal",
+                          fontWeight: "bold",
+                          borderRadius: "3px",
+                          backgroundColor: "#1D4ED8",
+                          color: "#FFFFFF",
+                          border: "1px solid #1D4ED8",
                         }}
                       >
-                        {r}x
-                      </button>
-                    );
-                  })}
+                        {transparentOverlay.priceRepeat}x
+                      </span>
+                    )}
+                    <button
+                      onClick={() =>
+                        updateTransparentOverlay({
+                          priceRepeat: Math.min(12, (transparentOverlay.priceRepeat ?? 1) + 1),
+                        })
+                      }
+                      disabled={(transparentOverlay.priceRepeat ?? 1) >= 12}
+                      title="Add +1 Price layer North/South (up to 12x, clamped >= ₹0)"
+                      style={{
+                        ...buttonStyle,
+                        padding: "2px 7px",
+                        fontSize: "9.5px",
+                        fontWeight: "bold",
+                        backgroundColor: "#DBEAFE",
+                        color: "#1D4ED8",
+                        borderColor: "#1D4ED8",
+                        opacity: (transparentOverlay.priceRepeat ?? 1) >= 12 ? 0.45 : 1,
+                        cursor: (transparentOverlay.priceRepeat ?? 1) >= 12 ? "not-allowed" : "pointer",
+                      }}
+                    >
+                      +
+                    </button>
+                  </div>
                 </div>
               </div>
 
