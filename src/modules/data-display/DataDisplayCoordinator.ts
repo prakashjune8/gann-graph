@@ -15,6 +15,13 @@
 
 import { useGridState } from "../../store/useGridState";
 import { loadScriptWorkspace } from "../../utils/scriptWorkspacePersistence";
+import {
+  isPermittedIndianInstrument,
+  filterPermittedSeries,
+  getTimeframeLane,
+  makeScriptLaneKey,
+  TimeframeLane,
+} from "../../utils/indianInstrumentFilter";
 import { CandleData, SwingPoint } from "../../types/gann";
 import {
   DisplayTimeframe,
@@ -23,6 +30,7 @@ import {
   DisplayDispatchResult,
   DisplayCoordinatorState,
   AvailableSeriesInfo,
+  RawMarketBar,
 } from "./DisplayTypes";
 import {
   formatBarsForDisplay,
@@ -54,8 +62,22 @@ class DataDisplayCoordinatorEngine {
   private autoSyncTimer: any = null;
   private badgeDismissTimer: any = null;
   private isSyncing: boolean = false;
-  private rawBarsSourceTimeframe: string | null = null;
   private requestSeq: number = 0;
+
+  /**
+   * Strict Per-Script, Per-Lane Cache:
+   * - "${SYMBOL}::HTF"      -> stores ONLY higher-timeframe (1M / 1W / 1D) vault bars
+   * - "${SYMBOL}::INTRADAY" -> stores ONLY intraday (15m / 5m / 1m) vault bars
+   * Guarantees zero cross-lane bar mixing and avoids redundant DuckDB scans.
+   */
+  private laneCache: Map<
+    string,
+    {
+      lane: TimeframeLane;
+      sourceTimeframe: string;
+      rawBars: RawMarketBar[];
+    }
+  > = new Map();
 
   public subscribe(listener: (state: DisplayCoordinatorState) => void): () => void {
     this.listeners.add(listener);
@@ -183,7 +205,25 @@ class DataDisplayCoordinatorEngine {
   ): Promise<DisplayDispatchResult> {
     const symbol = request.symbol || "NIFTY 50";
     const timeframe = request.timeframe || "1D";
+
+    // Hard Indian market whitelist & bullion exclusion guard before any vault query
+    if (!isPermittedIndianInstrument(symbol)) {
+      return {
+        success: false,
+        symbol,
+        timeframe,
+        candleCount: 0,
+        swingCount: 0,
+        startDate: "N/A",
+        endDate: "N/A",
+        source: "vault",
+        message: `Instrument '${symbol}' is blocked under strict Indian market & bullion exclusion policy.`,
+      };
+    }
+
     const reqId = ++this.requestSeq;
+    const lane = getTimeframeLane(timeframe);
+    const laneKey = makeScriptLaneKey(symbol, timeframe);
 
     this.state.isLoading = true;
     this.state.statusNotice = `Querying vault for ${symbol} (${timeframe})...`;
@@ -218,7 +258,6 @@ class DataDisplayCoordinatorEngine {
         gridStore.setTimePerUnit(timeframe);
         gridStore.setCandles([]);
         gridStore.setSwingPoints([]);
-        this.rawBarsSourceTimeframe = null;
         this.state = {
           ...this.state,
           activeSymbol: symbol,
@@ -244,8 +283,15 @@ class DataDisplayCoordinatorEngine {
         };
       }
 
+      const resolvedSourceTf = queryRes.sourceTimeframe || timeframe;
       this.state.rawBars = queryRes.candles;
-      this.rawBarsSourceTimeframe = queryRes.sourceTimeframe || timeframe;
+
+      // Store in strict per-script, per-lane cache (HTF vs INTRADAY never mix)
+      this.laneCache.set(laneKey, {
+        lane,
+        sourceTimeframe: resolvedSourceTf,
+        rawBars: queryRes.candles,
+      });
 
       // 1. Multi-timeframe aggregation (strictly blocks 1D -> intraday leakage)
       const aggregatedBars = aggregateMarketBars(queryRes.candles, timeframe);
@@ -333,9 +379,10 @@ class DataDisplayCoordinatorEngine {
     try {
       const res = await listVaultSeries();
       if (res.success && res.series) {
-        this.state.availableSeries = res.series;
+        const permitted = filterPermittedSeries(res.series);
+        this.state.availableSeries = permitted;
         this.notify();
-        return res.series;
+        return permitted;
       }
     } catch (e) {
       console.warn("[DataDisplayCoordinator] Error refreshing available series:", e);
@@ -356,7 +403,11 @@ class DataDisplayCoordinatorEngine {
 
     if (typeof localStorage !== "undefined") {
       const savedSym = localStorage.getItem("gann_active_symbol");
-      if (savedSym && (this.state.availableSeries.some((s) => s.symbol === savedSym) || savedSym === "NIFTY 50")) {
+      if (
+        savedSym &&
+        isPermittedIndianInstrument(savedSym) &&
+        (this.state.availableSeries.some((s) => s.symbol === savedSym) || savedSym === "NIFTY 50")
+      ) {
         symbol = savedSym;
       }
       const savedTf = localStorage.getItem("gann_active_timeframe") as DisplayTimeframe;
@@ -408,6 +459,20 @@ class DataDisplayCoordinatorEngine {
    * as a pure bar graph (all tools & menus OFF) if opened for the first time.
    */
   public async setSeries(symbol: string): Promise<DisplayDispatchResult> {
+    if (!isPermittedIndianInstrument(symbol)) {
+      return {
+        success: false,
+        symbol,
+        timeframe: this.state.activeTimeframe,
+        candleCount: 0,
+        swingCount: 0,
+        startDate: "N/A",
+        endDate: "N/A",
+        source: "vault",
+        message: `Instrument '${symbol}' is excluded under strict Indian market & bullion exclusion policy.`,
+      };
+    }
+
     const gridStore = useGridState.getState();
     const outgoingSymbol = this.state.activeSymbol;
     if (outgoingSymbol) {
@@ -451,18 +516,26 @@ class DataDisplayCoordinatorEngine {
     }
     this.state.activeTimeframe = newTimeframe;
 
-    const isIntradayTarget = ["60m", "15m", "5m", "1m"].includes(newTimeframe);
-    const isDailySource =
-      this.rawBarsSourceTimeframe === "1D" ||
-      this.rawBarsSourceTimeframe === "1W" ||
-      this.rawBarsSourceTimeframe === "1M";
+    const targetLane = getTimeframeLane(newTimeframe);
+    const laneKey = makeScriptLaneKey(this.state.activeSymbol, newTimeframe);
+    const cachedLane = this.laneCache.get(laneKey);
 
-    const needsVaultRequery =
-      this.state.rawBars.length === 0 ||
-      isIntradayTarget ||
-      (!isIntradayTarget && !isDailySource);
+    // Check whether the isolated per-script lane cache can cleanly serve newTimeframe
+    // (HTF lane serves 1M/1W/1D from 1D; INTRADAY lane serves 15m/5m/1m strictly from intraday bars)
+    const canServeFromLaneCache = (() => {
+      if (!cachedLane || cachedLane.rawBars.length === 0) return false;
+      if (cachedLane.lane !== targetLane) return false;
+      if (targetLane === "HTF") {
+        return cachedLane.sourceTimeframe === "1D" || cachedLane.sourceTimeframe === newTimeframe;
+      }
+      // Intraday: only aggregate upward (1m -> 1m/5m/15m, 5m -> 5m/15m, 15m -> 15m)
+      const rank: Record<string, number> = { "1m": 1, "5m": 5, "15m": 15, "60m": 60 };
+      const srcRank = rank[cachedLane.sourceTimeframe] ?? 999;
+      const dstRank = rank[newTimeframe] ?? 0;
+      return srcRank <= dstRank;
+    })();
 
-    if (needsVaultRequery) {
+    if (!canServeFromLaneCache) {
       this.displayVaultSeries({ symbol: this.state.activeSymbol, timeframe: newTimeframe });
       return {
         success: true,
@@ -473,9 +546,12 @@ class DataDisplayCoordinatorEngine {
         startDate: "N/A",
         endDate: "N/A",
         source: "vault",
-        message: `Querying vault for ${this.state.activeSymbol} (${newTimeframe})...`,
+        message: `Querying ${targetLane} vault lane for ${this.state.activeSymbol} (${newTimeframe})...`,
       };
     }
+
+    // Hydrate strictly from the matching isolated lane cache (HTF or INTRADAY)
+    this.state.rawBars = cachedLane!.rawBars;
 
     // Invalidate any in-flight async vault query since we are fulfilling synchronously
     ++this.requestSeq;
@@ -734,8 +810,13 @@ class DataDisplayCoordinatorEngine {
     if (reqId !== this.requestSeq) return;
     if (!queryRes.success || queryRes.candles.length === 0) return;
 
+    const resolvedSourceTf = queryRes.sourceTimeframe || timeframe;
     this.state.rawBars = queryRes.candles;
-    this.rawBarsSourceTimeframe = queryRes.sourceTimeframe || timeframe;
+    this.laneCache.set(makeScriptLaneKey(symbol, timeframe), {
+      lane: getTimeframeLane(timeframe),
+      sourceTimeframe: resolvedSourceTf,
+      rawBars: queryRes.candles,
+    });
 
     // 1. Multi-timeframe aggregation (strictly blocks 1D -> intraday leakage)
     const aggregatedBars = aggregateMarketBars(queryRes.candles, timeframe);

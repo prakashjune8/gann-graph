@@ -13,6 +13,7 @@ Provides institutional vault management routines:
 
 import os
 import sys
+import re
 import shutil
 import zipfile
 import json
@@ -88,6 +89,79 @@ REQUIRED_SUBFOLDERS = [
 ]
 
 EMAIL_ATTACHMENT_LIMIT_BYTES = 25 * 1024 * 1024  # 25 Megabytes standard limit
+
+# Strict Per-Script Timeframe Lane Separation
+HTF_TIMEFRAMES = ("1M", "1W", "1D")
+INTRADAY_TIMEFRAMES = ("15m", "5m", "1m", "60m")
+
+_BULLION_FORBIDDEN_RE = re.compile(
+    r"(GOLD|GOLDM|GOLDGUINEA|GOLDPETAL|GOLDTEN|SILVER|SILVERM|SILVERMIC|"
+    r"BULLION|BULLDEX|MCXBULLDEX|\bXAU\b|\bXAG\b|XAUUSD|XAGUSD|PLATINUM|PALLADIUM)",
+    re.IGNORECASE,
+)
+
+_PERMITTED_INDIAN_PATTERNS = [
+    re.compile(r"^NIFTY(\s*50)?$", re.IGNORECASE),
+    re.compile(r"^NIFTY50$", re.IGNORECASE),
+    re.compile(r"^\^NSEI$", re.IGNORECASE),
+    re.compile(r"^BANK\s*NIFTY$", re.IGNORECASE),
+    re.compile(r"^NIFTY\s*BANK$", re.IGNORECASE),
+    re.compile(r"^\^NSEBANK$", re.IGNORECASE),
+    re.compile(r"^FIN\s*NIFTY$", re.IGNORECASE),
+    re.compile(r"^NIFTY\s*FIN", re.IGNORECASE),
+    re.compile(r"^MIDCP\s*NIFTY$", re.IGNORECASE),
+    re.compile(r"^NIFTY\s*MIDCAP", re.IGNORECASE),
+    re.compile(r"^NIFTY\s*(NEXT\s*50|100|200|500|IT|AUTO|FMCG|PHARMA|METAL|ENERGY|INFRA|PSU)", re.IGNORECASE),
+    re.compile(r"^INDIA\s*VIX$", re.IGNORECASE),
+    re.compile(r"^(BSE\s*)?SENSEX(\s*50)?$", re.IGNORECASE),
+    re.compile(r"^\^BSESN$", re.IGNORECASE),
+    re.compile(r"^BANKEX$", re.IGNORECASE),
+    # NIFTY 50 Options & Index Derivatives
+    re.compile(r"^NIFTY[0-9A-Z\s_-]*(CE|PE|FUT)$", re.IGNORECASE),
+    # MCX Energy Futures
+    re.compile(r"^(CRUDEOIL|CRUDEOILM|CRUDE\s*OIL|NATURALGAS|NATURAL\s*GAS|NATGASMINI)([0-9A-Z_-]*)$", re.IGNORECASE),
+    # MCX Base Metals Futures
+    re.compile(r"^(COPPER|ZINC|ZINCMINI|ALUMINIUM|ALUMINUM|ALUMINI|LEAD|LEADMINI|NICKEL)([0-9A-Z_-]*)$", re.IGNORECASE),
+]
+
+
+def get_timeframe_lane(timeframe: str) -> str:
+    """Classifies a timeframe into its isolated lane: 'HTF' (1M/1W/1D) or 'INTRADAY' (1m/5m/15m)."""
+    tf = (timeframe or "1D").strip()
+    return "INTRADAY" if tf in INTRADAY_TIMEFRAMES else "HTF"
+
+
+def is_bullion_or_excluded(symbol: str, segment: Optional[str] = None, asset_class: Optional[str] = None) -> bool:
+    """Absolute hard exclusion for Gold, Silver, Bullion, and precious metals."""
+    combined = f"{symbol or ''} {segment or ''} {asset_class or ''}".strip()
+    if not combined:
+        return True
+    return bool(_BULLION_FORBIDDEN_RE.search(combined))
+
+
+def is_permitted_indian_instrument(
+    symbol: str,
+    exchange: Optional[str] = None,
+    asset_class: Optional[str] = None,
+    segment: Optional[str] = None,
+) -> bool:
+    """
+    Permits ONLY NSE/BSE indices, NIFTY 50 options/derivatives, MCX energy,
+    and MCX base metals — strictly excluding gold, silver, and bullion.
+    """
+    clean_sym = (symbol or "").strip()
+    if not clean_sym:
+        return False
+    if is_bullion_or_excluded(clean_sym, segment, asset_class):
+        return False
+    for rx in _PERMITTED_INDIAN_PATTERNS:
+        if rx.search(clean_sym):
+            return True
+    exch = (exchange or "").strip().upper()
+    cls = (asset_class or "").strip().upper()
+    if exch in ("NSE", "BSE") and cls == "INDEX":
+        return True
+    return False
 
 
 def format_bytes(num_bytes: int) -> str:
@@ -699,22 +773,34 @@ def query_vault_candles(
             "message": "DuckDB driver not loaded in Python environment"
         }
 
-    # Hard bullion exclusion guard on direct candle queries
-    sym_upper = (symbol or "").upper()
-    if any(tok in sym_upper for tok in ("GOLD", "SILVER", "BULLION", "XAU", "XAG")):
+    # Hard Indian market whitelist & bullion exclusion guard on direct candle queries
+    if is_bullion_or_excluded(symbol):
         return {
             "success": False,
             "symbol": symbol,
             "timeframe": timeframe,
+            "lane": get_timeframe_lane(timeframe),
             "candles": [],
             "totalCount": 0,
-            "message": f"Instrument '{symbol}' is excluded under strict bullion exclusion policy.",
+            "message": f"Instrument '{symbol}' is excluded under strict gold/silver/bullion exclusion policy.",
+        }
+    if not is_permitted_indian_instrument(symbol):
+        return {
+            "success": False,
+            "symbol": symbol,
+            "timeframe": timeframe,
+            "lane": get_timeframe_lane(timeframe),
+            "candles": [],
+            "totalCount": 0,
+            "message": f"Instrument '{symbol}' is outside the permitted Indian market universe (NSE/BSE indices, NIFTY 50 options, MCX energy & base metals).",
         }
 
     req_tf = (timeframe or "1D").strip()
-    is_intraday_req = req_tf in ("60m", "15m", "5m", "1m")
+    lane = get_timeframe_lane(req_tf)
+    is_intraday_req = lane == "INTRADAY"
 
-    # Allowed source timeframes in storage for each requested timeframe (strictly upward aggregation only)
+    # Strict per-lane source timeframes: HTF (1M/1W/1D) NEVER touches intraday rows;
+    # INTRADAY (15m/5m/1m) NEVER touches daily/HTF rows.
     allowed_source_tfs: Dict[str, List[str]] = {
         "1M": ["1M", "1D"],
         "1W": ["1W", "1D"],
@@ -725,20 +811,28 @@ def query_vault_candles(
         "1m": ["1m"],
     }
     candidate_tfs = allowed_source_tfs.get(req_tf, ["1D"])
+    lane_tf_tuple = INTRADAY_TIMEFRAMES if is_intraday_req else HTF_TIMEFRAMES
 
     conn = None
     _DUCKDB_LOCK.acquire()
     try:
         conn = duckdb.connect(str(db_file), read_only=True)
-        cols = [r[0].lower() for r in conn.execute("DESCRIBE market_data").fetchall()]
+        tables = [t[0].lower() for t in conn.execute("SHOW TABLES").fetchall()]
+        # Prefer dedicated lane table if provisioned (market_data_htf vs market_data_intraday)
+        dedicated_table = "market_data_intraday" if is_intraday_req else "market_data_htf"
+        target_table = dedicated_table if dedicated_table in tables else "market_data"
+
+        cols = [r[0].lower() for r in conn.execute(f"DESCRIBE {target_table}").fetchall()]
         has_tf_col = "timeframe" in cols
 
         selected_source_tf = None
         if has_tf_col:
-            # Pick the highest-priority stored timeframe available for this symbol that can serve req_tf
+            # Scan ONLY stored timeframes inside the requested lane (HTF vs INTRADAY)
+            placeholders = ", ".join(["?"] * len(lane_tf_tuple))
             stored_tfs_rows = conn.execute(
-                "SELECT DISTINCT COALESCE(timeframe, '1D') FROM market_data WHERE symbol = ?",
-                [symbol]
+                f"SELECT DISTINCT COALESCE(timeframe, '1D') FROM {target_table} "
+                f"WHERE symbol = ? AND COALESCE(timeframe, '1D') IN ({placeholders})",
+                [symbol, *lane_tf_tuple],
             ).fetchall()
             stored_tfs = {str(r[0]) for r in stored_tfs_rows if r[0]}
             for cand in candidate_tfs:
@@ -752,15 +846,16 @@ def query_vault_candles(
                     "success": True,
                     "symbol": symbol,
                     "timeframe": req_tf,
+                    "lane": lane,
                     "sourceTimeframe": None,
                     "candles": [],
                     "totalCount": 0,
                     "startDate": "N/A",
                     "endDate": "N/A",
-                    "message": f"No {req_tf} data stored in vault for {symbol} (stored: {avail_str})."
+                    "message": f"No {req_tf} ({lane}) data stored in vault for {symbol} (lane stored: {avail_str})."
                 }
 
-        query = ["SELECT timestamp, open, high, low, close, volume FROM market_data WHERE symbol = ?"]
+        query = [f"SELECT timestamp, open, high, low, close, volume FROM {target_table} WHERE symbol = ?"]
         params: List[Any] = [symbol]
 
         if has_tf_col and selected_source_tf:
@@ -769,6 +864,9 @@ def query_vault_candles(
         elif is_intraday_req:
             # Legacy table without timeframe column: reject midnight-only daily bars for intraday queries
             query.append("AND (EXTRACT(HOUR FROM timestamp) != 0 OR EXTRACT(MINUTE FROM timestamp) != 0)")
+        else:
+            # Legacy HTF safeguard: keep daily EOD bars separate from intraday minute bars
+            query.append("AND EXTRACT(HOUR FROM timestamp) = 0 AND EXTRACT(MINUTE FROM timestamp) = 0")
 
         if start_date:
             query.append("AND timestamp >= ?")
@@ -923,8 +1021,11 @@ def list_vault_series(vault_root: Path = DEFAULT_VAULT_ROOT) -> Dict[str, Any]:
             WHERE UPPER(symbol) NOT LIKE '%GOLD%'
               AND UPPER(symbol) NOT LIKE '%SILVER%'
               AND UPPER(symbol) NOT LIKE '%BULLION%'
+              AND UPPER(symbol) NOT LIKE '%BULLDEX%'
               AND UPPER(symbol) NOT LIKE '%XAU%'
               AND UPPER(symbol) NOT LIKE '%XAG%'
+              AND UPPER(symbol) NOT LIKE '%PLATINUM%'
+              AND UPPER(symbol) NOT LIKE '%PALLADIUM%'
             GROUP BY symbol, exchange, instrument_token, asset_class, segment
             ORDER BY symbol ASC
         """
@@ -947,10 +1048,16 @@ def list_vault_series(vault_root: Path = DEFAULT_VAULT_ROOT) -> Dict[str, Any]:
         series_list = []
         for r in rows:
             sym, exch, token, asset_cls, seg, count, earliest, latest, tfs = r
+            # Strict Indian market whitelist + hard bullion exclusion before UI listing
+            if not is_permitted_indian_instrument(sym, exch, asset_cls, seg):
+                continue
             token_int = int(token) if token is not None else 0
             earliest_str = earliest.strftime("%Y-%m-%d") if hasattr(earliest, "strftime") else str(earliest)[:10]
             latest_str = latest.strftime("%Y-%m-%d") if hasattr(latest, "strftime") else str(latest)[:10]
             extra_meta = meta_map.get(token_int, {})
+            tf_list = list(tfs) if isinstance(tfs, (list, tuple)) else ["1D"]
+            htf_tfs = [tf for tf in tf_list if tf in HTF_TIMEFRAMES]
+            intraday_tfs = [tf for tf in tf_list if tf in INTRADAY_TIMEFRAMES]
 
             series_list.append({
                 "seriesId": f"{exch}:{sym}",
@@ -962,7 +1069,9 @@ def list_vault_series(vault_root: Path = DEFAULT_VAULT_ROOT) -> Dict[str, Any]:
                 "rowCount": int(count),
                 "earliestDate": earliest_str,
                 "latestDate": latest_str,
-                "timeframes": list(tfs) if isinstance(tfs, (list, tuple)) else ["1D"],
+                "timeframes": tf_list,
+                "htfTimeframes": htf_tfs,
+                "intradayTimeframes": intraday_tfs,
                 "expiry": extra_meta.get("expiry"),
                 "strike": extra_meta.get("strike")
             })
@@ -1255,8 +1364,7 @@ def check_vault_update(
     Checks if new market data files exist in 01_DROP_INBOX (processing them immediately),
     and determines whether DuckDB has newer rows/bars for the requested timeframe.
     """
-    sym_upper = (symbol or "").upper()
-    if any(tok in sym_upper for tok in ("GOLD", "SILVER", "BULLION", "XAU", "XAG")):
+    if not is_permitted_indian_instrument(symbol):
         return {
             "success": False,
             "hasUpdate": False,
@@ -1265,7 +1373,7 @@ def check_vault_update(
             "newCount": 0,
             "newBarsCount": 0,
             "latestTimestamp": None,
-            "message": f"Instrument '{symbol}' is excluded under strict bullion exclusion policy."
+            "message": f"Instrument '{symbol}' is excluded under strict Indian market & bullion exclusion policy."
         }
 
     root = Path(vault_root)

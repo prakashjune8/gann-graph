@@ -7,11 +7,19 @@
  */
 
 import { RawMarketBar, AvailableSeriesInfo } from "./DisplayTypes";
+import {
+  isPermittedIndianInstrument,
+  isBullionOrExcluded,
+  filterPermittedSeries,
+  getTimeframeLane,
+  TimeframeLane,
+} from "../../utils/indianInstrumentFilter";
 
 export interface VaultQueryResult {
   success: boolean;
   symbol: string;
   timeframe?: string;
+  lane?: TimeframeLane;
   sourceTimeframe?: string | null;
   candles: RawMarketBar[];
   totalCount: number;
@@ -111,10 +119,12 @@ export async function listVaultSeries(): Promise<VaultSeriesListResult> {
     try {
       const res = await window.pywebview.api.list_vault_series();
       if (res && typeof res === "object") {
+        const rawList: AvailableSeriesInfo[] = Array.isArray(res.series) ? res.series : [];
+        const filteredList = filterPermittedSeries(rawList);
         return {
           success: Boolean(res.success),
-          series: Array.isArray(res.series) ? res.series : [],
-          totalCount: typeof res.totalCount === "number" ? res.totalCount : (Array.isArray(res.series) ? res.series.length : 0),
+          series: filteredList,
+          totalCount: filteredList.length,
           message: res.message || "Vault series queried.",
         };
       }
@@ -163,18 +173,35 @@ export async function queryVaultCandles(
   limit?: number,
   timeframe: string = "1D"
 ): Promise<VaultQueryResult> {
-  // Absolute bullion exclusion guard (enforced in both native & browser modes)
-  if (/GOLD|SILVER|BULLION|XAU|XAG/i.test(symbol || "")) {
+  const lane = getTimeframeLane(timeframe);
+
+  // Absolute bullion exclusion & Indian market whitelist guard (enforced in both native & browser modes)
+  if (isBullionOrExcluded(symbol)) {
     return {
       success: false,
       symbol,
       timeframe,
+      lane,
       sourceTimeframe: null,
       candles: [],
       totalCount: 0,
       startDate: "N/A",
       endDate: "N/A",
-      message: `Instrument '${symbol}' is excluded under strict bullion exclusion policy.`,
+      message: `Instrument '${symbol}' is excluded under strict gold/silver/bullion exclusion policy.`,
+    };
+  }
+  if (!isPermittedIndianInstrument(symbol)) {
+    return {
+      success: false,
+      symbol,
+      timeframe,
+      lane,
+      sourceTimeframe: null,
+      candles: [],
+      totalCount: 0,
+      startDate: "N/A",
+      endDate: "N/A",
+      message: `Instrument '${symbol}' is outside the permitted Indian market universe (NSE/BSE indices, NIFTY 50 options, MCX energy & base metals).`,
     };
   }
 
@@ -196,12 +223,13 @@ export async function queryVaultCandles(
           success: Boolean(res.success),
           symbol: res.symbol || symbol,
           timeframe: res.timeframe || timeframe,
+          lane: res.lane || lane,
           sourceTimeframe: res.sourceTimeframe ?? null,
           candles: Array.isArray(res.candles) ? res.candles : [],
           totalCount: typeof res.totalCount === "number" ? res.totalCount : (Array.isArray(res.candles) ? res.candles.length : 0),
           startDate: res.startDate || "N/A",
           endDate: res.endDate || "N/A",
-          message: res.message || `No ${timeframe} data stored in vault for ${symbol}.`,
+          message: res.message || `No ${timeframe} (${lane}) data stored in vault for ${symbol}.`,
         };
       }
     } catch (err) {
@@ -272,6 +300,19 @@ export async function checkVaultUpdate(
   currentLatestTs?: string,
   timeframe: string = "1D"
 ): Promise<VaultUpdateCheckResult> {
+  if (!isPermittedIndianInstrument(symbol)) {
+    return {
+      success: false,
+      hasUpdate: false,
+      symbol,
+      currentCount,
+      newCount: 0,
+      newBarsCount: 0,
+      latestTimestamp: currentLatestTs,
+      message: `Instrument '${symbol}' is excluded under strict Indian market & bullion exclusion policy.`,
+    };
+  }
+
   if (typeof window !== "undefined" && typeof window.pywebview?.api?.check_vault_update === "function") {
     try {
       const res = await window.pywebview.api.check_vault_update(
