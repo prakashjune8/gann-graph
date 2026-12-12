@@ -1713,6 +1713,193 @@ export const DraftingToolbar: React.FC<DraftingToolbarProps> = ({
                     );
                   })}
                 </div>
+
+                {/* Edge-to-Edge Cycle Repeat Controls (+ / −) for Master 360 Circle: Price (Y after 360°) & Time (X) */}
+                <div
+                  style={{
+                    display: "flex",
+                    flexDirection: "column",
+                    gap: "3px",
+                    paddingTop: "3px",
+                    borderTop: "1px solid rgba(67, 56, 202, 0.18)",
+                    fontSize: "8.5px",
+                    color: "#312E81",
+                  }}
+                >
+                  {/* Price (Y-Axis) 360° Cycle Repeat */}
+                  <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: "3px" }}>
+                    <span style={{ fontWeight: "bold", minWidth: "44px" }}>Y-Cycle:</span>
+                    <div style={{ display: "flex", alignItems: "center", gap: "3px", flex: 1, justifyContent: "flex-end" }}>
+                      {[1, 2, 3].map((r) => {
+                        const active = (master360Circle.priceRepeat ?? 1) === r;
+                        return (
+                          <button
+                            key={`m360-p-${r}`}
+                            onClick={() => updateMaster360Circle({ priceRepeat: r })}
+                            title={`Stack ${r}× vertical 360° cycles along Y-axis (repeats after 360°)`}
+                            style={{
+                              ...buttonStyle,
+                              padding: "2px 5px",
+                              fontSize: "8.5px",
+                              backgroundColor: active ? "#312E81" : "#FFFFFF",
+                              color: active ? "#FFFFFF" : "#1E2A24",
+                              borderColor: active ? "#312E81" : "rgba(67, 56, 202, 0.35)",
+                              fontWeight: active ? "bold" : "normal",
+                            }}
+                          >
+                            {r}x
+                          </button>
+                        );
+                      })}
+                      {(master360Circle.priceRepeat ?? 1) > 3 && (
+                        <span
+                          style={{
+                            padding: "2px 5px",
+                            fontSize: "8.5px",
+                            fontWeight: "bold",
+                            borderRadius: "3px",
+                            backgroundColor: "#312E81",
+                            color: "#FFFFFF",
+                            border: "1px solid #312E81",
+                          }}
+                        >
+                          {master360Circle.priceRepeat}x
+                        </span>
+                      )}
+                      <button
+                        onClick={() =>
+                          updateMaster360Circle({
+                            priceRepeat: Math.max(1, (master360Circle.priceRepeat ?? 1) - 1),
+                          })
+                        }
+                        disabled={(master360Circle.priceRepeat ?? 1) <= 1}
+                        title="Subtract −1 vertical 360° cycle on Y-axis (min 1x)"
+                        style={{
+                          ...buttonStyle,
+                          padding: "2px 7px",
+                          fontSize: "9.5px",
+                          fontWeight: "bold",
+                          backgroundColor: "#EEF2FF",
+                          color: "#312E81",
+                          borderColor: "#312E81",
+                          opacity: (master360Circle.priceRepeat ?? 1) <= 1 ? 0.45 : 1,
+                          cursor: (master360Circle.priceRepeat ?? 1) <= 1 ? "not-allowed" : "pointer",
+                        }}
+                      >
+                        −
+                      </button>
+                      <button
+                        onClick={() =>
+                          updateMaster360Circle({
+                            priceRepeat: Math.min(12, (master360Circle.priceRepeat ?? 1) + 1),
+                          })
+                        }
+                        disabled={(master360Circle.priceRepeat ?? 1) >= 12}
+                        title="Add +1 vertical 360° cycle above 360° on Y-axis (up to 12x)"
+                        style={{
+                          ...buttonStyle,
+                          padding: "2px 7px",
+                          fontSize: "9.5px",
+                          fontWeight: "bold",
+                          backgroundColor: "#E0E7FF",
+                          color: "#312E81",
+                          borderColor: "#312E81",
+                          opacity: (master360Circle.priceRepeat ?? 1) >= 12 ? 0.45 : 1,
+                          cursor: (master360Circle.priceRepeat ?? 1) >= 12 ? "not-allowed" : "pointer",
+                        }}
+                      >
+                        +
+                      </button>
+                    </div>
+                  </div>
+
+                  {/* Time (X-Axis) Sheet Repeat */}
+                  <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: "3px" }}>
+                    <span style={{ fontWeight: "bold", minWidth: "44px" }}>X-Cycle:</span>
+                    <div style={{ display: "flex", alignItems: "center", gap: "3px", flex: 1, justifyContent: "flex-end" }}>
+                      {[1, 2, 3].map((r) => {
+                        const active = (master360Circle.timeRepeat ?? 1) === r;
+                        return (
+                          <button
+                            key={`m360-t-${r}`}
+                            onClick={() => updateMaster360Circle({ timeRepeat: r })}
+                            title={`Lay ${r}× sheets edge-to-edge East along X-axis`}
+                            style={{
+                              ...buttonStyle,
+                              padding: "2px 5px",
+                              fontSize: "8.5px",
+                              backgroundColor: active ? "#312E81" : "#FFFFFF",
+                              color: active ? "#FFFFFF" : "#1E2A24",
+                              borderColor: active ? "#312E81" : "rgba(67, 56, 202, 0.35)",
+                              fontWeight: active ? "bold" : "normal",
+                            }}
+                          >
+                            {r}x
+                          </button>
+                        );
+                      })}
+                      {(master360Circle.timeRepeat ?? 1) > 3 && (
+                        <span
+                          style={{
+                            padding: "2px 5px",
+                            fontSize: "8.5px",
+                            fontWeight: "bold",
+                            borderRadius: "3px",
+                            backgroundColor: "#312E81",
+                            color: "#FFFFFF",
+                            border: "1px solid #312E81",
+                          }}
+                        >
+                          {master360Circle.timeRepeat}x
+                        </span>
+                      )}
+                      <button
+                        onClick={() =>
+                          updateMaster360Circle({
+                            timeRepeat: Math.max(1, (master360Circle.timeRepeat ?? 1) - 1),
+                          })
+                        }
+                        disabled={(master360Circle.timeRepeat ?? 1) <= 1}
+                        title="Subtract −1 horizontal sheet on X-axis (min 1x)"
+                        style={{
+                          ...buttonStyle,
+                          padding: "2px 7px",
+                          fontSize: "9.5px",
+                          fontWeight: "bold",
+                          backgroundColor: "#EEF2FF",
+                          color: "#312E81",
+                          borderColor: "#312E81",
+                          opacity: (master360Circle.timeRepeat ?? 1) <= 1 ? 0.45 : 1,
+                          cursor: (master360Circle.timeRepeat ?? 1) <= 1 ? "not-allowed" : "pointer",
+                        }}
+                      >
+                        −
+                      </button>
+                      <button
+                        onClick={() =>
+                          updateMaster360Circle({
+                            timeRepeat: Math.min(12, (master360Circle.timeRepeat ?? 1) + 1),
+                          })
+                        }
+                        disabled={(master360Circle.timeRepeat ?? 1) >= 12}
+                        title="Add +1 horizontal sheet East along X-axis (up to 12x)"
+                        style={{
+                          ...buttonStyle,
+                          padding: "2px 7px",
+                          fontSize: "9.5px",
+                          fontWeight: "bold",
+                          backgroundColor: "#E0E7FF",
+                          color: "#312E81",
+                          borderColor: "#312E81",
+                          opacity: (master360Circle.timeRepeat ?? 1) >= 12 ? 0.45 : 1,
+                          cursor: (master360Circle.timeRepeat ?? 1) >= 12 ? "not-allowed" : "pointer",
+                        }}
+                      >
+                        +
+                      </button>
+                    </div>
+                  </div>
+                </div>
               </div>
             </div>
           )}
