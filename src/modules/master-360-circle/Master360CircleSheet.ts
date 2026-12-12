@@ -230,20 +230,21 @@ export function renderMaster360CircleSheet(params: {
   const cellW = singleTileW / TOTAL_COLS;
   const cellH = singleTileH / TOTAL_ROWS;
 
-  // Distinct 4-Channel Drafting Color Hierarchy so Horizontal, Vertical, and 45° Angles are immediately distinguishable:
-  const inkColor = "#1E293B";       // Crisp Charcoal Slate for cell numbers & neutral borders
-  const horizColor = "#0F766E";     // Deep Forest Teal for ALL Horizontal Price/Degree Lines (Y-axis)
-  const vertColor = "#1D4ED8";      // Royal Cobalt Blue for ALL Vertical Time/Column Lines (X-axis)
-  const diagColor = "#D97706";      // Warm Burnt Amber for ALL 45° Inner X-Cross Angles
-  const accentMid = "#B91C1C";      // Classic Gann Crimson for 180° (1/2) & 360° (□0) major cycle walls
-  const paperBg = "rgba(250, 249, 245, 0.92)";
+  // High-Contrast 4-Channel Drafting Color Hierarchy (zero clash with K&E green background grid):
+  const inkColor = "#0F172A";       // Deep Charcoal for cell numbers & neutral text
+  const horizFineColor = "#A855F7"; // Bright Purple for 15° inner horizontal price lines
+  const horizColor = "#7E22CE";     // Vivid Deep Purple for 30° / 90° / 270° horizontal price lines
+  const vertColor = "#1D4ED8";      // Vibrant Royal Blue for 30° / 90° / 180° / 270° vertical time lines
+  const diagColor = "#EA580C";      // Vibrant Burnt Orange for ALL 45° Inner X-Cross Angles
+  const accentMid = "#DC2626";      // Bright Crimson Red for 180° (1/2) & 360° (□0) major cycle walls
+  const paperBg = "rgba(250, 249, 245, 0.94)";
 
-  const fillAlpha = opacity * 0.10;
-  const hairlineAlpha = Math.min(0.62, opacity * 0.95);
-  const fineAlpha = Math.min(0.84, opacity * 1.45);
-  const heavyAlpha = Math.min(0.96, opacity * 2.00);
-  const diagAlpha = Math.min(0.94, opacity * 1.85);
-  const textAlpha = Math.min(0.96, opacity * 2.05);
+  const fillAlpha = opacity * 0.08;
+  const hairlineAlpha = Math.min(0.84, Math.max(0.48, opacity * 1.45));
+  const fineAlpha = Math.min(0.95, Math.max(0.68, opacity * 1.95));
+  const heavyAlpha = Math.min(1.0, Math.max(0.84, opacity * 2.25));
+  const diagAlpha = Math.min(0.98, Math.max(0.76, opacity * 2.10));
+  const textAlpha = Math.min(0.98, Math.max(0.78, opacity * 2.15));
 
   const yAxisW = Math.max(54, Math.min(82, cellW * 1.65));
   const topHdrH = Math.max(20, Math.min(34, cellH * 1.55));
@@ -292,42 +293,42 @@ export function renderMaster360CircleSheet(params: {
       ctx.fillStyle = inkColor;
       ctx.fillRect(rectLeft, rectTop, rectW, rectH);
 
-      // 2. Color-Coded Continuous Solid Internal Gridlines
-      // 2a. Continuous SOLID VERTICAL lines (Royal Cobalt Blue) for every internal 30° column
+      // 2. Color-Coded Pixel-Snapped Continuous Solid Internal Gridlines
+      // 2a. Continuous SOLID VERTICAL lines (Vibrant Royal Blue) for every internal 30° column
       ctx.strokeStyle = vertColor;
       ctx.globalAlpha = fineAlpha;
-      ctx.lineWidth = 0.95;
+      ctx.lineWidth = 1.35;
       ctx.setLineDash([]);
       ctx.beginPath();
       for (let c = 1; c < TOTAL_COLS; c++) {
         if (c === 3 || c === 6 || c === 9 || c === 12) continue;
-        const x = rectLeft + c * cellW;
+        const x = Math.round(rectLeft + c * cellW) + 0.5;
         ctx.moveTo(x, rectTop);
         ctx.lineTo(x, rectBottom);
       }
       ctx.stroke();
 
-      // 2b. Continuous SOLID HORIZONTAL lines (Deep Forest Teal) for every 30° outer-unit boundary (even rows)
+      // 2b. Continuous SOLID HORIZONTAL lines (Vivid Deep Purple) for every 30° outer-unit boundary (even rows)
       ctx.strokeStyle = horizColor;
       ctx.globalAlpha = fineAlpha;
-      ctx.lineWidth = 0.95;
+      ctx.lineWidth = 1.35;
       ctx.beginPath();
       for (let r = 2; r < TOTAL_ROWS; r += 2) {
         if (r % 6 === 0) continue;
-        const y = rectBottom - r * cellH;
+        const y = Math.round(rectBottom - r * cellH) + 0.5;
         ctx.moveTo(rectLeft, y);
         ctx.lineTo(rectRight, y);
       }
       ctx.stroke();
 
-      // 2c. Continuous SOLID fine HORIZONTAL lines (Soft Teal) for every 15° inner-row boundary (odd rows)
-      ctx.strokeStyle = horizColor;
-      ctx.globalAlpha = hairlineAlpha * 0.78;
-      ctx.lineWidth = 0.55;
+      // 2c. Continuous SOLID fine HORIZONTAL lines (Bright Purple) for every 15° inner-row boundary (odd rows)
+      ctx.strokeStyle = horizFineColor;
+      ctx.globalAlpha = hairlineAlpha;
+      ctx.lineWidth = 0.9;
       ctx.setLineDash([]);
       ctx.beginPath();
       for (let r = 1; r < TOTAL_ROWS; r += 2) {
-        const y = rectBottom - r * cellH;
+        const y = Math.round(rectBottom - r * cellH) + 0.5;
         ctx.moveTo(rectLeft, y);
         ctx.lineTo(rectRight, y);
       }
@@ -337,52 +338,55 @@ export function renderMaster360CircleSheet(params: {
       ctx.setLineDash([]);
       ctx.globalAlpha = heavyAlpha;
 
-      // Top & Bottom Horizontal Frame Edges (Teal, Crimson seam between stacked Y-Cycles)
+      // Top & Bottom Horizontal Frame Edges (Vivid Purple; Crimson seam between stacked Y-Cycles)
+      const yTopSnap = Math.round(rectTop) + 0.5;
+      const yBotSnap = Math.round(rectBottom) + 0.5;
       ctx.beginPath();
       ctx.strokeStyle = horizColor;
-      ctx.lineWidth = 1.7;
-      ctx.moveTo(rectLeft, rectTop);
-      ctx.lineTo(rectRight, rectTop);
+      ctx.lineWidth = 2.0;
+      ctx.moveTo(rectLeft, yTopSnap);
+      ctx.lineTo(rectRight, yTopSnap);
       ctx.stroke();
 
       ctx.beginPath();
       ctx.strokeStyle = ty > 0 ? accentMid : horizColor;
-      ctx.lineWidth = ty > 0 ? 2.1 : 1.7;
-      ctx.moveTo(rectLeft, rectBottom);
-      ctx.lineTo(rectRight, rectBottom);
+      ctx.lineWidth = ty > 0 ? 2.4 : 2.0;
+      ctx.moveTo(rectLeft, yBotSnap);
+      ctx.lineTo(rectRight, yBotSnap);
       ctx.stroke();
 
-      // Left Vertical Frame Edge (Cobalt Blue)
+      // Left Vertical Frame Edge (Royal Blue)
+      const xLeftSnap = Math.round(rectLeft) + 0.5;
       ctx.beginPath();
       ctx.strokeStyle = vertColor;
-      ctx.lineWidth = 1.7;
-      ctx.moveTo(rectLeft, rectTop);
-      ctx.lineTo(rectLeft, rectBottom);
+      ctx.lineWidth = 2.0;
+      ctx.moveTo(xLeftSnap, rectTop);
+      ctx.lineTo(xLeftSnap, rectBottom);
       ctx.stroke();
 
-      // Heavy vertical quarter walls (Cobalt Blue): Col 3 (90°), Col 6 (180°), Col 9 (270°), Col 12 (360° □0 in Crimson)
+      // Heavy vertical quarter walls (Royal Blue): Col 3 (90°), Col 6 (180°), Col 9 (270°), Col 12 (360° □0 in Crimson)
       for (const c of [3, 6, 9, 12]) {
-        const x = rectLeft + c * cellW;
+        const x = Math.round(rectLeft + c * cellW) + 0.5;
         ctx.beginPath();
         ctx.strokeStyle = c === 12 ? accentMid : vertColor;
-        ctx.lineWidth = c === 12 ? 2.1 : 1.65;
+        ctx.lineWidth = c === 12 ? 2.4 : 2.0;
         ctx.moveTo(x, rectTop);
         ctx.lineTo(x, rectBottom);
         ctx.stroke();
       }
 
-      // Heavy horizontal quarter walls (Teal): Row 6 (1/4), Row 12 (1/2 in Crimson), Row 18 (3/4)
+      // Heavy horizontal quarter walls (Vivid Purple): Row 6 (1/4), Row 12 (1/2 in Crimson), Row 18 (3/4)
       for (const r of [6, 12, 18]) {
-        const y = rectBottom - r * cellH;
+        const y = Math.round(rectBottom - r * cellH) + 0.5;
         ctx.beginPath();
         ctx.strokeStyle = r === 12 ? accentMid : horizColor;
-        ctx.lineWidth = r === 12 ? 2.0 : 1.65;
+        ctx.lineWidth = r === 12 ? 2.4 : 2.0;
         ctx.moveTo(rectLeft, y);
         ctx.lineTo(rectRight, y);
         ctx.stroke();
       }
 
-      // 4. EXACT INNER ANGLES (Warm Burnt Amber): Crisp 45° X-Cross Diagonals inside EVERY 3-col × 6-row block
+      // 4. EXACT INNER ANGLES (Vibrant Burnt Orange): Crisp 45° X-Cross Diagonals inside EVERY 3-col × 6-row block
       ctx.save();
       ctx.beginPath();
       ctx.rect(rectLeft, rectTop, rectW, rectH);
@@ -390,7 +394,7 @@ export function renderMaster360CircleSheet(params: {
 
       ctx.strokeStyle = diagColor;
       ctx.globalAlpha = diagAlpha;
-      ctx.lineWidth = 1.4;
+      ctx.lineWidth = 1.6;
       ctx.setLineDash([]);
       ctx.beginPath();
       for (let c0 = 0; c0 < TOTAL_COLS; c0 += 3) {
@@ -471,11 +475,11 @@ export function renderMaster360CircleSheet(params: {
       const tileLeft = overallLeft + tx * singleTileW;
       if (tileLeft + singleTileW < q1ClipLeft - 10 || tileLeft > q1ClipRight + 10) continue;
 
-      ctx.lineWidth = 0.75;
-      ctx.strokeStyle = inkColor;
+      ctx.lineWidth = 0.9;
+      ctx.strokeStyle = vertColor;
       ctx.beginPath();
       for (let c = 1; c <= TOTAL_COLS; c++) {
-        const x = tileLeft + c * cellW;
+        const x = Math.round(tileLeft + c * cellW) + 0.5;
         if (x < q1ClipLeft - 4 || x > q1ClipRight + 4) continue;
         ctx.moveTo(x, topBoxTop);
         ctx.lineTo(x, topBoxBottom);
@@ -483,7 +487,7 @@ export function renderMaster360CircleSheet(params: {
       ctx.stroke();
 
       ctx.font = `bold ${hdrFont}px 'Courier New', Courier, monospace`;
-      ctx.fillStyle = inkColor;
+      ctx.fillStyle = vertColor;
       ctx.textAlign = "center";
       ctx.textBaseline = "middle";
       for (let c = 0; c < TOTAL_COLS; c++) {
@@ -502,7 +506,7 @@ export function renderMaster360CircleSheet(params: {
 
   // Title banner with compact color legend pinned cleanly above top header box
   const repTag = tRep > 1 || pRep > 1 ? ` • ${tRep}×${pRep}` : "";
-  const titleText = `Master 360° [TEST] ${scaleFactor}×${repTag} | ━ H-Price:Teal  ┃ V-Time:Blue  ╳ 45°:Amber  ━ 180°/360°:Red`;
+  const titleText = `Master 360° [TEST] ${scaleFactor}×${repTag} | ━ H-Price:Purple  ┃ V-Time:Blue  ╳ 45°:Orange  ━ 180°/360°:Red`;
   ctx.save();
   ctx.font = "bold 9.5px 'Courier New', Courier, monospace";
   const tw = ctx.measureText(titleText).width + 12;
@@ -573,14 +577,14 @@ export function renderMaster360CircleSheet(params: {
         ctx.stroke();
       }
 
-      // Light horizontal extensions for every 30° outer-unit boundary (even rows)
-      ctx.strokeStyle = inkColor;
-      ctx.lineWidth = 0.6;
+      // Light horizontal extensions for every 30° outer-unit boundary (even rows, Vivid Purple)
+      ctx.strokeStyle = horizColor;
+      ctx.lineWidth = 0.85;
       ctx.globalAlpha = fineAlpha;
       ctx.beginPath();
       for (let r = 2; r < TOTAL_ROWS; r += 2) {
         if (r % 6 === 0) continue;
-        const y = tileBottom - r * cellH;
+        const y = Math.round(tileBottom - r * cellH) + 0.5;
         if (y < q1ClipTop - 2 || y > q1ClipBottom + 2) continue;
         ctx.moveTo(yAxisLeft, y);
         ctx.lineTo(yAxisRight, y);
@@ -588,24 +592,24 @@ export function renderMaster360CircleSheet(params: {
       ctx.stroke();
 
       // Heavy quarter horizontal extensions (rows 6, 12, 18)
-      ctx.globalAlpha = Math.min(0.95, opacity + 0.44);
+      ctx.globalAlpha = Math.min(0.96, opacity + 0.48);
       for (const r of [6, 12, 18]) {
-        const y = tileBottom - r * cellH;
+        const y = Math.round(tileBottom - r * cellH) + 0.5;
         if (y < q1ClipTop - 2 || y > q1ClipBottom + 2) continue;
         ctx.beginPath();
-        ctx.strokeStyle = r === 12 ? accentMid : inkColor;
-        ctx.lineWidth = r === 12 ? 1.5 : 1.15;
+        ctx.strokeStyle = r === 12 ? accentMid : horizColor;
+        ctx.lineWidth = r === 12 ? 1.8 : 1.35;
         ctx.moveTo(yAxisLeft, y);
         ctx.lineTo(yAxisRight, y);
         ctx.stroke();
       }
 
       // Short horizontal mid-pair divider ticks between (1|2), (3|4), ..., (23|24)
-      ctx.strokeStyle = inkColor;
+      ctx.strokeStyle = horizFineColor;
       ctx.lineWidth = 1.0;
       ctx.beginPath();
       for (let r = 1; r < TOTAL_ROWS; r += 2) {
-        const y = tileBottom - r * cellH;
+        const y = Math.round(tileBottom - r * cellH) + 0.5;
         if (y < q1ClipTop - 2 || y > q1ClipBottom + 2) continue;
         ctx.moveTo(yAxisRight - yAxisW * 0.40, y);
         ctx.lineTo(yAxisRight, y);
@@ -678,11 +682,11 @@ export function renderMaster360CircleSheet(params: {
       if (tileLeft + singleTileW < q1ClipLeft - 10 || tileLeft > q1ClipRight + 10) continue;
 
       for (let c = 0; c <= TOTAL_COLS; c++) {
-        const x = tileLeft + c * cellW;
+        const x = Math.round(tileLeft + c * cellW) + 0.5;
         if (x < q1ClipLeft - 4 || x > q1ClipRight + 4) continue;
         ctx.beginPath();
-        ctx.strokeStyle = c === 12 ? accentMid : inkColor;
-        ctx.lineWidth = c === 0 || c === 3 || c === 6 || c === 9 || c === 12 || c === TOTAL_COLS ? 1.5 : 0.9;
+        ctx.strokeStyle = c === 12 ? accentMid : vertColor;
+        ctx.lineWidth = c === 0 || c === 3 || c === 6 || c === 9 || c === 12 || c === TOTAL_COLS ? 1.7 : 1.0;
         ctx.moveTo(x, botBoxTop);
         ctx.lineTo(x, botBoxBottom);
         ctx.stroke();
@@ -698,7 +702,7 @@ export function renderMaster360CircleSheet(params: {
         ctx.save();
         ctx.translate(cx, midY);
         ctx.rotate(-Math.PI / 2);
-        ctx.fillStyle = c === 11 ? accentMid : inkColor;
+        ctx.fillStyle = c === 11 ? accentMid : vertColor;
         ctx.fillText(`${spec.deg} ${spec.frac}`, 0, 0);
         ctx.restore();
       }
