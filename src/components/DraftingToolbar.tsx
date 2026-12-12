@@ -1714,6 +1714,26 @@ export const DraftingToolbar: React.FC<DraftingToolbarProps> = ({
                   })}
                 </div>
 
+                <div
+                  style={{
+                    display: "flex",
+                    alignItems: "center",
+                    justifyContent: "space-between",
+                    fontSize: "8px",
+                    padding: "3px 5px",
+                    borderRadius: "3px",
+                    backgroundColor: "#F8FAFC",
+                    border: "1px solid rgba(30, 41, 59, 0.16)",
+                    fontWeight: "bold",
+                  }}
+                  title="Color code for Master Chart 360 Circle lines"
+                >
+                  <span style={{ color: "#0F766E" }}>━ H-Price</span>
+                  <span style={{ color: "#1D4ED8" }}>┃ V-Time</span>
+                  <span style={{ color: "#D97706" }}>╳ 45° Angle</span>
+                  <span style={{ color: "#B91C1C" }}>━ 180°/360°</span>
+                </div>
+
                 {/* Edge-to-Edge Cycle Repeat Controls (+ / −) for Master 360 Circle: Price (Y after 360°) & Time (X) */}
                 <div
                   style={{

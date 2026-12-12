@@ -230,11 +230,13 @@ export function renderMaster360CircleSheet(params: {
   const cellW = singleTileW / TOTAL_COLS;
   const cellH = singleTileH / TOTAL_ROWS;
 
-  // Classic crisp charcoal-indigo drafting ink for authentic Gann transparency contrast
-  const inkColor = "#1E1B4B";
-  const diagColor = "#312E81";
-  const accentMid = "#991B1B";
-  const paperBg = "rgba(250, 249, 245, 0.90)";
+  // Distinct 4-Channel Drafting Color Hierarchy so Horizontal, Vertical, and 45° Angles are immediately distinguishable:
+  const inkColor = "#1E293B";       // Crisp Charcoal Slate for cell numbers & neutral borders
+  const horizColor = "#0F766E";     // Deep Forest Teal for ALL Horizontal Price/Degree Lines (Y-axis)
+  const vertColor = "#1D4ED8";      // Royal Cobalt Blue for ALL Vertical Time/Column Lines (X-axis)
+  const diagColor = "#D97706";      // Warm Burnt Amber for ALL 45° Inner X-Cross Angles
+  const accentMid = "#B91C1C";      // Classic Gann Crimson for 180° (1/2) & 360° (□0) major cycle walls
+  const paperBg = "rgba(250, 249, 245, 0.92)";
 
   const fillAlpha = opacity * 0.10;
   const hairlineAlpha = Math.min(0.62, opacity * 0.95);
@@ -290,9 +292,9 @@ export function renderMaster360CircleSheet(params: {
       ctx.fillStyle = inkColor;
       ctx.fillRect(rectLeft, rectTop, rectW, rectH);
 
-      // 2. Crisp Continuous Solid Internal Gridlines
-      // 2a. Continuous SOLID vertical lines for every internal 30° column
-      ctx.strokeStyle = inkColor;
+      // 2. Color-Coded Continuous Solid Internal Gridlines
+      // 2a. Continuous SOLID VERTICAL lines (Royal Cobalt Blue) for every internal 30° column
+      ctx.strokeStyle = vertColor;
       ctx.globalAlpha = fineAlpha;
       ctx.lineWidth = 0.95;
       ctx.setLineDash([]);
@@ -305,7 +307,10 @@ export function renderMaster360CircleSheet(params: {
       }
       ctx.stroke();
 
-      // 2b. Continuous SOLID horizontal lines for every 30° outer-unit boundary (even rows)
+      // 2b. Continuous SOLID HORIZONTAL lines (Deep Forest Teal) for every 30° outer-unit boundary (even rows)
+      ctx.strokeStyle = horizColor;
+      ctx.globalAlpha = fineAlpha;
+      ctx.lineWidth = 0.95;
       ctx.beginPath();
       for (let r = 2; r < TOTAL_ROWS; r += 2) {
         if (r % 6 === 0) continue;
@@ -315,8 +320,9 @@ export function renderMaster360CircleSheet(params: {
       }
       ctx.stroke();
 
-      // 2c. Continuous SOLID fine horizontal lines for every 15° inner-row boundary (odd rows)
-      ctx.globalAlpha = hairlineAlpha;
+      // 2c. Continuous SOLID fine HORIZONTAL lines (Soft Teal) for every 15° inner-row boundary (odd rows)
+      ctx.strokeStyle = horizColor;
+      ctx.globalAlpha = hairlineAlpha * 0.78;
       ctx.lineWidth = 0.55;
       ctx.setLineDash([]);
       ctx.beginPath();
@@ -329,44 +335,54 @@ export function renderMaster360CircleSheet(params: {
 
       // 3. Heavy Quarter-Cycle Borders & Tile Outer Frame (90°, 180°, 270°, 360°)
       ctx.setLineDash([]);
-      ctx.strokeStyle = inkColor;
       ctx.globalAlpha = heavyAlpha;
-      ctx.lineWidth = 1.8;
-      ctx.strokeRect(rectLeft, rectTop, rectW, rectH);
 
-      // Highlight 360° seam between stacked vertical cycles (ty > 0)
-      if (ty > 0) {
-        ctx.beginPath();
-        ctx.strokeStyle = accentMid;
-        ctx.lineWidth = 2.1;
-        ctx.moveTo(rectLeft, rectBottom);
-        ctx.lineTo(rectRight, rectBottom);
-        ctx.stroke();
-      }
+      // Top & Bottom Horizontal Frame Edges (Teal, Crimson seam between stacked Y-Cycles)
+      ctx.beginPath();
+      ctx.strokeStyle = horizColor;
+      ctx.lineWidth = 1.7;
+      ctx.moveTo(rectLeft, rectTop);
+      ctx.lineTo(rectRight, rectTop);
+      ctx.stroke();
 
-      // Heavy vertical quarter walls: Col 3 (90°), Col 6 (180°), Col 9 (270°), Col 12 (360° □0)
+      ctx.beginPath();
+      ctx.strokeStyle = ty > 0 ? accentMid : horizColor;
+      ctx.lineWidth = ty > 0 ? 2.1 : 1.7;
+      ctx.moveTo(rectLeft, rectBottom);
+      ctx.lineTo(rectRight, rectBottom);
+      ctx.stroke();
+
+      // Left Vertical Frame Edge (Cobalt Blue)
+      ctx.beginPath();
+      ctx.strokeStyle = vertColor;
+      ctx.lineWidth = 1.7;
+      ctx.moveTo(rectLeft, rectTop);
+      ctx.lineTo(rectLeft, rectBottom);
+      ctx.stroke();
+
+      // Heavy vertical quarter walls (Cobalt Blue): Col 3 (90°), Col 6 (180°), Col 9 (270°), Col 12 (360° □0 in Crimson)
       for (const c of [3, 6, 9, 12]) {
         const x = rectLeft + c * cellW;
         ctx.beginPath();
-        ctx.strokeStyle = c === 12 ? accentMid : inkColor;
-        ctx.lineWidth = c === 12 ? 2.1 : 1.6;
+        ctx.strokeStyle = c === 12 ? accentMid : vertColor;
+        ctx.lineWidth = c === 12 ? 2.1 : 1.65;
         ctx.moveTo(x, rectTop);
         ctx.lineTo(x, rectBottom);
         ctx.stroke();
       }
 
-      // Heavy horizontal quarter walls: Row 6 (1/4), Row 12 (1/2), Row 18 (3/4)
+      // Heavy horizontal quarter walls (Teal): Row 6 (1/4), Row 12 (1/2 in Crimson), Row 18 (3/4)
       for (const r of [6, 12, 18]) {
         const y = rectBottom - r * cellH;
         ctx.beginPath();
-        ctx.strokeStyle = r === 12 ? accentMid : inkColor;
-        ctx.lineWidth = r === 12 ? 1.95 : 1.6;
+        ctx.strokeStyle = r === 12 ? accentMid : horizColor;
+        ctx.lineWidth = r === 12 ? 2.0 : 1.65;
         ctx.moveTo(rectLeft, y);
         ctx.lineTo(rectRight, y);
         ctx.stroke();
       }
 
-      // 4. EXACT INNER ANGLES: Crisp 45° X-Cross Diagonals inside EVERY 3-col × 6-row (90° × 90°) block
+      // 4. EXACT INNER ANGLES (Warm Burnt Amber): Crisp 45° X-Cross Diagonals inside EVERY 3-col × 6-row block
       ctx.save();
       ctx.beginPath();
       ctx.rect(rectLeft, rectTop, rectW, rectH);
@@ -374,7 +390,7 @@ export function renderMaster360CircleSheet(params: {
 
       ctx.strokeStyle = diagColor;
       ctx.globalAlpha = diagAlpha;
-      ctx.lineWidth = 1.25;
+      ctx.lineWidth = 1.4;
       ctx.setLineDash([]);
       ctx.beginPath();
       for (let c0 = 0; c0 < TOTAL_COLS; c0 += 3) {
@@ -484,9 +500,9 @@ export function renderMaster360CircleSheet(params: {
     ctx.restore();
   }
 
-  // Title banner pinned cleanly above top header box
-  const repTag = tRep > 1 || pRep > 1 ? ` • ${tRep}×${pRep} Cycles` : "";
-  const titleText = `Master 360° Circle Chart [TEST] • ${scaleFactor}×${repTag} (${anchor.anchorLabel} • ₹${safePpu}/sq)`;
+  // Title banner with compact color legend pinned cleanly above top header box
+  const repTag = tRep > 1 || pRep > 1 ? ` • ${tRep}×${pRep}` : "";
+  const titleText = `Master 360° [TEST] ${scaleFactor}×${repTag} | ━ H-Price:Teal  ┃ V-Time:Blue  ╳ 45°:Amber  ━ 180°/360°:Red`;
   ctx.save();
   ctx.font = "bold 9.5px 'Courier New', Courier, monospace";
   const tw = ctx.measureText(titleText).width + 12;
