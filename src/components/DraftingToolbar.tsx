@@ -22,7 +22,7 @@ import {
   PERMANENT_CHART_PRESETS,
   OVERLAY_PRICE_MULTIPLIERS,
 } from "../modules/transparent-overlay";
-import { MenuBarController, MenuBarUISupport, useMenuBarLayout } from "../modules/menu-bar";
+import { MenuBarController, MenuBarUISupport, useMenuBarLayout, LINE_TOOL_MENU_ITEMS } from "../modules/menu-bar";
 
 interface DraftingToolbarProps {
   showGannRay: boolean;
@@ -116,9 +116,6 @@ export const DraftingToolbar: React.FC<DraftingToolbarProps> = ({
   const lineDrawings = useGridState((s) => s.lineDrawings);
   const activeLineTool = useGridState((s) => s.activeLineTool);
   const selectedLineId = useGridState((s) => s.selectedLineId);
-  const setActiveLineTool = useGridState((s) => s.setActiveLineTool);
-  const deleteLineDrawing = useGridState((s) => s.deleteLineDrawing);
-  const clearAllLineDrawings = useGridState((s) => s.clearAllLineDrawings);
 
   const [pinDateInput, setPinDateInput] = useState("");
   const [pinLabelInput, setPinLabelInput] = useState("");
@@ -137,11 +134,12 @@ export const DraftingToolbar: React.FC<DraftingToolbarProps> = ({
   const [customSquareN, setCustomSquareN] = useState("");
   const [customPermN, setCustomPermN] = useState("");
   const [customOverlayMult, setCustomOverlayMult] = useState("");
-  type DropdownMenuKey = "NONE" | "TOOLS" | "OVERLAYS" | "SHEETS" | "TIME_CYCLES" | "SCALING";
+  type DropdownMenuKey = "NONE" | "TOOLS" | "LINES" | "OVERLAYS" | "SHEETS" | "TIME_CYCLES" | "SCALING";
   const isSeedModalOpen = activeToolbarPanel === "SEEDS";
   const isSutraScaleModalOpen = activeToolbarPanel === "SUTRASCALE";
   const openMenu: DropdownMenuKey =
     activeToolbarPanel === "TOOLS" ||
+    activeToolbarPanel === "LINES" ||
     activeToolbarPanel === "OVERLAYS" ||
     activeToolbarPanel === "SHEETS" ||
     activeToolbarPanel === "TIME_CYCLES" ||
@@ -519,33 +517,27 @@ export const DraftingToolbar: React.FC<DraftingToolbarProps> = ({
                     </span>
                   </div>
                   <div style={{ display: "flex", gap: "4px" }}>
-                    {(
-                      [
-                        { id: "TRENDLINE", icon: "╱", label: "Trendline", color: "#0F766E", bg: "#CCFBF1" },
-                        { id: "HORIZONTAL", icon: "─", label: "Horizontal", color: "#1D4ED8", bg: "#DBEAFE" },
-                        { id: "VERTICAL", icon: "│", label: "Vertical", color: "#B45309", bg: "#FEF3C7" },
-                      ] as const
-                    ).map((lt) => {
+                    {LINE_TOOL_MENU_ITEMS.map((lt) => {
                       const isArmed = activeLineTool === lt.id;
                       return (
                         <button
                           key={lt.id}
-                          onClick={() => setActiveLineTool(isArmed ? "NONE" : lt.id)}
-                          title={`${lt.label}: Draw independent ${lt.label.toLowerCase()} in Quadrant I (Esc to cancel)`}
+                          onClick={() => MenuBarController.toggleLineTool(lt.id)}
+                          title={`${lt.label}: ${lt.desc} (Esc to cancel)`}
                           style={{
                             ...buttonStyle,
                             flex: 1,
                             justifyContent: "center",
                             padding: "5px 4px",
                             fontSize: "9px",
-                            backgroundColor: isArmed ? lt.bg : "#FFFFFF",
+                            backgroundColor: isArmed ? lt.activeBg : "#FFFFFF",
                             borderColor: isArmed ? lt.color : "rgba(74, 120, 102, 0.35)",
                             color: isArmed ? lt.color : "#1E2A24",
                             fontWeight: isArmed ? "bold" : "normal",
                           }}
                         >
                           <span>{lt.icon}</span>
-                          <span>{lt.label}</span>
+                          <span>{lt.shortLabel}</span>
                         </button>
                       );
                     })}
@@ -554,7 +546,7 @@ export const DraftingToolbar: React.FC<DraftingToolbarProps> = ({
                     <div style={{ display: "flex", gap: "4px", marginTop: "1px" }}>
                       {selectedLineId && (
                         <button
-                          onClick={() => deleteLineDrawing(selectedLineId)}
+                          onClick={() => MenuBarController.removeSelectedLine()}
                           title="Remove the currently selected independent line (or press Delete)"
                           style={{
                             ...buttonStyle,
@@ -573,7 +565,7 @@ export const DraftingToolbar: React.FC<DraftingToolbarProps> = ({
                       )}
                       {lineDrawings.length > 0 && (
                         <button
-                          onClick={() => clearAllLineDrawings()}
+                          onClick={() => MenuBarController.clearAllLines()}
                           title="Clear all independent line drawings (undoable with Ctrl+Z)"
                           style={{
                             ...buttonStyle,
@@ -750,6 +742,159 @@ export const DraftingToolbar: React.FC<DraftingToolbarProps> = ({
                   </div>
                 )}
               </div>
+            </div>
+          )}
+        </div>
+
+        {/* 1b. DEDICATED FRONTLINE LINE TOOLS MENU (Driven by MenuBarController + LineToolsEngine) */}
+        <div style={{ position: "relative" }}>
+          <button
+            onClick={() => {
+              setIsSeedModalOpen(false);
+              MenuBarController.toggleFrontline("LINES");
+            }}
+            style={MenuBarUISupport.getFrontlinePillStyle({
+              active: openMenu === "LINES" || lineDrawings.length > 0,
+              armed: activeLineTool !== "NONE",
+              accentColor: "#0F766E",
+              activeBg: "#CCFBF1",
+            })}
+            title="Independent Line Tools: Standard Trendline, Horizontal Line & Vertical Line (Quadrant I)"
+          >
+            <span>╱</span>
+            {!barLayout.isCompactViewport && <span>Lines</span>}
+            {lineDrawings.length > 0 && (
+              <span style={MenuBarUISupport.getBadgeStyle("#0F766E", "#FFFFFF")}>
+                {lineDrawings.length}
+              </span>
+            )}
+            {activeLineTool !== "NONE" ? " ●" : ""}
+          </button>
+
+          {openMenu === "LINES" && (
+            <div
+              style={{
+                position: "absolute",
+                top: "100%",
+                left: 0,
+                marginTop: "6px",
+                width: "242px",
+                backgroundColor: "#FAF9F5",
+                border: "1.5px solid #0F766E",
+                borderRadius: "6px",
+                padding: "8px",
+                boxShadow: "0 8px 24px rgba(30, 42, 36, 0.22)",
+                zIndex: 1000,
+                display: "flex",
+                flexDirection: "column",
+                gap: "5px",
+                fontFamily: "'Courier New', Courier, monospace",
+              }}
+            >
+              <div
+                style={{
+                  fontSize: "9px",
+                  fontWeight: "bold",
+                  color: "#0F766E",
+                  borderBottom: "1px solid rgba(15, 118, 110, 0.25)",
+                  paddingBottom: "3px",
+                  display: "flex",
+                  justifyContent: "space-between",
+                  alignItems: "center",
+                }}
+              >
+                <span>LINE TOOLS</span>
+                <span style={{ fontSize: "8.5px", fontWeight: "normal", color: "#546E7A" }}>
+                  {activeLineTool !== "NONE"
+                    ? "ARMED"
+                    : lineDrawings.length > 0
+                    ? `${lineDrawings.length} drawn`
+                    : "OFF"}
+                </span>
+              </div>
+
+              {LINE_TOOL_MENU_ITEMS.map((lt) => {
+                const isArmed = activeLineTool === lt.id;
+                return (
+                  <button
+                    key={`menu-${lt.id}`}
+                    onClick={() => MenuBarController.toggleLineTool(lt.id)}
+                    title={lt.desc}
+                    style={{
+                      ...buttonStyle,
+                      display: "flex",
+                      alignItems: "center",
+                      width: "100%",
+                      justifyContent: "space-between",
+                      padding: "6px 9px",
+                      fontSize: "10px",
+                      backgroundColor: isArmed ? lt.activeBg : "#FFFFFF",
+                      borderColor: isArmed ? lt.color : "rgba(15, 118, 110, 0.35)",
+                      color: isArmed ? lt.color : "#1E2A24",
+                      fontWeight: isArmed ? "bold" : "normal",
+                    }}
+                  >
+                    <span>
+                      <span style={{ marginRight: "6px", fontWeight: "bold", color: lt.color }}>
+                        {lt.icon}
+                      </span>
+                      {lt.label}
+                    </span>
+                    <span style={{ fontSize: "9px", opacity: isArmed ? 1 : 0.72 }}>
+                      {isArmed ? "● ARMED" : "Draw"}
+                    </span>
+                  </button>
+                );
+              })}
+
+              {(selectedLineId || lineDrawings.length > 0) && (
+                <div
+                  style={{
+                    display: "flex",
+                    gap: "4px",
+                    paddingTop: "4px",
+                    borderTop: "1px solid rgba(15, 118, 110, 0.20)",
+                  }}
+                >
+                  {selectedLineId && (
+                    <button
+                      onClick={() => MenuBarController.removeSelectedLine()}
+                      title="Remove the currently selected line (or press Delete)"
+                      style={{
+                        ...buttonStyle,
+                        flex: 1,
+                        justifyContent: "center",
+                        padding: "4px 6px",
+                        fontSize: "8.5px",
+                        backgroundColor: "#FEF2F2",
+                        borderColor: "#DC2626",
+                        color: "#B91C1C",
+                        fontWeight: "bold",
+                      }}
+                    >
+                      Remove Selected
+                    </button>
+                  )}
+                  {lineDrawings.length > 0 && (
+                    <button
+                      onClick={() => MenuBarController.clearAllLines()}
+                      title="Clear all independent lines (undoable with Ctrl+Z)"
+                      style={{
+                        ...buttonStyle,
+                        flex: 1,
+                        justifyContent: "center",
+                        padding: "4px 6px",
+                        fontSize: "8.5px",
+                        backgroundColor: "#FFFFFF",
+                        borderColor: "rgba(185, 28, 28, 0.45)",
+                        color: "#991B1B",
+                      }}
+                    >
+                      Clear ({lineDrawings.length})
+                    </button>
+                  )}
+                </div>
+              )}
             </div>
           )}
         </div>

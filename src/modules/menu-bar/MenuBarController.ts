@@ -1,15 +1,62 @@
 import { RefObject } from "react";
 import { useGridState, ActiveToolbarPanel } from "../../store/useGridState";
 import { clearScriptWorkspace } from "../../utils/scriptWorkspacePersistence";
+import {
+  LineToolType,
+  ActiveLineDrawTool,
+  getDefaultLineColor,
+  getLineToolLabel,
+} from "../line-tools";
 import { MenuBarUISupport } from "./MenuBarUISupport";
 
 export type FrontlineShelfId =
   | "TOOLS"
+  | "LINES"
   | "SEEDS"
   | "OVERLAYS"
   | "SHEETS"
   | "TIME_CYCLES"
   | "SCALING";
+
+export interface LineToolMenuItem {
+  id: LineToolType;
+  icon: string;
+  label: string;
+  shortLabel: string;
+  color: string;
+  activeBg: string;
+  desc: string;
+}
+
+export const LINE_TOOL_MENU_ITEMS: readonly LineToolMenuItem[] = [
+  {
+    id: "TRENDLINE",
+    icon: "╱",
+    label: getLineToolLabel("TRENDLINE"),
+    shortLabel: "Trendline",
+    color: getDefaultLineColor("TRENDLINE"),
+    activeBg: "#CCFBF1",
+    desc: "2-point finite trendline segment in Quadrant I (price >= 0)",
+  },
+  {
+    id: "HORIZONTAL",
+    icon: "─",
+    label: getLineToolLabel("HORIZONTAL"),
+    shortLabel: "Horizontal",
+    color: getDefaultLineColor("HORIZONTAL"),
+    activeBg: "#DBEAFE",
+    desc: "1-click horizontal price line across Quadrant I (price >= 0)",
+  },
+  {
+    id: "VERTICAL",
+    icon: "│",
+    label: getLineToolLabel("VERTICAL"),
+    shortLabel: "Vertical",
+    color: getDefaultLineColor("VERTICAL"),
+    activeBg: "#FEF3C7",
+    desc: "1-click vertical time line across Quadrant I (+x >= 0)",
+  },
+];
 
 export type ToolsSubShelfId = "DRAWING_ANCHOR" | "SUTRASCALE" | "ANALYSIS";
 
@@ -40,6 +87,14 @@ export const FRONTLINE_SHELF_SPECS: FrontlineShelfSpec[] = [
     title: "Tools Draw-Down Shelf: (a) Drawing & Anchor, (b) SutraScale, (c) Analysis Tools",
     accentColor: "#1B5E20",
     activeBg: "#E8F5E9",
+  },
+  {
+    id: "LINES",
+    icon: "╱",
+    label: "Lines",
+    title: "Independent Line Tools: Standard Trendline, Horizontal Line & Vertical Line (Quadrant I)",
+    accentColor: "#0F766E",
+    activeBg: "#CCFBF1",
   },
   {
     id: "SEEDS",
@@ -110,6 +165,7 @@ export const TOOLS_SUBSHELF_SPECS: ToolsSubShelfSpec[] = [
 
 const DROPDOWN_SHELVES = new Set<ActiveToolbarPanel>([
   "TOOLS",
+  "LINES",
   "SEEDS",
   "OVERLAYS",
   "SHEETS",
@@ -182,6 +238,39 @@ class MenuBarControllerClass {
    */
   public closeAll(): void {
     useGridState.getState().closeAllToolbarPanels();
+  }
+
+  /**
+   * Independent Line Tools Controller Actions (Standard Trendline, Horizontal Line, Vertical Line).
+   * Arming/disarming never pollutes Undo/Redo; adding/removing/clearing lines is recorded in Undo/Redo.
+   */
+  public getActiveLineTool(): ActiveLineDrawTool {
+    return useGridState.getState().activeLineTool;
+  }
+
+  public toggleLineTool(tool: LineToolType): void {
+    const store = useGridState.getState();
+    const next: ActiveLineDrawTool = store.activeLineTool === tool ? "NONE" : tool;
+    store.setActiveLineTool(next);
+  }
+
+  public disarmLineTool(): void {
+    useGridState.getState().setActiveLineTool("NONE");
+  }
+
+  public removeSelectedLine(): void {
+    const store = useGridState.getState();
+    if (!store.selectedLineId) return;
+    store.deleteLineDrawing(store.selectedLineId);
+    this.showActionToast("🗑 Removed selected line");
+  }
+
+  public clearAllLines(): void {
+    const store = useGridState.getState();
+    if (store.lineDrawings.length === 0) return;
+    const count = store.lineDrawings.length;
+    store.clearAllLineDrawings();
+    this.showActionToast(`🧹 Cleared ${count} line${count > 1 ? "s" : ""}`);
   }
 
   /**

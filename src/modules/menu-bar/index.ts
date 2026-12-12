@@ -2,12 +2,14 @@ export {
   MenuBarController,
   FRONTLINE_SHELF_SPECS,
   TOOLS_SUBSHELF_SPECS,
+  LINE_TOOL_MENU_ITEMS,
 } from "./MenuBarController";
 export type {
   FrontlineShelfId,
   ToolsSubShelfId,
   FrontlineShelfSpec,
   ToolsSubShelfSpec,
+  LineToolMenuItem,
 } from "./MenuBarController";
 
 export {

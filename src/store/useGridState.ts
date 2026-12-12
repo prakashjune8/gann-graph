@@ -191,6 +191,7 @@ function captureUndoSnapshot(s: GridState, label: string): DraftingUndoSnapshot[
 export type ActiveToolbarPanel =
   | "NONE"
   | "TOOLS"
+  | "LINES"
   | "SEEDS"
   | "OVERLAYS"
   | "SHEETS"
