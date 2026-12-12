@@ -22,7 +22,7 @@ import {
   PERMANENT_CHART_PRESETS,
   OVERLAY_PRICE_MULTIPLIERS,
 } from "../modules/transparent-overlay";
-import { MenuBarController } from "../modules/menu-bar";
+import { MenuBarController, MenuBarUISupport, useMenuBarLayout } from "../modules/menu-bar";
 
 interface DraftingToolbarProps {
   showGannRay: boolean;
@@ -140,50 +140,56 @@ export const DraftingToolbar: React.FC<DraftingToolbarProps> = ({
       : "NONE";
 
 
+  const [isBarCollapsed, setIsBarCollapsed] = useState(false);
+  const [isTimeframeOpen, setIsTimeframeOpen] = useState(false);
+  const [isMoreMenuOpen, setIsMoreMenuOpen] = useState(false);
+
   const setOpenMenu = (next: DropdownMenuKey | ((prev: DropdownMenuKey) => DropdownMenuKey)) => {
     const resolved = typeof next === "function" ? next(openMenu) : next;
+    setIsTimeframeOpen(false);
+    setIsMoreMenuOpen(false);
     MenuBarController.openPanel(resolved);
   };
   const setIsSeedModalOpen = (next: boolean | ((prev: boolean) => boolean)) => {
     const resolved = typeof next === "function" ? next(isSeedModalOpen) : next;
+    setIsTimeframeOpen(false);
+    setIsMoreMenuOpen(false);
     MenuBarController.openPanel(resolved ? "SEEDS" : "NONE");
   };
   const setIsSutraScaleModalOpen = (next: boolean | ((prev: boolean) => boolean)) => {
     const resolved = typeof next === "function" ? next(isSutraScaleModalOpen) : next;
+    setIsTimeframeOpen(false);
+    setIsMoreMenuOpen(false);
     MenuBarController.openPanel(resolved ? "SUTRASCALE" : "NONE");
   };
   const menuContainerRef = useRef<HTMLDivElement | null>(null);
   const toolbarRef = useRef<HTMLDivElement | null>(null);
 
-  // Dynamically broadcast the toolbar's live bottom/left edge so floating drawers
-  // (like CustomAnglePanel) always dock cleanly below the toolbar and clear of the Y-axis ruler,
-  // even when the toolbar wraps to 2 or 3 rows on narrower screens.
+  // Dedicated UI Support Team layout observer: broadcasts live --gann-toolbar-bottom / --gann-toolbar-left
+  const barLayout = useMenuBarLayout(toolbarRef, showTopAxis, showLeftAxis, isBarCollapsed);
+
+  // Close tiny utility popovers (Timeframe / More) on outside click or Escape
   useEffect(() => {
-    const syncToolbarMetrics = () => {
-      const el = toolbarRef.current;
-      const root = document.documentElement;
-      const leftPx = showLeftAxis ? 90 : 10;
-      root.style.setProperty("--gann-toolbar-left", `${leftPx}px`);
-      if (el) {
-        const rect = el.getBoundingClientRect();
-        root.style.setProperty("--gann-toolbar-bottom", `${Math.ceil(rect.bottom + 8)}px`);
-      } else {
-        root.style.setProperty("--gann-toolbar-bottom", `${showTopAxis ? 146 : 120}px`);
+    if (!isTimeframeOpen && !isMoreMenuOpen) return;
+    const onDown = (e: MouseEvent) => {
+      if (toolbarRef.current && !toolbarRef.current.contains(e.target as Node)) {
+        setIsTimeframeOpen(false);
+        setIsMoreMenuOpen(false);
       }
     };
-
-    syncToolbarMetrics();
-    let ro: ResizeObserver | null = null;
-    if (typeof ResizeObserver !== "undefined" && toolbarRef.current) {
-      ro = new ResizeObserver(syncToolbarMetrics);
-      ro.observe(toolbarRef.current);
-    }
-    window.addEventListener("resize", syncToolbarMetrics);
-    return () => {
-      ro?.disconnect();
-      window.removeEventListener("resize", syncToolbarMetrics);
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") {
+        setIsTimeframeOpen(false);
+        setIsMoreMenuOpen(false);
+      }
     };
-  }, [showTopAxis, showLeftAxis]);
+    document.addEventListener("mousedown", onDown);
+    window.addEventListener("keydown", onKey);
+    return () => {
+      document.removeEventListener("mousedown", onDown);
+      window.removeEventListener("keydown", onKey);
+    };
+  }, [isTimeframeOpen, isMoreMenuOpen]);
 
   // Live Visual Time-Cycle Master Table summary (counts + latest matched date/tag per layer)
   const timeCycleSummary = useMemo(() => {
@@ -276,49 +282,43 @@ export const DraftingToolbar: React.FC<DraftingToolbarProps> = ({
     <div
       id="gann-drafting-toolbar"
       ref={toolbarRef}
-      style={{
-        position: "absolute",
-        top: showTopAxis ? 34 : 8,
-        left: showLeftAxis ? 90 : 10,
-        maxWidth: `calc(100vw - ${(showLeftAxis ? 90 : 10) + (showRightAxis ? 96 : 16) + 368}px)`,
-        display: "flex",
-        alignItems: "center",
-        flexWrap: "wrap",
-        gap: "5px",
-        backgroundColor: "rgba(247, 246, 240, 0.96)",
-        border: "1px solid rgba(74, 120, 102, 0.50)",
-        borderRadius: 4,
-        padding: "4px 8px",
-        boxShadow: "0 3px 12px rgba(0, 0, 0, 0.10)",
-        fontFamily: "'Courier New', Courier, monospace",
-        zIndex: 120,
-        transition: "top 0.2s ease, left 0.2s ease",
-      }}
+      style={MenuBarUISupport.getFloatingBarStyle({
+        showTopAxis,
+        showLeftAxis,
+        showRightAxis,
+        isCollapsed: isBarCollapsed,
+      })}
     >
-      {/* Compact Brand Header */}
-      <div
-        style={{
-          display: "flex",
-          alignItems: "center",
-          paddingRight: "6px",
-          borderRight: "1px solid rgba(74, 120, 102, 0.30)",
+      {/* 1-Click Collapse / Expand Capsule (Figma UI3 Canvas-Priority) */}
+      <button
+        onClick={() => {
+          MenuBarController.closeAll();
+          setIsTimeframeOpen(false);
+          setIsMoreMenuOpen(false);
+          setIsBarCollapsed((prev) => !prev);
         }}
+        style={{
+          ...MenuBarUISupport.getFrontlinePillStyle({
+            active: isBarCollapsed,
+            iconOnly: !isBarCollapsed,
+          }),
+          padding: isBarCollapsed ? "0 7px" : "0 6px",
+          fontWeight: "bold",
+          color: "#1E332A",
+        }}
+        title={
+          isBarCollapsed
+            ? "Expand K&E 8×8 Menu Bar"
+            : "Collapse Menu Bar into a tiny corner pill for maximum graph visibility"
+        }
       >
-        <span
-          style={{
-            fontWeight: "bold",
-            color: "#1E332A",
-            fontSize: "11px",
-            letterSpacing: "0.4px",
-            whiteSpace: "nowrap",
-          }}
-        >
-          K&E 8×8
-        </span>
-      </div>
+        <span>{isBarCollapsed ? "K&E 8×8 ▸" : "◂"}</span>
+      </button>
 
-      {/* Vault Instrument & Timeframe Multi-Series Selector */}
-      <div style={{ display: "flex", alignItems: "center", gap: "5px" }}>
+      {!isBarCollapsed && (
+      <>
+      {/* Compact Symbol & Timeframe Capsule (TradingView Supercharts Style) */}
+      <div style={{ display: "flex", alignItems: "center", gap: "3px", flexShrink: 0 }}>
         <select
           value={coordinatorState.activeSymbol}
           onChange={async (e) => {
@@ -333,110 +333,125 @@ export const DraftingToolbar: React.FC<DraftingToolbarProps> = ({
             }
           }}
           style={{
-            maxWidth: "185px",
-            padding: "3px 6px",
+            maxWidth: barLayout.isCompactViewport ? "118px" : "148px",
+            height: "26px",
+            padding: "0 5px",
             fontSize: "10.5px",
-            fontFamily: "'Courier New', Courier, monospace",
+            fontFamily: MenuBarUISupport.theme.fontMono,
             fontWeight: "bold",
-            backgroundColor: "#FFFFFF",
+            backgroundColor: "rgba(255, 255, 255, 0.88)",
             color: "#1B5E20",
-            border: "1px solid rgba(74, 120, 102, 0.60)",
-            borderRadius: 3,
+            border: "1px solid rgba(74, 120, 102, 0.42)",
+            borderRadius: "5px",
             cursor: "pointer",
             outline: "none",
           }}
-          title="Select active financial series from master DuckDB vault (NSE Index, MCX Energy, MCX Base Metals; Bullion excluded)"
+          title={
+            coordinatorState.metadata
+              ? `${coordinatorState.metadata.symbol} · ${coordinatorState.metadata.timeframe} · ${coordinatorState.metadata.totalBars.toLocaleString()} bars (${coordinatorState.metadata.startDate} to ${coordinatorState.metadata.endDate})`
+              : "Select active financial series from master DuckDB vault (NSE Index, MCX Energy, MCX Base Metals; Bullion excluded)"
+          }
         >
           {coordinatorState.availableSeries.length > 0 ? (
             coordinatorState.availableSeries.map((s) => (
               <option key={s.seriesId || s.symbol} value={s.symbol}>
-                📈 {s.symbol} [{s.exchange} • {s.assetClass}] ({s.rowCount.toLocaleString()} bars)
+                {s.symbol} [{s.exchange}]
               </option>
             ))
           ) : (
-            <option value="NIFTY 50">📈 NIFTY 50 [NSE • INDEX]</option>
+            <option value="NIFTY 50">NIFTY 50 [NSE]</option>
           )}
         </select>
 
-        {/* Timeframe Buttons (1D, 1W, 1M, 15m, 5m, 1m) */}
-        <div style={{ display: "flex", alignItems: "center", gap: "2px" }}>
-          {(["1D", "1W", "1M", "15m", "5m", "1m"] as DisplayTimeframe[]).map((tf) => {
-            const isActive = coordinatorState.activeTimeframe === tf;
-            return (
-              <button
-                key={tf}
-                onClick={() => DataDisplayCoordinator.setTimeframe(tf)}
-                style={{
-                  ...buttonStyle,
-                  padding: "3px 6px",
-                  fontSize: "10px",
-                  backgroundColor: isActive ? "#1B5E20" : "#FFFFFF",
-                  color: isActive ? "#FFFFFF" : "#2C3E35",
-                  borderColor: isActive ? "#0D3311" : "rgba(74, 120, 102, 0.40)",
-                  fontWeight: isActive ? "bold" : "normal",
-                }}
-                title={`Aggregate active series to ${tf} timeframe`}
-              >
-                {tf}
-              </button>
-            );
-          })}
+        {/* Compact Single-Pill Timeframe Selector (1D / 1W / 1M / 15m / 5m / 1m) */}
+        <div style={{ position: "relative" }}>
+          <button
+            onClick={() => {
+              MenuBarController.closeAll();
+              setIsMoreMenuOpen(false);
+              setIsTimeframeOpen((prev) => !prev);
+            }}
+            style={MenuBarUISupport.getFrontlinePillStyle({
+              active: isTimeframeOpen,
+              accentColor: "#1B5E20",
+              activeBg: "#E8F5E9",
+            })}
+            title={`Active Timeframe: ${coordinatorState.activeTimeframe} — Click to switch (1D, 1W, 1M, 15m, 5m, 1m)`}
+          >
+            <span>{coordinatorState.activeTimeframe}</span>
+            <span style={{ fontSize: "8px", opacity: 0.75 }}>▾</span>
+          </button>
+
+          {isTimeframeOpen && (
+            <div
+              style={{
+                ...MenuBarUISupport.getPopoverStyle({ width: "112px" }),
+                gap: "3px",
+                padding: "5px",
+              }}
+            >
+              {(["1D", "1W", "1M", "15m", "5m", "1m"] as DisplayTimeframe[]).map((tf) => {
+                const isActive = coordinatorState.activeTimeframe === tf;
+                return (
+                  <button
+                    key={tf}
+                    onClick={() => {
+                      DataDisplayCoordinator.setTimeframe(tf);
+                      setIsTimeframeOpen(false);
+                    }}
+                    style={{
+                      ...buttonStyle,
+                      display: "flex",
+                      justifyContent: "space-between",
+                      alignItems: "center",
+                      width: "100%",
+                      padding: "4px 7px",
+                      fontSize: "10px",
+                      backgroundColor: isActive ? "#1B5E20" : "#FFFFFF",
+                      color: isActive ? "#FFFFFF" : "#1E2A24",
+                      borderColor: isActive ? "#0D3311" : "rgba(74, 120, 102, 0.30)",
+                      fontWeight: isActive ? "bold" : "normal",
+                    }}
+                  >
+                    <span>{tf}</span>
+                    {isActive && <span style={{ fontSize: "9px" }}>✓</span>}
+                  </button>
+                );
+              })}
+            </div>
+          )}
         </div>
 
-        {/* Live Active Series Metadata Badge */}
-        {coordinatorState.metadata && (
-          <div
-            style={{
-              fontSize: "10px",
-              color: "#1B5E20",
-              backgroundColor: "#E8F5E9",
-              padding: "3px 7px",
-              borderRadius: 3,
-              border: "1px solid rgba(46, 125, 50, 0.30)",
-              display: "flex",
-              alignItems: "center",
-              gap: "4px",
-              whiteSpace: "nowrap",
-            }}
-            title={`${coordinatorState.metadata.symbol} on ${coordinatorState.metadata.timeframe} timeframe (${coordinatorState.metadata.startDate} to ${coordinatorState.metadata.endDate})`}
-          >
-            <span style={{ display: "inline-block", width: 6, height: 6, borderRadius: "50%", backgroundColor: "#2E7D32" }} />
-            <span>
-              <strong>{coordinatorState.metadata.symbol}</strong> ({coordinatorState.metadata.totalBars.toLocaleString()} bars)
-            </span>
-          </div>
-        )}
-
-        {/* Subtle Live Vault Sync Status Badge */}
+        {/* Subtle Live Vault Sync Toast Pill (only visible briefly when sync/undo happens) */}
         {vaultSyncBadge.visible && (
           <div
             style={{
-              fontSize: "10px",
+              fontSize: "9.5px",
               color: "#1B5E20",
               backgroundColor: "#D7ECD9",
-              padding: "3px 8px",
-              borderRadius: 3,
+              padding: "2px 6px",
+              borderRadius: "4px",
               border: "1px solid #2E7D32",
               display: "flex",
               alignItems: "center",
-              gap: "5px",
+              gap: "3px",
               fontWeight: "bold",
-              boxShadow: "0 1px 4px rgba(46, 125, 50, 0.25)",
+              whiteSpace: "nowrap",
             }}
-            title="DuckDB master vault detected new dropped data and updated the active chart automatically."
+            title={vaultSyncBadge.text}
           >
-            <span style={{ fontSize: "11px" }}>⚡</span>
+            <span>⚡</span>
             <span>{vaultSyncBadge.text}</span>
           </div>
         )}
       </div>
 
-      <div style={dividerStyle} />
+      <div style={MenuBarUISupport.getHairlineDividerStyle()} />
 
-      {/* SEPARATE DEDICATED SECTIONS: [🛠 Tools ▾] & [🗂 Overlays ▾] for Easy Calling */}
+      {/* TIER 1 FRONTLINE SHELVES (Ultra-Compact Single Row) */}
       <div
         ref={menuContainerRef}
-        style={{ position: "relative", display: "flex", alignItems: "center", gap: "6px" }}
+        style={{ position: "relative", display: "flex", alignItems: "center", gap: "3px" }}
       >
         {/* 1. DEDICATED TOOLS SECTION */}
         <div style={{ position: "relative" }}>
@@ -445,28 +460,11 @@ export const DraftingToolbar: React.FC<DraftingToolbarProps> = ({
               setIsSeedModalOpen(false);
               setOpenMenu((prev) => (prev === "TOOLS" ? "NONE" : "TOOLS"));
             }}
-            style={{
-              ...buttonStyle,
-              padding: "4px 10px",
-              backgroundColor:
-                isAngleDrawMode || activeSeedTool !== "NONE"
-                  ? "#FEE2E2"
-                  : openMenu === "TOOLS"
-                  ? "#E8F5E9"
-                  : "#FFFFFF",
-              borderColor:
-                isAngleDrawMode || activeSeedTool !== "NONE"
-                  ? "#DC2626"
-                  : openMenu === "TOOLS"
-                  ? "#2E7D32"
-                  : "rgba(74, 120, 102, 0.55)",
-              color:
-                isAngleDrawMode || activeSeedTool !== "NONE"
-                  ? "#991B1B"
-                  : "#1B5E20",
-              fontWeight: "bold",
-            }}
-            title="Open Tools Menu: Gann Angles (8*1–1*8), SutraScale Verifier, Manual Seeds, Crosshair & Scaler"
+            style={MenuBarUISupport.getFrontlinePillStyle({
+              active: openMenu === "TOOLS" || isAnglePanelOpen,
+              armed: isAngleDrawMode || activeSeedTool !== "NONE",
+            })}
+            title="Tools Shelf: Gann Angles (8*1–1*8), Manual Seeds, Crosshair, SutraScale Verifier & Analysis Tools"
           >
             🛠 Tools
             {customAnglesCount > 0 ? ` (${customAnglesCount})` : ""}
@@ -665,30 +663,21 @@ export const DraftingToolbar: React.FC<DraftingToolbarProps> = ({
             setOpenMenu("NONE");
             setIsSeedModalOpen((prev) => !prev);
           }}
-          style={{
-            ...buttonStyle,
-            padding: "4px 8px",
-            fontWeight: "bold",
-            backgroundColor:
-              activeSeedTool !== "NONE" || activeCustomSeedPick
-                ? "#FFF8E1"
-                : isSeedModalOpen || lockedSeedCount > 0
-                ? "#E8F5E9"
-                : "#FFFFFF",
-            borderColor:
-              activeSeedTool !== "NONE" || activeCustomSeedPick
-                ? "#FFA000"
-                : isSeedModalOpen || lockedSeedCount > 0
-                ? "#2E7D32"
-                : "rgba(74, 120, 102, 0.50)",
-            color:
-              activeSeedTool !== "NONE" || activeCustomSeedPick
-                ? "#B78103"
-                : "#1B5E20",
-          }}
+          style={MenuBarUISupport.getFrontlinePillStyle({
+            active: isSeedModalOpen || lockedSeedCount > 0,
+            armed: activeSeedTool !== "NONE" || Boolean(activeCustomSeedPick),
+            accentColor: "#1B5E20",
+            activeBg: "#E8F5E9",
+          })}
           title="Manual Seeds (Primary Lowest/Highest + Custom Higher High / Lower Low / Custom Seeds)"
         >
-          Seeds{lockedSeedCount > 0 ? ` (${lockedSeedCount})` : ""} ▾
+          <span>📍</span>
+          {!barLayout.isCompactViewport && <span>Seeds</span>}
+          {lockedSeedCount > 0 && (
+            <span style={MenuBarUISupport.getBadgeStyle("#1B5E20", "#FFFFFF")}>
+              {lockedSeedCount}
+            </span>
+          )}
         </button>
 
         {/* Compact Transactional Undo Button (Ctrl+Z) — completely removes the last change */}
@@ -696,12 +685,13 @@ export const DraftingToolbar: React.FC<DraftingToolbarProps> = ({
           disabled={undoStack.length === 0}
           onClick={() => MenuBarController.executeUndo()}
           style={{
-            ...buttonStyle,
-            padding: "4px 7px",
-            fontWeight: "bold",
-            backgroundColor: undoStack.length > 0 ? "#FFFBEB" : "#F5F5F4",
-            borderColor: undoStack.length > 0 ? "#D97706" : "rgba(74, 120, 102, 0.28)",
-            color: undoStack.length > 0 ? "#92400E" : "#9CA3AF",
+            ...MenuBarUISupport.getFrontlinePillStyle({
+              active: undoStack.length > 0,
+              accentColor: "#92400E",
+              activeBg: "#FFFBEB",
+              iconOnly: undoStack.length === 0,
+            }),
+            opacity: undoStack.length > 0 ? 1 : 0.45,
             cursor: undoStack.length > 0 ? "pointer" : "not-allowed",
           }}
           title={
@@ -710,7 +700,12 @@ export const DraftingToolbar: React.FC<DraftingToolbarProps> = ({
               : "Nothing to undo (Ctrl+Z)"
           }
         >
-          ↩ Undo{undoStack.length > 0 ? ` (${undoStack.length})` : ""}
+          <span>↩</span>
+          {undoStack.length > 0 && (
+            <span style={MenuBarUISupport.getBadgeStyle("#D97706", "#FFFFFF")}>
+              {undoStack.length}
+            </span>
+          )}
         </button>
 
         {/* 2. DEDICATED OVERLAYS SECTION */}
@@ -720,17 +715,18 @@ export const DraftingToolbar: React.FC<DraftingToolbarProps> = ({
               setIsSeedModalOpen(false);
               setOpenMenu((prev) => (prev === "OVERLAYS" ? "NONE" : "OVERLAYS"));
             }}
-            style={{
-              ...buttonStyle,
-              padding: "4px 10px",
-              backgroundColor: openMenu === "OVERLAYS" ? "#E8F5E9" : "#FFFFFF",
-              borderColor: openMenu === "OVERLAYS" ? "#2E7D32" : "rgba(74, 120, 102, 0.55)",
-              color: "#1B5E20",
-              fontWeight: "bold",
-            }}
-            title="Open Overlays Menu: Chart Mode, Patterns, Volume, 1x1 Ray, Genesis Nodes, 3-Day Swings, Octave Levels & Axis Rulers"
+            style={MenuBarUISupport.getFrontlinePillStyle({
+              active: openMenu === "OVERLAYS" || activeOverlayCount > 0,
+            })}
+            title="Overlays Shelf: Chart Mode, Patterns, Volume, 1x1 Ray, Genesis Nodes, 3-Day Swings, Octave Levels & Axis Rulers"
           >
-            🗂 Overlays ({activeOverlayCount}) ▾
+            <span>🗂</span>
+            {!barLayout.isCompactViewport && <span>Overlays</span>}
+            {activeOverlayCount > 0 && (
+              <span style={MenuBarUISupport.getBadgeStyle("#1B5E20", "#FFFFFF")}>
+                {activeOverlayCount}
+              </span>
+            )}
           </button>
 
           {openMenu === "OVERLAYS" && (
@@ -989,26 +985,18 @@ export const DraftingToolbar: React.FC<DraftingToolbarProps> = ({
               setIsSeedModalOpen(false);
               setOpenMenu((prev) => (prev === "SHEETS" ? "NONE" : "SHEETS"));
             }}
-            style={{
-              ...buttonStyle,
-              padding: "4px 8px",
-              whiteSpace: "nowrap",
-              backgroundColor:
-                openMenu === "SHEETS"
-                  ? "#E0F2F1"
-                  : transparentOverlay.enabled
-                  ? "#CCFBF1"
-                  : "#FFFFFF",
-              borderColor:
-                openMenu === "SHEETS" || transparentOverlay.enabled
-                  ? "#0F766E"
-                  : "rgba(74, 120, 102, 0.55)",
-              color: "#0F766E",
-              fontWeight: "bold",
-            }}
-            title="Open Transparent Overlay Sheet Menu: General (Sq 52/90/144/Circle 360), Custom Sheets, Price-Unit Multiplier, 1/16ths & Opacity"
+            style={MenuBarUISupport.getFrontlinePillStyle({
+              active: openMenu === "SHEETS" || transparentOverlay.enabled,
+              accentColor: "#0F766E",
+              activeBg: "#CCFBF1",
+            })}
+            title="Transparent Sheet Overlay: General (Sq 52/90/144/Circle 360), Permanent Charts (8–19), Tiling & Opacity"
           >
-            🪟 Transparent Sheet Overlay{transparentOverlay.enabled ? " (1)" : ""} ▾
+            <span>🪟</span>
+            {!barLayout.isCompactViewport && <span>Sheet</span>}
+            {transparentOverlay.enabled && (
+              <span style={MenuBarUISupport.getBadgeStyle("#0F766E", "#FFFFFF")}>ON</span>
+            )}
           </button>
 
           {openMenu === "SHEETS" && (
@@ -1482,18 +1470,20 @@ export const DraftingToolbar: React.FC<DraftingToolbarProps> = ({
               setIsSeedModalOpen(false);
               setOpenMenu((prev) => (prev === "TIME_CYCLES" ? "NONE" : "TIME_CYCLES"));
             }}
-            style={{
-              ...buttonStyle,
-              padding: "4px 8px",
-              whiteSpace: "nowrap",
-              backgroundColor: openMenu === "TIME_CYCLES" ? "#E8F5E9" : "#FFFFFF",
-              borderColor: openMenu === "TIME_CYCLES" ? "#2E7D32" : "rgba(74, 120, 102, 0.55)",
-              color: "#1B5E20",
-              fontWeight: "bold",
-            }}
-            title="Open Time Period & Cycles Menu: X-Axis Time Display, Seasonal, Anniversary, Long-Duration, Short-Term & Custom Pinned Dates"
+            style={MenuBarUISupport.getFrontlinePillStyle({
+              active: openMenu === "TIME_CYCLES" || activeTimeCyclesCount > 0,
+              accentColor: "#6D28D9",
+              activeBg: "#F3E8FF",
+            })}
+            title="Time Period & Seasonal Cycles: X-Axis Time Mode, Solar/Seasonal, Short-Term Day-Range Shading & Custom Dates"
           >
-            🗓 Time Period ({activeTimeCyclesCount}) ▾
+            <span>🗓</span>
+            {!barLayout.isCompactViewport && <span>Cycles</span>}
+            {activeTimeCyclesCount > 0 && (
+              <span style={MenuBarUISupport.getBadgeStyle("#6D28D9", "#FFFFFF")}>
+                {activeTimeCyclesCount}
+              </span>
+            )}
           </button>
 
           {openMenu === "TIME_CYCLES" && (
@@ -1987,37 +1977,26 @@ export const DraftingToolbar: React.FC<DraftingToolbarProps> = ({
               setIsSeedModalOpen(false);
               setOpenMenu((prev) => (prev === "SCALING" ? "NONE" : "SCALING"));
             }}
-            style={{
-              ...buttonStyle,
-              padding: "4px 10px",
-              backgroundColor:
+            style={MenuBarUISupport.getFrontlinePillStyle({
+              active: openMenu === "SCALING" || customScaleLocked || scaleLockMode === "VIBRATION_LOCKED",
+              accentColor:
+                scaleLockMode === "VIBRATION_LOCKED"
+                  ? "#00695C"
+                  : customScaleLocked
+                  ? "#B45309"
+                  : "#1B5E20",
+              activeBg:
                 scaleLockMode === "VIBRATION_LOCKED"
                   ? "#E0F2F1"
                   : customScaleLocked
-                  ? "#FFF8E1"
-                  : openMenu === "SCALING"
-                  ? "#E8F5E9"
-                  : "#FFFFFF",
-              borderColor:
-                scaleLockMode === "VIBRATION_LOCKED"
-                  ? "#00796B"
-                  : customScaleLocked
-                  ? "#FFA000"
-                  : openMenu === "SCALING"
-                  ? "#2E7D32"
-                  : "rgba(74, 120, 102, 0.55)",
-              color:
-                scaleLockMode === "VIBRATION_LOCKED"
-                  ? "#004D40"
-                  : customScaleLocked
-                  ? "#B78103"
-                  : "#1B5E20",
-              fontWeight: "bold",
-            }}
-            title="Open Scaling Menu: Custom ₹/sq Lock, Gann Harmonic Presets, Auto-Fit Y, Zoom (+/-/1:1) & Origin Reset"
+                  ? "#FEF3C7"
+                  : "#E8F5E9",
+            })}
+            title="Scaling Menu: Custom ₹/sq Lock, Gann Harmonic Presets, Auto-Fit Y, Zoom (+/-/1:1) & Origin Reset"
           >
-            ⚖️ Scaling (₹{pricePerUnit ? Number(pricePerUnit.toFixed(2)) : 25}
-            {customScaleLocked ? " 🔒" : ""}) ▾
+            <span>⚖️</span>
+            <span>₹{pricePerUnit ? Number(pricePerUnit.toFixed(2)) : 25}</span>
+            {customScaleLocked && <span style={{ fontSize: "9px" }}>🔒</span>}
           </button>
 
           {openMenu === "SCALING" && (
@@ -3041,125 +3020,164 @@ export const DraftingToolbar: React.FC<DraftingToolbarProps> = ({
         )}
       </div>
 
-      <div style={dividerStyle} />
+      <div style={MenuBarUISupport.getHairlineDividerStyle()} />
 
-      {/* Quick Jump to Latest */}
-      <div style={{ display: "flex", alignItems: "center", gap: "4px" }}>
+      {/* Ultra-Compact Right Utility Cluster: ▶ Latest | ⛶ Zen | ⋯ Workspace More */}
+      <div style={{ position: "relative", display: "flex", alignItems: "center", gap: "3px", flexShrink: 0 }}>
         <button
           onClick={() => jumpToLatest(window.innerWidth, window.innerHeight)}
-          style={{
-            ...buttonStyle,
-            backgroundColor: "#E8F5E9",
-            borderColor: "#2E7D32",
-            color: "#1B5E20",
-            fontWeight: "bold",
-          }}
-          title="Jump to Latest (Auto-Center with Future Space Buffer)"
+          style={MenuBarUISupport.getFrontlinePillStyle({
+            active: true,
+            iconOnly: true,
+          })}
+          title="Jump to Latest Bar (Auto-Center with Future Space Buffer)"
         >
-          ▶ Latest
+          ▶
         </button>
-      </div>
 
-      <div style={dividerStyle} />
-
-      {/* Dedicated Vault & Zen Focus Controls */}
-      <div style={{ display: "flex", alignItems: "center", gap: "5px" }}>
         {onToggleZenMode && (
           <button
             onClick={onToggleZenMode}
-            style={{
-              ...buttonStyle,
-              padding: "4px 8px",
-              backgroundColor: "#F5F7F6",
-              borderColor: "rgba(74, 120, 102, 0.50)",
-              color: "#1E332A",
-              fontWeight: "bold",
-            }}
-            title="Zen / Full-Canvas Focus Mode: hides toolbar & secondary strips to maximize chart reading space (Esc to exit)"
+            style={MenuBarUISupport.getFrontlinePillStyle({
+              iconOnly: true,
+            })}
+            title="Zen / Full-Canvas Focus Mode: hides toolbar & secondary strips (Esc to exit)"
           >
-            ⛶ Zen
-          </button>
-        )}
-        {onOpenVaultBackup && (
-          <button
-            onClick={() => {
-              closeAllToolbarPanels();
-              onOpenVaultBackup();
-            }}
-            style={{
-              ...buttonStyle,
-              backgroundColor: "#E8F5E9",
-              borderColor: "#2E7D32",
-              color: "#1B5E20",
-              fontWeight: "bold",
-            }}
-            title="Open Market Data Vault Backup, Mail Bundler & Disaster Recovery Menu"
-          >
-            🛡️ Vault
-          </button>
-        )}
-
-        {!hasCandles ? (
-          <button
-            onClick={async () => {
-              setIsVaultLoading(true);
-              try {
-                await DataDisplayCoordinator.initializeStartupData();
-              } finally {
-                setIsVaultLoading(false);
-              }
-            }}
-            disabled={isVaultLoading}
-            style={{
-              ...buttonStyle,
-              backgroundColor: isVaultLoading ? "#EEE" : "#E8F0FE",
-              borderColor: "#1967D2",
-              color: "#1967D2",
-              fontWeight: "bold",
-            }}
-            title="Load active series from Master DuckDB Vault"
-          >
-            {isVaultLoading ? "Loading..." : "🏛️ Reload Vault"}
-          </button>
-        ) : (
-          <button
-            onClick={() => {
-              clearAllData();
-              useGridState.getState().setCandles([]);
-              useGridState.getState().setSwingPoints([]);
-            }}
-            style={{
-              ...buttonStyle,
-              color: "#C62828",
-            }}
-            title="Clear active chart bars"
-          >
-            Clear Data
+            ⛶
           </button>
         )}
 
         <button
           onClick={() => {
-            try {
-              localStorage.removeItem("grid-state-storage");
-              localStorage.removeItem("gann-grid-state");
-            } catch {
-              // ignore
-            }
-            useGridState.getState().resetScale();
+            MenuBarController.closeAll();
+            setIsTimeframeOpen(false);
+            setIsMoreMenuOpen((prev) => !prev);
           }}
-          style={{
-            ...buttonStyle,
-            backgroundColor: "#FFEBEE",
-            borderColor: "#E57373",
-            color: "#C62828",
-            fontWeight: "bold",
-          }}
-          title="Purge scale cache and reset Viewport scale"
+          style={MenuBarUISupport.getFrontlinePillStyle({
+            active: isMoreMenuOpen,
+            iconOnly: true,
+          })}
+          title="Workspace & Vault Actions (Vault Backup, Reload Vault, Reset Scale, Clear Data)"
         >
-          🧹 Reset Scale
+          ⋯
         </button>
+
+        {isMoreMenuOpen && (
+          <div style={MenuBarUISupport.getPopoverStyle({ width: "205px", alignRight: true })}>
+            <div style={{ fontSize: "8.5px", fontWeight: "bold", color: "#546E7A", letterSpacing: "0.4px", textTransform: "uppercase" }}>
+              Workspace &amp; Vault
+            </div>
+
+            {onOpenVaultBackup && (
+              <button
+                onClick={() => {
+                  setIsMoreMenuOpen(false);
+                  closeAllToolbarPanels();
+                  onOpenVaultBackup();
+                }}
+                style={{
+                  ...buttonStyle,
+                  display: "flex",
+                  alignItems: "center",
+                  justifyContent: "space-between",
+                  width: "100%",
+                  padding: "6px 8px",
+                  backgroundColor: "#E8F5E9",
+                  borderColor: "#2E7D32",
+                  color: "#1B5E20",
+                  fontWeight: "bold",
+                }}
+              >
+                <span>🛡️ Vault Backup</span>
+                <span style={{ fontSize: "9px", opacity: 0.75 }}>Open</span>
+              </button>
+            )}
+
+            <button
+              onClick={async () => {
+                setIsMoreMenuOpen(false);
+                setIsVaultLoading(true);
+                try {
+                  await DataDisplayCoordinator.initializeStartupData();
+                } finally {
+                  setIsVaultLoading(false);
+                }
+              }}
+              disabled={isVaultLoading}
+              style={{
+                ...buttonStyle,
+                display: "flex",
+                alignItems: "center",
+                justifyContent: "space-between",
+                width: "100%",
+                padding: "6px 8px",
+                backgroundColor: isVaultLoading ? "#EEE" : "#E8F0FE",
+                borderColor: "#1967D2",
+                color: "#1967D2",
+                fontWeight: "bold",
+              }}
+            >
+              <span>🏛️ {isVaultLoading ? "Loading..." : "Reload Vault"}</span>
+              <span style={{ fontSize: "9px", opacity: 0.75 }}>Sync</span>
+            </button>
+
+            <button
+              onClick={() => {
+                setIsMoreMenuOpen(false);
+                try {
+                  localStorage.removeItem("grid-state-storage");
+                  localStorage.removeItem("gann-grid-state");
+                } catch {
+                  // ignore
+                }
+                useGridState.getState().resetScale();
+              }}
+              style={{
+                ...buttonStyle,
+                display: "flex",
+                alignItems: "center",
+                justifyContent: "space-between",
+                width: "100%",
+                padding: "6px 8px",
+                backgroundColor: "#FFF5F5",
+                borderColor: "#E57373",
+                color: "#C62828",
+                fontWeight: "bold",
+              }}
+            >
+              <span>🧹 Reset Scale</span>
+              <span style={{ fontSize: "9px", opacity: 0.75 }}>Reset</span>
+            </button>
+
+            {hasCandles && (
+              <button
+                onClick={() => {
+                  setIsMoreMenuOpen(false);
+                  clearAllData();
+                  useGridState.getState().setCandles([]);
+                  useGridState.getState().setSwingPoints([]);
+                }}
+                style={{
+                  ...buttonStyle,
+                  display: "flex",
+                  alignItems: "center",
+                  justifyContent: "space-between",
+                  width: "100%",
+                  padding: "6px 8px",
+                  backgroundColor: "#FFFFFF",
+                  borderColor: "rgba(198, 40, 40, 0.40)",
+                  color: "#C62828",
+                }}
+              >
+                <span>🗑 Clear Chart Data</span>
+                <span style={{ fontSize: "9px", opacity: 0.75 }}>Clear</span>
+              </button>
+            )}
+          </div>
+        )}
       </div>
+      </>
+      )}
 
       {/* SutraScale Algorithmic Vibration Verification Modal */}
       <SutraScaleModal
@@ -3169,13 +3187,6 @@ export const DraftingToolbar: React.FC<DraftingToolbarProps> = ({
       />
     </div>
   );
-};
-
-const dividerStyle: React.CSSProperties = {
-  width: 1,
-  height: 20,
-  backgroundColor: "rgba(74, 120, 102, 0.30)",
-  margin: "0 2px",
 };
 
 const buttonStyle: React.CSSProperties = {

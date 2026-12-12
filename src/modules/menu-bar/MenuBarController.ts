@@ -1,5 +1,6 @@
 import { RefObject } from "react";
 import { useGridState, ActiveToolbarPanel } from "../../store/useGridState";
+import { MenuBarUISupport } from "./MenuBarUISupport";
 
 export type FrontlineShelfId =
   | "TOOLS"
@@ -125,6 +126,9 @@ const DROPDOWN_SHELVES = new Set<ActiveToolbarPanel>([
  * - Cross-tool Undo execution
  */
 class MenuBarControllerClass {
+  /** Dedicated UI Support Team attached directly to the controller. */
+  public readonly ui = MenuBarUISupport;
+
   public getActivePanel(): ActiveToolbarPanel {
     return useGridState.getState().activeToolbarPanel;
   }
