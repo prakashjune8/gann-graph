@@ -1228,7 +1228,7 @@ export const DraftingToolbar: React.FC<DraftingToolbarProps> = ({
               accentColor: "#0F766E",
               activeBg: "#CCFBF1",
             })}
-            title="Transparent Sheet Overlay: General (Sq 52/90/144/Circle 360), Permanent Charts (8–19), Experimental Master 360 Circle, Tiling & Opacity"
+            title="Transparent Sheet Overlay: General (Sq 52/90/144/Circle 360), Permanent Charts (8–19), Master 360° Circle Chart, Tiling & Opacity"
           >
             <span>🪟</span>
             {!barLayout.isCompactViewport && <span>Sheet</span>}
@@ -1839,12 +1839,12 @@ export const DraftingToolbar: React.FC<DraftingToolbarProps> = ({
                 </button>
               )}
 
-              {/* EXPERIMENTAL / ISOLATED TEST SHEET: Master Chart 360 Circle */}
+              {/* INTEGRATED MASTER SHEET: Master Chart 360 Circle */}
               <div
                 style={{
                   marginTop: "2px",
                   paddingTop: "6px",
-                  borderTop: "1.5px dashed rgba(67, 56, 202, 0.35)",
+                  borderTop: "1.5px solid rgba(4, 120, 87, 0.30)",
                   display: "flex",
                   flexDirection: "column",
                   gap: "5px",
@@ -1852,32 +1852,27 @@ export const DraftingToolbar: React.FC<DraftingToolbarProps> = ({
               >
                 <div
                   style={{
-                    fontSize: "9px",
+                    fontSize: "9.5px",
                     fontWeight: "bold",
-                    color: "#312E81",
+                    color: "#047857",
+                    borderBottom: "1px solid rgba(4, 120, 87, 0.22)",
+                    paddingBottom: "3px",
                     display: "flex",
                     justifyContent: "space-between",
                     alignItems: "center",
                   }}
                 >
-                  <span>EXPERIMENTAL TEST SHEET</span>
-                  <span
-                    style={{
-                      fontSize: "8px",
-                      padding: "1px 5px",
-                      borderRadius: "3px",
-                      backgroundColor: "#EEF2FF",
-                      border: "1px solid rgba(67, 56, 202, 0.45)",
-                      color: "#3730A3",
-                    }}
-                  >
-                    TEST
+                  <span>MASTER 360° CIRCLE CHART</span>
+                  <span style={{ fontSize: "8.5px", fontWeight: "normal", color: "#546E7A" }}>
+                    {master360Circle.enabled
+                      ? `${master360Circle.scaleFactor ?? 1}× • ${master360Circle.timeRepeat ?? 1}×${master360Circle.priceRepeat ?? 1}`
+                      : "OFF"}
                   </span>
                 </div>
 
                 <button
                   onClick={() => toggleMaster360Circle()}
-                  title="Experimental / Test Sheet: Replicates W.D. Gann's Master 360° Circle Chart (Square of 12, 15–6120, 90° quarter blocks & 45° X-crosses) attached to Quadrant I and ₹/sq scale. Isolated for easy removal."
+                  title="W.D. Gann Master 360° Circle Chart (Square of 12, 12-column continuous 360° cycles, 90° quarter blocks, 1/3 & 2/3 divisions, and 45° X-crosses) attached to Quadrant I and ₹/sq scale."
                   style={{
                     ...buttonStyle,
                     display: "flex",
@@ -1886,15 +1881,15 @@ export const DraftingToolbar: React.FC<DraftingToolbarProps> = ({
                     justifyContent: "space-between",
                     padding: "6px 10px",
                     fontSize: "10px",
-                    backgroundColor: master360Circle.enabled ? "#312E81" : "#FFFFFF",
+                    backgroundColor: master360Circle.enabled ? "#047857" : "#FFFFFF",
                     color: master360Circle.enabled ? "#FFFFFF" : "#1E2A24",
-                    borderColor: master360Circle.enabled ? "#312E81" : "rgba(67, 56, 202, 0.40)",
+                    borderColor: master360Circle.enabled ? "#047857" : "rgba(4, 120, 87, 0.40)",
                     fontWeight: master360Circle.enabled ? "bold" : "normal",
                   }}
                 >
                   <span>Master Chart 360 Circle</span>
                   <span style={{ fontSize: "9px", opacity: master360Circle.enabled ? 1 : 0.72 }}>
-                    {master360Circle.enabled ? "✓ ON" : "OFF"}
+                    {master360Circle.enabled ? "✓ ON" : "360°"}
                   </span>
                 </button>
 

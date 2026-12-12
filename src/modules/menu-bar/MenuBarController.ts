@@ -116,7 +116,7 @@ export const FRONTLINE_SHELF_SPECS: FrontlineShelfSpec[] = [
     id: "SHEETS",
     icon: "🪟",
     label: "Transparent Sheet",
-    title: "Transparent Sheet Shelf: General Overlays (52/90/144/Circle 360), Permanent Charts (8–19), Tiling & Opacity",
+    title: "Transparent Sheet Shelf: General Overlays (52/90/144/Circle 360), Permanent Charts (8–19), Master 360° Circle Chart, Tiling & Opacity",
     accentColor: "#0F766E",
     activeBg: "#CCFBF1",
   },

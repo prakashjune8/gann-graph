@@ -1,7 +1,7 @@
 import { CandleData, ManualSeedPoint, Point2D } from "../../types/gann";
 
 /**
- * EXPERIMENTAL / ISOLATED MODULE: Master Chart 360 Circle (W.D. Gann Master 360° Square of 12 Chart)
+ * INTEGRATED MASTER SHEET: Master Chart 360 Circle (W.D. Gann Master 360° Square of 12 Chart)
  *
  * Exact visual and mathematical replica of W.D. Gann's Page 401 "Master 360° Circle Chart":
  * - 18 columns total per sheet tile (12 columns for Cycle 1: 1..12 / 30°..360°, 5 populated columns for Cycle 2:
@@ -512,7 +512,7 @@ export function renderMaster360CircleSheet(params: {
 
   // Title banner with compact color legend pinned cleanly above top header box
   const repTag = tRep > 1 || pRep > 1 ? ` • ${tRep}×${pRep}` : "";
-  const titleText = `Master 360° [TEST] ${scaleFactor}×${repTag} | □ Box:Emerald  ━ H:Brown  ┃ V:Blue  ╋ 1/3,2/3:Cyan  ╳ 45°:Orange  ━ 180°:Red`;
+  const titleText = `Master 360° Circle Chart ${scaleFactor}×${repTag} | □ Box:Emerald  ━ H:Brown  ┃ V:Blue  ╋ 1/3,2/3:Cyan  ╳ 45°:Orange  ━ 180°:Red`;
   ctx.save();
   ctx.font = "bold 9.5px 'Courier New', Courier, monospace";
   const tw = ctx.measureText(titleText).width + 12;
