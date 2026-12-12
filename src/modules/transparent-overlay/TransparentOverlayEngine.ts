@@ -426,14 +426,12 @@ export function computeOverlayScreenBounds(params: {
   let timeCols = 144;
   let priceSpan = 144 * safePpu * mult;
   let sheetTitle = "SQ 144";
-  let isCircle = false;
 
   if (config.mode === "GENERAL") {
     const spec = GENERAL_SHEET_SPECS[config.generalType] || GENERAL_SHEET_SPECS.SQ144;
     timeCols = spec.units;
     priceSpan = Math.max(safePpu * 2, spec.units * safePpu * mult);
     sheetTitle = spec.shortLabel.toUpperCase();
-    isCircle = config.generalType === "CIRCLE360";
   } else if (config.mode === "PERMANENT") {
     const permN = Math.max(4, Math.min(500, Math.round(config.permanentSize || 19)));
     timeCols = permN;
@@ -477,13 +475,7 @@ export function computeOverlayScreenBounds(params: {
   const rectBottom = pBL.y;
   if (rectRight - rectLeft < 4 || rectBottom - rectTop < 4) return null;
 
-  const primaryStroke = isCircle
-    ? "#0E7490"
-    : config.mode === "PERMANENT"
-    ? "#1D4ED8"
-    : config.mode === "CUSTOM"
-    ? "#4338CA"
-    : "#0F766E";
+  const primaryStroke = "#047857"; // Unified Deep Forest Emerald outer square box color
 
   const repTag = tRep > 1 || pRep > 1 ? ` ${tRep}×${effectivePRep}` : "";
 
@@ -639,13 +631,15 @@ export function renderTransparentOverlaySheet(params: {
   const eighthAlpha = Math.min(0.70, opacity * 1.08);
   const sixteenthAlpha = Math.min(0.50, opacity * 0.78);
 
-  const primaryStroke = isCircle
-    ? "#0E7490"
-    : config.mode === "PERMANENT"
-    ? "#1D4ED8"
-    : config.mode === "CUSTOM"
-    ? "#4338CA"
-    : "#0F766E";
+  // Unified 6-Color Architectural Drafting Palette (matching Master Chart 360 Circle, zero purple):
+  const outerBoxColor = "#047857";  // Deep Forest Emerald — Outer Square Box Frame
+  const horizColor = "#78350F";     // Deep Espresso Brown — Horizontal Price Divisions
+  const horizFineColor = "#A16207"; // Warm Ochre-Brown — Fine 1/16th Horizontal Subdivisions
+  const vertColor = "#1D4ED8";      // Vibrant Royal Blue — Vertical Time Divisions
+  const thirdColor = "#0E7490";     // Deep Cyan-Teal — Rule of Thirds (1/3 & 2/3) on BOTH X & Y
+  const diagColor = "#EA580C";      // Vibrant Burnt Orange — 1×1 (45°) Diagonals & Diamond
+  const accentMid = "#DC2626";      // Bright Crimson Red — 50% (1/2) Grand Equilibrium Center
+  const primaryStroke = outerBoxColor;
 
   ctx.save();
   // Clip strictly to Quadrant I plot region (never bleeds into negative X/Y or rulers)
@@ -689,119 +683,125 @@ export function renderTransparentOverlaySheet(params: {
       ctx.fillStyle = primaryStroke;
       ctx.fillRect(rectLeft, rectTop, rectW, rectH);
 
-      // 2. Optional 1/16th Fine Subdivisions (when toggled ON and not already in 16ths Custom mode)
+      // 2. Optional 1/16th Fine Subdivisions (color-coded Brown Horizontal / Blue Vertical)
       if (config.showSixteenths && subdivisions !== 16) {
-        ctx.strokeStyle = primaryStroke;
         ctx.globalAlpha = sixteenthAlpha;
-        ctx.lineWidth = 0.65;
-    ctx.setLineDash([1.5, 3]);
-    ctx.beginPath();
-    for (let i = 1; i < 16; i += 2) {
-      const frac = i / 16;
-      const py = rectBottom - frac * rectH;
-      const px = rectLeft + frac * rectW;
-      ctx.moveTo(rectLeft, py);
-      ctx.lineTo(rectRight, py);
-      ctx.moveTo(px, rectTop);
-      ctx.lineTo(px, rectBottom);
-    }
-    ctx.stroke();
-  }
+        ctx.lineWidth = 0.7;
+        ctx.setLineDash([1.5, 3]);
+        // Horizontal 1/16ths (Warm Ochre-Brown)
+        ctx.strokeStyle = horizFineColor;
+        ctx.beginPath();
+        for (let i = 1; i < 16; i += 2) {
+          const py = Math.round(rectBottom - (i / 16) * rectH) + 0.5;
+          ctx.moveTo(rectLeft, py);
+          ctx.lineTo(rectRight, py);
+        }
+        ctx.stroke();
+        // Vertical 1/16ths (Royal Blue)
+        ctx.strokeStyle = vertColor;
+        ctx.beginPath();
+        for (let i = 1; i < 16; i += 2) {
+          const px = Math.round(rectLeft + (i / 16) * rectW) + 0.5;
+          ctx.moveTo(px, rectTop);
+          ctx.lineTo(px, rectBottom);
+        }
+        ctx.stroke();
+      }
 
-  // 3. Internal Horizontal Price Divisions (8ths / 12ths / 16ths) + 50% (4/8) Grand Center
-  const visRightEdge = Math.min(q1ClipRight - 6, rectRight - 4);
-  const visLeftEdge = Math.max(q1ClipLeft + 4, rectLeft + 4);
-  const visTopEdge = Math.max(q1ClipTop + 22, rectTop + 6);
+      // 3. Internal Horizontal Price Divisions (Deep Espresso Brown) + 50% (4/8) Grand Center (Crimson Red)
+      const visRightEdge = Math.min(q1ClipRight - 6, rectRight - 4);
+      const visLeftEdge = Math.max(q1ClipLeft + 4, rectLeft + 4);
+      const visTopEdge = Math.max(q1ClipTop + 22, rectTop + 6);
 
-  for (let i = 1; i < subdivisions; i++) {
-    const frac = i / subdivisions;
-    const py = rectBottom - frac * rectH;
-    const isMid = i * 2 === subdivisions;
-    const isQuarter = (i * 4) % subdivisions === 0;
+      for (let i = 1; i < subdivisions; i++) {
+        const frac = i / subdivisions;
+        const py = Math.round(rectBottom - frac * rectH) + 0.5;
+        const isMid = i * 2 === subdivisions;
+        const isQuarter = (i * 4) % subdivisions === 0;
 
-    ctx.beginPath();
-    ctx.moveTo(rectLeft, py);
-    ctx.lineTo(rectRight, py);
+        ctx.beginPath();
+        ctx.moveTo(rectLeft, py);
+        ctx.lineTo(rectRight, py);
 
-    if (isMid) {
-      ctx.globalAlpha = halfAlpha;
-      ctx.strokeStyle = "#B91C1C"; // Classic Gann 50% (4/8) Grand Center
-      ctx.lineWidth = 1.6;
-      ctx.setLineDash([6, 3]);
-    } else if (isQuarter) {
-      ctx.globalAlpha = quarterAlpha;
-      ctx.strokeStyle = primaryStroke;
-      ctx.lineWidth = 1.15;
-      ctx.setLineDash([4, 3]);
-    } else {
-      ctx.globalAlpha = eighthAlpha;
-      ctx.strokeStyle = primaryStroke;
-      ctx.lineWidth = 0.85;
-      ctx.setLineDash([2, 3]);
-    }
-    ctx.stroke();
-  }
+        if (isMid) {
+          ctx.globalAlpha = halfAlpha;
+          ctx.strokeStyle = accentMid; // Classic Gann 50% (4/8) Grand Center
+          ctx.lineWidth = 1.85;
+          ctx.setLineDash([6, 3]);
+        } else if (isQuarter) {
+          ctx.globalAlpha = quarterAlpha;
+          ctx.strokeStyle = horizColor;
+          ctx.lineWidth = 1.35;
+          ctx.setLineDash([4, 3]);
+        } else {
+          ctx.globalAlpha = eighthAlpha;
+          ctx.strokeStyle = horizColor;
+          ctx.lineWidth = 0.95;
+          ctx.setLineDash([2, 3]);
+        }
+        ctx.stroke();
+      }
 
-  // 4. Internal Vertical Time-Cycle Divisions (8ths / 12ths / 16ths) + 50% (4/8) Vertical Center
-  for (let i = 1; i < subdivisions; i++) {
-    const frac = i / subdivisions;
-    const px = rectLeft + frac * rectW;
-    const isMid = i * 2 === subdivisions;
-    const isQuarter = (i * 4) % subdivisions === 0;
+      // 4. Internal Vertical Time-Cycle Divisions (Vibrant Royal Blue) + 50% (4/8) Vertical Center (Crimson Red)
+      for (let i = 1; i < subdivisions; i++) {
+        const frac = i / subdivisions;
+        const px = Math.round(rectLeft + frac * rectW) + 0.5;
+        const isMid = i * 2 === subdivisions;
+        const isQuarter = (i * 4) % subdivisions === 0;
 
-    ctx.beginPath();
-    ctx.moveTo(px, rectTop);
-    ctx.lineTo(px, rectBottom);
+        ctx.beginPath();
+        ctx.moveTo(px, rectTop);
+        ctx.lineTo(px, rectBottom);
 
-    if (isMid) {
-      ctx.globalAlpha = halfAlpha;
-      ctx.strokeStyle = "#B91C1C";
-      ctx.lineWidth = 1.5;
-      ctx.setLineDash([6, 3]);
-    } else if (isQuarter) {
-      ctx.globalAlpha = quarterAlpha;
-      ctx.strokeStyle = primaryStroke;
-      ctx.lineWidth = 1.1;
-      ctx.setLineDash([4, 3]);
-    } else {
-      ctx.globalAlpha = eighthAlpha;
-      ctx.strokeStyle = primaryStroke;
-      ctx.lineWidth = 0.85;
-      ctx.setLineDash([2, 3]);
-    }
-    ctx.stroke();
-  }
+        if (isMid) {
+          ctx.globalAlpha = halfAlpha;
+          ctx.strokeStyle = accentMid;
+          ctx.lineWidth = 1.75;
+          ctx.setLineDash([6, 3]);
+        } else if (isQuarter) {
+          ctx.globalAlpha = quarterAlpha;
+          ctx.strokeStyle = vertColor;
+          ctx.lineWidth = 1.3;
+          ctx.setLineDash([4, 3]);
+        } else {
+          ctx.globalAlpha = eighthAlpha;
+          ctx.strokeStyle = vertColor;
+          ctx.lineWidth = 0.95;
+          ctx.setLineDash([2, 3]);
+        }
+        ctx.stroke();
+      }
 
-  // 5. Rule of Thirds (1/3 & 2/3 — BOTH Horizontal Price & Vertical Time) in Distinct Amber Accent
-  ctx.setLineDash([6, 4]);
-  ctx.strokeStyle = "#D97706";
-  ctx.lineWidth = 1.25;
-  ctx.globalAlpha = thirdAlpha;
-  for (const [thirdFrac, lbl] of [
-    [1 / 3, "1/3"],
-    [2 / 3, "2/3"],
-  ] as const) {
-    // Horizontal Third (Price) with exact adapted ₹ level
-    const py = rectBottom - thirdFrac * rectH;
-    const thirdPrice = Math.max(0, Math.round((priceLow + thirdFrac * (priceHigh - priceLow)) * 100) / 100);
-    ctx.beginPath();
-    ctx.moveTo(rectLeft, py);
-    ctx.lineTo(rectRight, py);
-    ctx.stroke();
-    if (py >= q1ClipTop + 18 && py <= q1ClipBottom - 10 && rectH >= 90) {
-      drawEdgeLabel(ctx, `${lbl} ₹${thirdPrice.toLocaleString("en-IN")}`, visLeftEdge, py, "#D97706", opacity, "left");
-    }
+      // 5. Rule of Thirds (1/3 & 2/3 — BOTH Horizontal Price & Vertical Time) in Distinct Deep Cyan-Teal
+      ctx.setLineDash([6, 4]);
+      ctx.strokeStyle = thirdColor;
+      ctx.lineWidth = 1.55;
+      ctx.globalAlpha = thirdAlpha;
+      for (const [thirdFrac, lbl] of [
+        [1 / 3, "1/3"],
+        [2 / 3, "2/3"],
+      ] as const) {
+        // Horizontal Third (Price) with exact adapted ₹ level
+        const py = Math.round(rectBottom - thirdFrac * rectH) + 0.5;
+        const thirdPrice = Math.max(0, Math.round((priceLow + thirdFrac * (priceHigh - priceLow)) * 100) / 100);
+        ctx.beginPath();
+        ctx.moveTo(rectLeft, py);
+        ctx.lineTo(rectRight, py);
+        ctx.stroke();
+        if (py >= q1ClipTop + 18 && py <= q1ClipBottom - 10 && rectH >= 90) {
+          drawEdgeLabel(ctx, `${lbl} ₹${thirdPrice.toLocaleString("en-IN")}`, visLeftEdge, py, thirdColor, opacity, "left");
+        }
 
-    // Vertical Third (Time)
-    const px = rectLeft + thirdFrac * rectW;
-    ctx.beginPath();
-    ctx.moveTo(px, rectTop);
-    ctx.lineTo(px, rectBottom);
-    ctx.stroke();
-    if (px >= q1ClipLeft + 24 && px <= q1ClipRight - 24 && rectW >= 120) {
-      drawEdgeLabel(ctx, `${lbl} T`, px, visTopEdge + 12, "#D97706", opacity, "center");
-    }
-  }
+        // Vertical Third (Time)
+        const px = Math.round(rectLeft + thirdFrac * rectW) + 0.5;
+        ctx.beginPath();
+        ctx.moveTo(px, rectTop);
+        ctx.lineTo(px, rectBottom);
+        ctx.stroke();
+        if (px >= q1ClipLeft + 24 && px <= q1ClipRight - 24 && rectW >= 120) {
+          drawEdgeLabel(ctx, `${lbl} T`, px, visTopEdge + 12, thirdColor, opacity, "center");
+        }
+      }
 
   // 6. Internal Geometric Diagonals (1x1, 2x1, 1x2, 4x1, 1x4) / Circle of 360 / Custom Selectable Rays
   ctx.save();
@@ -832,11 +832,11 @@ export function renderTransparentOverlaySheet(params: {
     ctx.ellipse(cx, cy, rx * 0.5, ry * 0.5, 0, 0, Math.PI * 2);
     ctx.stroke();
 
-    // Inscribed Diamond (45° cardinal tangent points)
+    // Inscribed Diamond (45° cardinal tangent points — Vibrant Burnt Orange)
     ctx.setLineDash([]);
     ctx.globalAlpha = quarterAlpha;
-    ctx.strokeStyle = "#B45309";
-    ctx.lineWidth = 1.2;
+    ctx.strokeStyle = diagColor;
+    ctx.lineWidth = 1.35;
     ctx.beginPath();
     ctx.moveTo(cx, rectTop);
     ctx.lineTo(rectRight, cy);
@@ -845,13 +845,13 @@ export function renderTransparentOverlaySheet(params: {
     ctx.closePath();
     ctx.stroke();
 
-    // Radial spokes every 30° & 45°
+    // Radial spokes every 30° & 45° (Burnt Orange for 45°/135°/225°/315°, Deep Cyan-Teal for 30°/60°/120°/240°)
     const degList = [0, 30, 45, 60, 90, 120, 135, 150, 180, 210, 225, 240, 270, 300, 315, 330];
-    ctx.strokeStyle = "#0E7490";
     ctx.globalAlpha = eighthAlpha;
-    ctx.lineWidth = 0.95;
+    ctx.lineWidth = 1.05;
     for (const deg of degList) {
       const rad = (deg * Math.PI) / 180;
+      ctx.strokeStyle = deg % 90 === 45 ? diagColor : thirdColor;
       ctx.beginPath();
       ctx.moveTo(cx, cy);
       ctx.lineTo(cx + Math.cos(rad) * rx, cy - Math.sin(rad) * ry);
@@ -862,8 +862,8 @@ export function renderTransparentOverlaySheet(params: {
     if (config.circleSqrtLevels !== false) {
       const sqrtLevels = computeCircle360SqrtLevels(anchor.anchorPrice, anchor.direction);
       ctx.setLineDash([4, 3]);
-      ctx.strokeStyle = "#4338CA";
-      ctx.lineWidth = 1.15;
+      ctx.strokeStyle = thirdColor;
+      ctx.lineWidth = 1.2;
       ctx.globalAlpha = Math.min(0.90, opacity * 1.65);
       for (const lv of sqrtLevels) {
         if (lv.price < 0) continue;
@@ -874,7 +874,7 @@ export function renderTransparentOverlaySheet(params: {
         ctx.lineTo(rectRight, lvY);
         ctx.stroke();
         if (lvY >= q1ClipTop + 14 && lvY <= q1ClipBottom - 10) {
-          drawEdgeLabel(ctx, lv.label, visRightEdge, lvY, "#4338CA", opacity, "right");
+          drawEdgeLabel(ctx, lv.label, visRightEdge, lvY, thirdColor, opacity, "right");
         }
       }
     }
@@ -886,11 +886,11 @@ export function renderTransparentOverlaySheet(params: {
     const qyUp = rectBottom - rectH * 0.25;
     const qyDn = rectTop + rectH * 0.25;
 
-    // 1×1 Cross Diagonals
+    // 1×1 Cross Diagonals (Vibrant Burnt Orange — unified 45° angle color)
     ctx.setLineDash([]);
     ctx.globalAlpha = frameAlpha;
-    ctx.strokeStyle = "#0F766E";
-    ctx.lineWidth = 1.65;
+    ctx.strokeStyle = diagColor;
+    ctx.lineWidth = 1.75;
     ctx.beginPath();
     ctx.moveTo(rectLeft, rectBottom);
     ctx.lineTo(rectRight, rectTop);
@@ -898,9 +898,9 @@ export function renderTransparentOverlaySheet(params: {
     ctx.lineTo(rectRight, rectBottom);
     ctx.stroke();
 
-    // 2×1 & 1×2 Fan Rays (Blue)
+    // 2×1 & 1×2 Fan Rays (Royal Blue)
     ctx.globalAlpha = quarterAlpha;
-    ctx.strokeStyle = "#1D4ED8";
+    ctx.strokeStyle = vertColor;
     ctx.lineWidth = 1.15;
     ctx.setLineDash([5, 3]);
     ctx.beginPath();
@@ -914,9 +914,9 @@ export function renderTransparentOverlaySheet(params: {
     ctx.lineTo(rectRight, cy);
     ctx.stroke();
 
-    // 4×1 & 1×4 Fan Rays (Violet)
+    // 4×1 & 1×4 Fan Rays (Warm Ochre-Brown — zero purple)
     ctx.globalAlpha = eighthAlpha;
-    ctx.strokeStyle = "#7C3AED";
+    ctx.strokeStyle = horizFineColor;
     ctx.lineWidth = 1.0;
     ctx.setLineDash([2, 3]);
     ctx.beginPath();
@@ -930,11 +930,11 @@ export function renderTransparentOverlaySheet(params: {
     ctx.lineTo(rectRight, qyDn);
     ctx.stroke();
 
-    // Inscribed Harmonic Diamond
+    // Inscribed Harmonic Diamond (Vibrant Burnt Orange)
     ctx.setLineDash([]);
     ctx.globalAlpha = quarterAlpha;
-    ctx.strokeStyle = "#B45309";
-    ctx.lineWidth = 1.15;
+    ctx.strokeStyle = diagColor;
+    ctx.lineWidth = 1.3;
     ctx.beginPath();
     ctx.moveTo(cx, rectTop);
     ctx.lineTo(rectRight, cy);
@@ -968,20 +968,24 @@ export function renderTransparentOverlaySheet(params: {
   }
   ctx.restore();
 
-      // 7. Crisp Tile Border Frame + Subtle Tile Index Tag (when extended > 1x)
+      // 7. Unique Deep Forest Emerald Outer Square Box Frame + Subtle Tile Index Tag (when extended > 1x)
       ctx.save();
       ctx.setLineDash([]);
-      ctx.strokeStyle = primaryStroke;
-      ctx.globalAlpha = frameAlpha;
-      ctx.lineWidth = 1.65;
-      ctx.strokeRect(rectLeft, rectTop, rectW, rectH);
+      ctx.strokeStyle = outerBoxColor;
+      ctx.globalAlpha = Math.min(1.0, Math.max(0.84, opacity * 2.25));
+      ctx.lineWidth = 2.5;
+      const fx = Math.round(rectLeft) + 0.5;
+      const fy = Math.round(rectTop) + 0.5;
+      const fw = Math.round(rectRight) - Math.round(rectLeft);
+      const fh = Math.round(rectBottom) - Math.round(rectTop);
+      ctx.strokeRect(fx, fy, fw, fh);
 
       if (isTiled && rectW >= 72 && rectH >= 48) {
         const tileTag = `T${tBand.txIdx + 1}·P${pBand.tyIdx + 1}`;
         const tagX = Math.max(q1ClipLeft + 4, rectLeft + 5);
         const tagY = Math.max(q1ClipTop + 10, rectTop + 10);
         if (tagX + 36 <= rectRight && tagY + 8 <= rectBottom) {
-          drawEdgeLabel(ctx, tileTag, tagX, tagY, primaryStroke, Math.max(0.45, opacity), "left");
+          drawEdgeLabel(ctx, tileTag, tagX, tagY, outerBoxColor, Math.max(0.45, opacity), "left");
         }
       }
       ctx.restore();
