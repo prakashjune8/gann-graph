@@ -226,10 +226,10 @@ export function renderMaster360CircleSheet(params: {
   const paperBg = "rgba(250, 249, 245, 0.90)";
 
   const fillAlpha = opacity * 0.10;
-  const hairlineAlpha = Math.min(0.45, opacity * 0.65);
-  const fineAlpha = Math.min(0.68, opacity * 1.05);
-  const heavyAlpha = Math.min(0.95, opacity * 1.95);
-  const diagAlpha = Math.min(0.92, opacity * 1.75);
+  const hairlineAlpha = Math.min(0.62, opacity * 0.95);
+  const fineAlpha = Math.min(0.84, opacity * 1.45);
+  const heavyAlpha = Math.min(0.96, opacity * 2.00);
+  const diagAlpha = Math.min(0.94, opacity * 1.85);
   const textAlpha = Math.min(0.96, opacity * 2.05);
 
   // Axis margin box dimensions (proportional to cell size, bounded for crisp legibility)
@@ -248,15 +248,15 @@ export function renderMaster360CircleSheet(params: {
   ctx.fillStyle = inkColor;
   ctx.fillRect(rectLeft, rectTop, rectW, rectH);
 
-  // 2. Fine Internal Gridlines
-  // 2a. Light vertical dotted/thin dividers for every internal column
+  // 2. Crisp Continuous Solid Internal Gridlines (matching the ruled 30°×30° squares & 15° rows on the reference)
+  // 2a. Continuous SOLID vertical lines for every internal 30° column (cols 1..17 except heavy walls 3, 6, 9, 12)
   ctx.strokeStyle = inkColor;
   ctx.globalAlpha = fineAlpha;
-  ctx.lineWidth = 0.65;
-  ctx.setLineDash([2, 2]);
+  ctx.lineWidth = 0.95;
+  ctx.setLineDash([]);
   ctx.beginPath();
   for (let c = 1; c < TOTAL_COLS; c++) {
-    // Heavy vertical walls at 3, 6, 9, 12; col 15 stays light inside the open Cycle-2 band (matching reference)
+    // Heavy vertical walls at 3, 6, 9, 12; col 15 stays a clean continuous line inside the Cycle-2 band
     if (c === 3 || c === 6 || c === 9 || c === 12) continue;
     const x = rectLeft + c * cellW;
     ctx.moveTo(x, rectTop);
@@ -264,7 +264,9 @@ export function renderMaster360CircleSheet(params: {
   }
   ctx.stroke();
 
-  // 2b. Light horizontal dividers between the 12 outer pairs (even rows: 2, 4, 8, 10, 14, 16, 20, 22)
+  // 2b. Continuous SOLID horizontal lines for every 30° outer-unit boundary (even rows: 2, 4, 8, 10, 14, 16, 20, 22)
+  // Together with the vertical column lines, these form the exact 3×3 square lattice inside each 90°×90° block,
+  // intersecting the 45° X-cross diagonals cleanly at every (c, 2k) corner.
   ctx.beginPath();
   for (let r = 2; r < TOTAL_ROWS; r += 2) {
     if (r % 6 === 0) continue; // Heavy quarter lines drawn separately
@@ -274,10 +276,10 @@ export function renderMaster360CircleSheet(params: {
   }
   ctx.stroke();
 
-  // 2c. Ultra-light hairlines for odd rows (1, 3, 5, ..., 23)
+  // 2c. Continuous SOLID fine horizontal lines for every 15° inner-row boundary (odd rows: 1, 3, 5, ..., 23)
   ctx.globalAlpha = hairlineAlpha;
-  ctx.lineWidth = 0.45;
-  ctx.setLineDash([1.5, 3]);
+  ctx.lineWidth = 0.55;
+  ctx.setLineDash([]);
   ctx.beginPath();
   for (let r = 1; r < TOTAL_ROWS; r += 2) {
     const y = rectBottom - r * cellH;
@@ -396,9 +398,9 @@ export function renderMaster360CircleSheet(params: {
     ctx.lineTo(rectRight, topBoxBottom);
     ctx.stroke();
 
-    // Faint vertical column walls inside top header
-    ctx.lineWidth = 0.6;
-    ctx.setLineDash([2, 2]);
+    // Continuous solid vertical column walls inside top header
+    ctx.lineWidth = 0.75;
+    ctx.setLineDash([]);
     ctx.beginPath();
     for (let c = 1; c < TOTAL_COLS; c++) {
       const x = rectLeft + c * cellW;
@@ -407,7 +409,6 @@ export function renderMaster360CircleSheet(params: {
       ctx.lineTo(x, topBoxBottom);
     }
     ctx.stroke();
-    ctx.setLineDash([]);
 
     // Vertical (90° CCW) column numbers 1..12, 1..5 matching the exact reference orientation
     const hdrFont = Math.max(8, Math.min(11.5, Math.floor(cellW * 0.36)));
@@ -480,14 +481,29 @@ export function renderMaster360CircleSheet(params: {
     ctx.lineTo(yAxisRight, rectBottom);
     ctx.stroke();
 
+    // Continuous light horizontal extensions for every 30° outer-unit boundary (even rows: 2, 4, 8, 10, ...)
+    ctx.strokeStyle = inkColor;
+    ctx.lineWidth = 0.6;
+    ctx.globalAlpha = fineAlpha;
+    ctx.beginPath();
+    for (let r = 2; r < TOTAL_ROWS; r += 2) {
+      if (r % 6 === 0) continue;
+      const y = rectBottom - r * cellH;
+      if (y < q1ClipTop - 2 || y > q1ClipBottom + 2) continue;
+      ctx.moveTo(yAxisLeft, y);
+      ctx.lineTo(yAxisRight, y);
+    }
+    ctx.stroke();
+
     // Heavy quarter horizontal extensions into Y-axis box (rows 6, 12, 18)
+    ctx.globalAlpha = Math.min(0.95, opacity + 0.44);
     for (const r of [6, 12, 18]) {
       const y = rectBottom - r * cellH;
       if (y < q1ClipTop - 2 || y > q1ClipBottom + 2) continue;
       ctx.beginPath();
       ctx.strokeStyle = r === 12 ? accentMid : inkColor;
       ctx.lineWidth = r === 12 ? 1.5 : 1.15;
-      ctx.moveTo(yAxisLeft + yAxisW * 0.42, y);
+      ctx.moveTo(yAxisLeft, y);
       ctx.lineTo(yAxisRight, y);
       ctx.stroke();
     }
