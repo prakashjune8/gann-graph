@@ -30,6 +30,11 @@ import {
   clampPriceMultiplier,
   clampRepeatCount,
 } from "../modules/transparent-overlay";
+import {
+  Master360CircleConfig,
+  DEFAULT_MASTER_360_CIRCLE_CONFIG,
+  clampMaster360Opacity,
+} from "../modules/master-360-circle";
 
 // Hysteresis Cache Reset: Purge any persisted grid-state-storage from localStorage on reload
 if (typeof window !== "undefined") {
@@ -310,6 +315,11 @@ export interface GridState {
   applyCustomOverlayPreset: (id: string) => void;
   deleteCustomOverlayPreset: (id: string) => void;
 
+  // Experimental Isolated Test Sheet: Master Chart 360 Circle (OFF by default, never recorded in Undo/Redo)
+  master360Circle: Master360CircleConfig;
+  toggleMaster360Circle: () => void;
+  updateMaster360Circle: (partial: Partial<Master360CircleConfig>) => void;
+
   // Actions
   setXAxisTimeMode: (mode: XAxisTimeMode) => void;
   toggleImportantDateCategory: (cat: ImportantDateCategory) => void;
@@ -516,6 +526,27 @@ export const useGridState = create<GridState>((set, get) => ({
   // Transparent Overlay Sheet State & Actions
   transparentOverlay: { ...DEFAULT_TRANSPARENT_OVERLAY_CONFIG },
   customOverlayPresets: loadSavedOverlayPresets(),
+
+  // Experimental Isolated Test Sheet: Master Chart 360 Circle
+  master360Circle: { ...DEFAULT_MASTER_360_CIRCLE_CONFIG },
+  toggleMaster360Circle: () =>
+    set((s) => ({
+      master360Circle: {
+        ...s.master360Circle,
+        enabled: !s.master360Circle.enabled,
+      },
+    })),
+  updateMaster360Circle: (partial) =>
+    set((s) => ({
+      master360Circle: {
+        ...s.master360Circle,
+        ...partial,
+        opacity:
+          partial.opacity !== undefined
+            ? clampMaster360Opacity(partial.opacity)
+            : s.master360Circle.opacity,
+      },
+    })),
 
   toggleTransparentOverlay: () =>
     set((s) => ({
@@ -1204,6 +1235,7 @@ export const useGridState = create<GridState>((set, get) => ({
       customAngles: [],
       customPinnedDates: [],
       transparentOverlay: { ...DEFAULT_TRANSPARENT_OVERLAY_CONFIG, enabled: false },
+      master360Circle: { ...DEFAULT_MASTER_360_CIRCLE_CONFIG, enabled: false },
       importantDateToggles: {
         SHORT_TERM: false,
         SEASONAL: false,
@@ -1248,6 +1280,13 @@ export const useGridState = create<GridState>((set, get) => ({
       transparentOverlay: snap.transparentOverlay
         ? { ...DEFAULT_TRANSPARENT_OVERLAY_CONFIG, ...snap.transparentOverlay }
         : { ...DEFAULT_TRANSPARENT_OVERLAY_CONFIG, enabled: false },
+      master360Circle: snap.master360Circle
+        ? {
+            ...DEFAULT_MASTER_360_CIRCLE_CONFIG,
+            enabled: Boolean(snap.master360Circle.enabled),
+            opacity: clampMaster360Opacity(snap.master360Circle.opacity),
+          }
+        : { ...DEFAULT_MASTER_360_CIRCLE_CONFIG, enabled: false },
       importantDateToggles: {
         SHORT_TERM: Boolean(snap.importantDateToggles?.SHORT_TERM),
         SEASONAL: Boolean(snap.importantDateToggles?.SEASONAL),
@@ -1295,6 +1334,7 @@ export const useGridState = create<GridState>((set, get) => ({
       customAngles: s.customAngles,
       customPinnedDates: s.customPinnedDates,
       transparentOverlay: s.transparentOverlay,
+      master360Circle: s.master360Circle,
       importantDateToggles: s.importantDateToggles,
       shortTermRanges: s.shortTermRanges,
       showPatterns: s.showPatterns,

@@ -110,6 +110,9 @@ export const DraftingToolbar: React.FC<DraftingToolbarProps> = ({
   const timePerUnit = useGridState((s) => s.timePerUnit);
   const transparentOverlay = useGridState((s) => s.transparentOverlay);
   const updateTransparentOverlay = useGridState((s) => s.updateTransparentOverlay);
+  const master360Circle = useGridState((s) => s.master360Circle);
+  const toggleMaster360Circle = useGridState((s) => s.toggleMaster360Circle);
+  const updateMaster360Circle = useGridState((s) => s.updateMaster360Circle);
 
   const [pinDateInput, setPinDateInput] = useState("");
   const [pinLabelInput, setPinLabelInput] = useState("");
@@ -979,15 +982,15 @@ export const DraftingToolbar: React.FC<DraftingToolbarProps> = ({
               setOpenMenu((prev) => (prev === "SHEETS" ? "NONE" : "SHEETS"));
             }}
             style={MenuBarUISupport.getFrontlinePillStyle({
-              active: openMenu === "SHEETS" || transparentOverlay.enabled,
+              active: openMenu === "SHEETS" || transparentOverlay.enabled || master360Circle.enabled,
               accentColor: "#0F766E",
               activeBg: "#CCFBF1",
             })}
-            title="Transparent Sheet Overlay: General (Sq 52/90/144/Circle 360), Permanent Charts (8–19), Tiling & Opacity"
+            title="Transparent Sheet Overlay: General (Sq 52/90/144/Circle 360), Permanent Charts (8–19), Experimental Master 360 Circle, Tiling & Opacity"
           >
             <span>🪟</span>
             {!barLayout.isCompactViewport && <span>Sheet</span>}
-            {transparentOverlay.enabled && (
+            {(transparentOverlay.enabled || master360Circle.enabled) && (
               <span style={MenuBarUISupport.getBadgeStyle("#0F766E", "#FFFFFF")}>ON</span>
             )}
           </button>
@@ -1590,6 +1593,92 @@ export const DraftingToolbar: React.FC<DraftingToolbarProps> = ({
                   Hide Overlay Sheet
                 </button>
               )}
+
+              {/* EXPERIMENTAL / ISOLATED TEST SHEET: Master Chart 360 Circle */}
+              <div
+                style={{
+                  marginTop: "2px",
+                  paddingTop: "6px",
+                  borderTop: "1.5px dashed rgba(67, 56, 202, 0.35)",
+                  display: "flex",
+                  flexDirection: "column",
+                  gap: "5px",
+                }}
+              >
+                <div
+                  style={{
+                    fontSize: "9px",
+                    fontWeight: "bold",
+                    color: "#312E81",
+                    display: "flex",
+                    justifyContent: "space-between",
+                    alignItems: "center",
+                  }}
+                >
+                  <span>EXPERIMENTAL TEST SHEET</span>
+                  <span
+                    style={{
+                      fontSize: "8px",
+                      padding: "1px 5px",
+                      borderRadius: "3px",
+                      backgroundColor: "#EEF2FF",
+                      border: "1px solid rgba(67, 56, 202, 0.45)",
+                      color: "#3730A3",
+                    }}
+                  >
+                    TEST
+                  </span>
+                </div>
+
+                <button
+                  onClick={() => toggleMaster360Circle()}
+                  title="Experimental / Test Sheet: Replicates W.D. Gann's Master 360° Circle Chart (Square of 12, 15–6120, 90° quarter blocks & 45° X-crosses) attached to Quadrant I and ₹/sq scale. Isolated for easy removal."
+                  style={{
+                    ...buttonStyle,
+                    display: "flex",
+                    alignItems: "center",
+                    width: "100%",
+                    justifyContent: "space-between",
+                    padding: "6px 10px",
+                    fontSize: "10px",
+                    backgroundColor: master360Circle.enabled ? "#312E81" : "#FFFFFF",
+                    color: master360Circle.enabled ? "#FFFFFF" : "#1E2A24",
+                    borderColor: master360Circle.enabled ? "#312E81" : "rgba(67, 56, 202, 0.40)",
+                    fontWeight: master360Circle.enabled ? "bold" : "normal",
+                  }}
+                >
+                  <span>Master Chart 360 Circle</span>
+                  <span style={{ fontSize: "9px", opacity: master360Circle.enabled ? 1 : 0.72 }}>
+                    {master360Circle.enabled ? "✓ ON" : "OFF"}
+                  </span>
+                </button>
+
+                <div
+                  style={{
+                    display: "flex",
+                    alignItems: "center",
+                    gap: "6px",
+                    fontSize: "8.5px",
+                    color: "#312E81",
+                  }}
+                >
+                  <span style={{ whiteSpace: "nowrap", fontWeight: "bold" }}>360 Opacity:</span>
+                  <input
+                    type="range"
+                    min={15}
+                    max={60}
+                    step={5}
+                    value={Math.round(master360Circle.opacity * 100)}
+                    onChange={(e) =>
+                      updateMaster360Circle({ opacity: Number(e.target.value) / 100 })
+                    }
+                    style={{ flex: 1, accentColor: "#312E81", cursor: "pointer" }}
+                  />
+                  <span style={{ width: "28px", textAlign: "right", fontWeight: "bold", color: "#312E81" }}>
+                    {Math.round(master360Circle.opacity * 100)}%
+                  </span>
+                </div>
+              </div>
             </div>
           )}
         </div>

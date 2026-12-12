@@ -27,6 +27,7 @@ import {
   formatCompactDayMonth,
 } from "../modules/time-cycles";
 import { renderTransparentOverlaySheet, computeOverlayScreenBounds } from "../modules/transparent-overlay";
+import { renderMaster360CircleSheet } from "../modules/master-360-circle";
 
 // Classic drafting room color palette for Keuffel & Esser 8x8 engineering vellum
 const DRAFTING_THEME: GridTheme = {
@@ -150,6 +151,7 @@ export const GannCanvas: React.FC<GannCanvasProps> = ({
   const activeToolbarPanel = useGridState((s) => s.activeToolbarPanel);
   const closeAllToolbarPanels = useGridState((s) => s.closeAllToolbarPanels);
   const transparentOverlay = useGridState((s) => s.transparentOverlay);
+  const master360Circle = useGridState((s) => s.master360Circle);
 
   const activeSymbol = DataDisplayCoordinator.getState().activeSymbol || "NIFTY 50";
 
@@ -1124,6 +1126,28 @@ export const GannCanvas: React.FC<GannCanvasProps> = ({
       });
     }
 
+    // 5a2b. Experimental Isolated Test Sheet: Master Chart 360 Circle (W.D. Gann Page 401 Square of 12)
+    if (master360Circle.enabled) {
+      const ovTopClip = showTopAxis ? 30 : 0;
+      const ovLeftClip = Math.max(mainLeft, Math.round(pan.x));
+      const ovBottomClip = Math.min(mainBottom, Math.round(pan.y));
+      renderMaster360CircleSheet({
+        ctx,
+        config: master360Circle,
+        lowestSeed,
+        highestSeed,
+        candles,
+        baseUnit,
+        pricePerUnit: safePricePerUnit,
+        q1ClipLeft: ovLeftClip,
+        q1ClipTop: ovTopClip,
+        q1ClipWidth: Math.max(0, mainRight - ovLeftClip),
+        q1ClipHeight: Math.max(0, ovBottomClip - ovTopClip),
+        worldToScreen,
+        priceToWorldY,
+      });
+    }
+
     // 5a3. Additional Custom Seed Point Highlighters (Higher High / Lower Low / Custom)
     // Distinct Diamond + Outer Ring + Compact Date/₹ Badge, clipped cleanly inside Quadrant I
     if (customSeeds.length > 0) {
@@ -1370,6 +1394,7 @@ export const GannCanvas: React.FC<GannCanvasProps> = ({
     shortTermBands,
     customSeeds,
     transparentOverlay,
+    master360Circle,
     lowestSeed,
     highestSeed,
     selectedAngleId,
@@ -2223,6 +2248,7 @@ export const GannCanvas: React.FC<GannCanvasProps> = ({
     markerByCol,
     shortTermBands,
     transparentOverlay,
+    master360Circle,
     lowestSeed,
     highestSeed,
     priceToWorldY,

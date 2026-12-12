@@ -6,6 +6,7 @@ import {
   CustomPinnedDate,
 } from "../modules/time-cycles";
 import { TransparentOverlayConfig } from "../modules/transparent-overlay";
+import { Master360CircleConfig } from "../modules/master-360-circle";
 
 const STORAGE_KEY = "gann_script_workspaces_v1";
 const BULLION_BLOCKLIST_RE =
@@ -21,6 +22,7 @@ export interface ScriptWorkspaceSnapshot {
   customAngles: CustomGannAngle[];
   customPinnedDates: CustomPinnedDate[];
   transparentOverlay: TransparentOverlayConfig;
+  master360Circle?: Master360CircleConfig;
   importantDateToggles: Record<ImportantDateCategory, boolean>;
   shortTermRanges: Record<ShortTermRangeId, boolean>;
   showPatterns: boolean;
@@ -42,6 +44,7 @@ export function hasMeaningfulScriptWork(snap: ScriptWorkspaceSnapshot): boolean 
   if (snap.customAngles && snap.customAngles.length > 0) return true;
   if (snap.customPinnedDates && snap.customPinnedDates.length > 0) return true;
   if (snap.transparentOverlay?.enabled) return true;
+  if (snap.master360Circle?.enabled) return true;
   if (snap.showPatterns || snap.showVolumeBars || snap.showGannRay) return true;
   if (snap.customScaleLocked || snap.scaleLockMode !== "AUTO_FIT") return true;
   if (Object.values(snap.importantDateToggles || {}).some(Boolean)) return true;
