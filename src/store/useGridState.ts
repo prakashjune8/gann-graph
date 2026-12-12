@@ -154,32 +154,23 @@ export interface DraftingUndoSnapshot {
   customSeeds: CustomSeedPoint[];
   customAngles: CustomGannAngle[];
   customPinnedDates: CustomPinnedDate[];
-  transparentOverlay: TransparentOverlayConfig;
-  pricePerUnit: number;
-  autoFitY: boolean;
-  customScaleLocked: boolean;
-  scaleLockMode: "AUTO_FIT" | "CUSTOM" | "VIBRATION_LOCKED";
 }
 
-function captureUndoSnapshot(s: GridState, label: string): DraftingUndoSnapshot[] {
-  const snap: DraftingUndoSnapshot = {
+function buildDraftingSnapshot(s: GridState, label: string): DraftingUndoSnapshot {
+  return {
     label,
     lowestSeed: s.lowestSeed ? { ...s.lowestSeed } : null,
     highestSeed: s.highestSeed ? { ...s.highestSeed } : null,
     customSeeds: s.customSeeds.map((cs) => ({ ...cs })),
     customAngles: s.customAngles.map((a) => ({ ...a })),
     customPinnedDates: s.customPinnedDates.map((p) => ({ ...p })),
-    transparentOverlay: {
-      ...s.transparentOverlay,
-      customRays: [...(s.transparentOverlay.customRays || [])],
-    },
-    pricePerUnit: s.pricePerUnit,
-    autoFitY: s.autoFitY,
-    customScaleLocked: s.customScaleLocked,
-    scaleLockMode: s.scaleLockMode,
   };
+}
+
+function captureUndoSnapshot(s: GridState, label: string): DraftingUndoSnapshot[] {
+  const snap = buildDraftingSnapshot(s, label);
   const next = [...s.undoStack, snap];
-  return next.length > 30 ? next.slice(next.length - 30) : next;
+  return next.length > 40 ? next.slice(next.length - 40) : next;
 }
 
 export type ActiveToolbarPanel =
@@ -305,7 +296,9 @@ export interface GridState {
   customPinnedDates: CustomPinnedDate[];
   isCustomDatePickMode: boolean;
   undoStack: DraftingUndoSnapshot[];
+  redoStack: DraftingUndoSnapshot[];
   undoLastChange: () => string | null;
+  redoLastChange: () => string | null;
 
   // Transparent Overlay Sheet State (General Sq52/90/144/Circle360 + Custom User-Defined)
   transparentOverlay: TransparentOverlayConfig;
@@ -631,30 +624,56 @@ export const useGridState = create<GridState>((set, get) => ({
   customPinnedDates: [],
   isCustomDatePickMode: false,
   undoStack: [],
+  redoStack: [],
   undoLastChange: () => {
-    const stack = get().undoStack;
+    const state = get();
+    const stack = state.undoStack;
     if (!stack || stack.length === 0) return null;
     const prev = stack[stack.length - 1];
+    const redoSnap = buildDraftingSnapshot(state, prev.label);
+    const nextRedo = [...state.redoStack, redoSnap];
     set({
       undoStack: stack.slice(0, -1),
+      redoStack: nextRedo.length > 40 ? nextRedo.slice(nextRedo.length - 40) : nextRedo,
       lowestSeed: prev.lowestSeed,
       highestSeed: prev.highestSeed,
       customSeeds: prev.customSeeds,
       customAngles: prev.customAngles,
       customPinnedDates: prev.customPinnedDates,
-      transparentOverlay: prev.transparentOverlay,
-      pricePerUnit: prev.pricePerUnit,
-      autoFitY: prev.autoFitY,
-      customScaleLocked: prev.customScaleLocked,
-      scaleLockMode: prev.scaleLockMode,
       activeSeedTool: "NONE",
       activeCustomSeedPick: null,
       isCustomDatePickMode: false,
       isAngleDrawMode: false,
       selectedAngleId: null,
+      hoveredAngleId: null,
       editingAngleId: null,
     });
     return prev.label;
+  },
+  redoLastChange: () => {
+    const state = get();
+    const stack = state.redoStack;
+    if (!stack || stack.length === 0) return null;
+    const nextState = stack[stack.length - 1];
+    const undoSnap = buildDraftingSnapshot(state, nextState.label);
+    const nextUndo = [...state.undoStack, undoSnap];
+    set({
+      redoStack: stack.slice(0, -1),
+      undoStack: nextUndo.length > 40 ? nextUndo.slice(nextUndo.length - 40) : nextUndo,
+      lowestSeed: nextState.lowestSeed,
+      highestSeed: nextState.highestSeed,
+      customSeeds: nextState.customSeeds,
+      customAngles: nextState.customAngles,
+      customPinnedDates: nextState.customPinnedDates,
+      activeSeedTool: "NONE",
+      activeCustomSeedPick: null,
+      isCustomDatePickMode: false,
+      isAngleDrawMode: false,
+      selectedAngleId: null,
+      hoveredAngleId: null,
+      editingAngleId: null,
+    });
+    return nextState.label;
   },
 
   setXAxisTimeMode: (mode) => set({ xAxisTimeMode: mode }),
@@ -687,6 +706,7 @@ export const useGridState = create<GridState>((set, get) => ({
       }
       return {
         undoStack: captureUndoSnapshot(s, `Pin Date (${clean})`),
+        redoStack: [],
         customPinnedDates: [
           ...s.customPinnedDates,
           {
@@ -723,6 +743,7 @@ export const useGridState = create<GridState>((set, get) => ({
       if (added.length === 0) return s;
       return {
         undoStack: captureUndoSnapshot(s, `Add ${added.length} Pinned Dates`),
+        redoStack: [],
         customPinnedDates: [...s.customPinnedDates, ...added],
         importantDateToggles: {
           ...s.importantDateToggles,
@@ -734,9 +755,15 @@ export const useGridState = create<GridState>((set, get) => ({
   deleteCustomPinnedDate: (id) =>
     set((s) => ({
       undoStack: captureUndoSnapshot(s, "Remove Pinned Date"),
+      redoStack: [],
       customPinnedDates: s.customPinnedDates.filter((p) => p.id !== id),
     })),
-  clearCustomPinnedDates: () => set((s) => ({ undoStack: captureUndoSnapshot(s, "Clear Pinned Dates"), customPinnedDates: [] })),
+  clearCustomPinnedDates: () =>
+    set((s) => ({
+      undoStack: captureUndoSnapshot(s, "Clear Pinned Dates"),
+      redoStack: [],
+      customPinnedDates: [],
+    })),
   setCustomDatePickMode: (active) =>
     set((s) => ({
       isCustomDatePickMode: active,
@@ -822,7 +849,11 @@ export const useGridState = create<GridState>((set, get) => ({
       latchType: anchor.latchType,
       visible: true,
     };
-    set((s) => ({ undoStack: captureUndoSnapshot(s, `Draw Angle (${newAngle.label})`), customAngles: [...s.customAngles, newAngle] }));
+    set((s) => ({
+      undoStack: captureUndoSnapshot(s, `Draw Angle (${newAngle.label})`),
+      redoStack: [],
+      customAngles: [...s.customAngles, newAngle],
+    }));
   },
 
   toggleCustomAngleVisibility: (id) =>
@@ -834,6 +865,8 @@ export const useGridState = create<GridState>((set, get) => ({
 
   updateCustomAngleAnchor: (id, anchorCol, anchorPrice, anchorDate) =>
     set((s) => ({
+      undoStack: captureUndoSnapshot(s, "Move Gann Angle Anchor"),
+      redoStack: [],
       customAngles: s.customAngles.map((a) => {
         if (a.id !== id) return a;
         const safeCol = Math.max(0, Math.round(anchorCol * 100) / 100);
@@ -850,6 +883,7 @@ export const useGridState = create<GridState>((set, get) => ({
   deleteCustomAngle: (id) =>
     set((s) => ({
       undoStack: captureUndoSnapshot(s, "Delete Gann Angle"),
+      redoStack: [],
       customAngles: s.customAngles.filter((a) => a.id !== id),
       selectedAngleId: s.selectedAngleId === id ? null : s.selectedAngleId,
       hoveredAngleId: s.hoveredAngleId === id ? null : s.hoveredAngleId,
@@ -859,6 +893,7 @@ export const useGridState = create<GridState>((set, get) => ({
   clearAllCustomAngles: () =>
     set((s) => ({
       undoStack: captureUndoSnapshot(s, "Clear All Angles"),
+      redoStack: [],
       customAngles: [],
       selectedAngleId: null,
       hoveredAngleId: null,
@@ -938,8 +973,18 @@ export const useGridState = create<GridState>((set, get) => ({
     }
   },
 
-  setLowestSeed: (seed) => set((s) => ({ undoStack: captureUndoSnapshot(s, "Lowest Seed"), lowestSeed: seed })),
-  setHighestSeed: (seed) => set((s) => ({ undoStack: captureUndoSnapshot(s, "Highest Seed"), highestSeed: seed })),
+  setLowestSeed: (seed) =>
+    set((s) => ({
+      undoStack: captureUndoSnapshot(s, "Lowest Seed (LL)"),
+      redoStack: [],
+      lowestSeed: seed,
+    })),
+  setHighestSeed: (seed) =>
+    set((s) => ({
+      undoStack: captureUndoSnapshot(s, "Highest Seed (HH)"),
+      redoStack: [],
+      highestSeed: seed,
+    })),
   setActiveSeedTool: (tool) =>
     set((s) => ({
       activeSeedTool: tool,
@@ -948,6 +993,7 @@ export const useGridState = create<GridState>((set, get) => ({
   clearManualSeeds: () =>
     set((s) => ({
       undoStack: captureUndoSnapshot(s, "Clear All Seeds"),
+      redoStack: [],
       lowestSeed: null,
       highestSeed: null,
       customSeeds: [],
@@ -956,7 +1002,8 @@ export const useGridState = create<GridState>((set, get) => ({
     })),
   addCustomSeed: (seed) =>
     set((s) => ({
-      undoStack: captureUndoSnapshot(s, `Add Custom Seed (${seed.label || seed.type})`),
+      undoStack: captureUndoSnapshot(s, `Add Secondary Seed (${seed.label || seed.type})`),
+      redoStack: [],
       customSeeds: [
         ...s.customSeeds,
         {
@@ -972,6 +1019,8 @@ export const useGridState = create<GridState>((set, get) => ({
     })),
   updateCustomSeed: (id, partial) =>
     set((s) => ({
+      undoStack: captureUndoSnapshot(s, "Update Secondary Seed"),
+      redoStack: [],
       customSeeds: s.customSeeds.map((cs) =>
         cs.id === id
           ? {
@@ -992,7 +1041,8 @@ export const useGridState = create<GridState>((set, get) => ({
     })),
   removeCustomSeed: (id) =>
     set((s) => ({
-      undoStack: captureUndoSnapshot(s, "Remove Custom Seed"),
+      undoStack: captureUndoSnapshot(s, "Remove Secondary Seed"),
+      redoStack: [],
       customSeeds: s.customSeeds.filter((cs) => cs.id !== id),
     })),
   setActiveCustomSeedPick: (pick) =>
@@ -1178,6 +1228,7 @@ export const useGridState = create<GridState>((set, get) => ({
       selectedAngleId: null,
       editingAngleId: null,
       undoStack: [],
+      redoStack: [],
     }),
   applyScriptWorkspaceSnapshot: (snap) => {
     const candles = get().candles;
@@ -1229,6 +1280,7 @@ export const useGridState = create<GridState>((set, get) => ({
       selectedAngleId: null,
       editingAngleId: null,
       undoStack: [],
+      redoStack: [],
     });
   },
   saveCurrentScriptWorkspace: (symbol, timeframe) => {

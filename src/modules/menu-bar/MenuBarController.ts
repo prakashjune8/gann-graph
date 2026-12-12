@@ -176,6 +176,22 @@ class MenuBarControllerClass {
   }
 
   /**
+   * Executes transactional Redo (Ctrl+Y / Ctrl+Shift+Z) from the Frontline bar and surfaces a toast confirmation.
+   */
+  public executeRedo(): string | null {
+    const store = useGridState.getState();
+    const redone = store.redoLastChange();
+    if (redone) {
+      store.setVaultSyncBadge({
+        visible: true,
+        text: `↪ Redid: ${redone}`,
+        timestamp: Date.now(),
+      });
+    }
+    return redone;
+  }
+
+  /**
    * Attaches centralized outside-click and Escape dismissal listeners for the active shelf.
    * Returns a cleanup function for React useEffect.
    */

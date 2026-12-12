@@ -146,6 +146,7 @@ export const GannCanvas: React.FC<GannCanvasProps> = ({
   const updateCustomSeed = useGridState((s) => s.updateCustomSeed);
   const setActiveCustomSeedPick = useGridState((s) => s.setActiveCustomSeedPick);
   const undoLastChange = useGridState((s) => s.undoLastChange);
+  const redoLastChange = useGridState((s) => s.redoLastChange);
   const activeToolbarPanel = useGridState((s) => s.activeToolbarPanel);
   const closeAllToolbarPanels = useGridState((s) => s.closeAllToolbarPanels);
   const transparentOverlay = useGridState((s) => s.transparentOverlay);
@@ -2431,11 +2432,31 @@ export const GannCanvas: React.FC<GannCanvasProps> = ({
       const stepDistance = e.shiftKey ? majorUnit : majorUnit / 2;
       if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "z" && !e.shiftKey) {
         const undone = undoLastChange();
+        anglePreviewRef.current = null;
+        setHoveredSeedCandle(null);
         if (undone) {
           e.preventDefault();
           setVaultSyncBadge({
             visible: true,
             text: `↩ Undid: ${undone}`,
+            timestamp: Date.now(),
+          });
+        }
+        return;
+      }
+
+      if (
+        (e.ctrlKey || e.metaKey) &&
+        (e.key.toLowerCase() === "y" || (e.key.toLowerCase() === "z" && e.shiftKey))
+      ) {
+        const redone = redoLastChange();
+        anglePreviewRef.current = null;
+        setHoveredSeedCandle(null);
+        if (redone) {
+          e.preventDefault();
+          setVaultSyncBadge({
+            visible: true,
+            text: `↪ Redid: ${redone}`,
             timestamp: Date.now(),
           });
         }

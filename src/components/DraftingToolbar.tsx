@@ -75,6 +75,7 @@ export const DraftingToolbar: React.FC<DraftingToolbarProps> = ({
   const removeCustomSeed = useGridState((s) => s.removeCustomSeed);
   const setActiveCustomSeedPick = useGridState((s) => s.setActiveCustomSeedPick);
   const undoStack = useGridState((s) => s.undoStack);
+  const redoStack = useGridState((s) => s.redoStack);
   const candles = useGridState((s) => s.candles);
   const hasCandles = useGridState((s) => s.candles.length > 0);
   const autoFitY = useGridState((s) => s.autoFitY);
@@ -680,7 +681,7 @@ export const DraftingToolbar: React.FC<DraftingToolbarProps> = ({
           )}
         </button>
 
-        {/* Compact Transactional Undo Button (Ctrl+Z) — completely removes the last change */}
+        {/* Compact Transactional Undo (Ctrl+Z) & Redo (Ctrl+Y / Ctrl+Shift+Z) */}
         <button
           disabled={undoStack.length === 0}
           onClick={() => MenuBarController.executeUndo()}
@@ -696,7 +697,7 @@ export const DraftingToolbar: React.FC<DraftingToolbarProps> = ({
           }}
           title={
             undoStack.length > 0
-              ? `Undo last change (${undoStack[undoStack.length - 1].label}) — Ctrl+Z`
+              ? `Undo: ${undoStack[undoStack.length - 1].label} (Ctrl+Z)`
               : "Nothing to undo (Ctrl+Z)"
           }
         >
@@ -704,6 +705,33 @@ export const DraftingToolbar: React.FC<DraftingToolbarProps> = ({
           {undoStack.length > 0 && (
             <span style={MenuBarUISupport.getBadgeStyle("#D97706", "#FFFFFF")}>
               {undoStack.length}
+            </span>
+          )}
+        </button>
+
+        <button
+          disabled={redoStack.length === 0}
+          onClick={() => MenuBarController.executeRedo()}
+          style={{
+            ...MenuBarUISupport.getFrontlinePillStyle({
+              active: redoStack.length > 0,
+              accentColor: "#0F766E",
+              activeBg: "#F0FDFA",
+              iconOnly: redoStack.length === 0,
+            }),
+            opacity: redoStack.length > 0 ? 1 : 0.45,
+            cursor: redoStack.length > 0 ? "pointer" : "not-allowed",
+          }}
+          title={
+            redoStack.length > 0
+              ? `Redo: ${redoStack[redoStack.length - 1].label} (Ctrl+Y / Ctrl+Shift+Z)`
+              : "Nothing to redo (Ctrl+Y / Ctrl+Shift+Z)"
+          }
+        >
+          <span>↪</span>
+          {redoStack.length > 0 && (
+            <span style={MenuBarUISupport.getBadgeStyle("#0F766E", "#FFFFFF")}>
+              {redoStack.length}
             </span>
           )}
         </button>
