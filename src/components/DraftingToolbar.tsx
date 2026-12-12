@@ -1678,6 +1678,41 @@ export const DraftingToolbar: React.FC<DraftingToolbarProps> = ({
                     {Math.round(master360Circle.opacity * 100)}%
                   </span>
                 </div>
+
+                <div
+                  style={{
+                    display: "flex",
+                    alignItems: "center",
+                    gap: "4px",
+                    fontSize: "8.5px",
+                    color: "#312E81",
+                  }}
+                >
+                  <span style={{ whiteSpace: "nowrap", fontWeight: "bold" }}>360 Size:</span>
+                  {([1, 2, 4, 5] as const).map((sf) => {
+                    const isSf = (master360Circle.scaleFactor ?? 1) === sf;
+                    return (
+                      <button
+                        key={sf}
+                        onClick={() => updateMaster360Circle({ scaleFactor: sf })}
+                        title={`Isotropic 1:1 grid scale (${sf}× = ${72 * sf}×${72 * sf} squares per 360° cycle)`}
+                        style={{
+                          ...buttonStyle,
+                          flex: 1,
+                          justifyContent: "center",
+                          padding: "2px 4px",
+                          fontSize: "8.5px",
+                          backgroundColor: isSf ? "#312E81" : "#FFFFFF",
+                          color: isSf ? "#FFFFFF" : "#312E81",
+                          borderColor: isSf ? "#312E81" : "rgba(67, 56, 202, 0.35)",
+                          fontWeight: isSf ? "bold" : "normal",
+                        }}
+                      >
+                        {sf}×
+                      </button>
+                    );
+                  })}
+                </div>
               </div>
             </div>
           )}

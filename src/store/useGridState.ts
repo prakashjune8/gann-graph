@@ -34,6 +34,7 @@ import {
   Master360CircleConfig,
   DEFAULT_MASTER_360_CIRCLE_CONFIG,
   clampMaster360Opacity,
+  clampMaster360ScaleFactor,
 } from "../modules/master-360-circle";
 
 // Hysteresis Cache Reset: Purge any persisted grid-state-storage from localStorage on reload
@@ -545,6 +546,10 @@ export const useGridState = create<GridState>((set, get) => ({
           partial.opacity !== undefined
             ? clampMaster360Opacity(partial.opacity)
             : s.master360Circle.opacity,
+        scaleFactor:
+          partial.scaleFactor !== undefined
+            ? clampMaster360ScaleFactor(partial.scaleFactor)
+            : clampMaster360ScaleFactor(s.master360Circle.scaleFactor),
       },
     })),
 
@@ -1285,6 +1290,7 @@ export const useGridState = create<GridState>((set, get) => ({
             ...DEFAULT_MASTER_360_CIRCLE_CONFIG,
             enabled: Boolean(snap.master360Circle.enabled),
             opacity: clampMaster360Opacity(snap.master360Circle.opacity),
+            scaleFactor: clampMaster360ScaleFactor(snap.master360Circle.scaleFactor),
           }
         : { ...DEFAULT_MASTER_360_CIRCLE_CONFIG, enabled: false },
       importantDateToggles: {
