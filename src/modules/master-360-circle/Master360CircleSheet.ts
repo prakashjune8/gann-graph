@@ -237,7 +237,8 @@ export function renderMaster360CircleSheet(params: {
   const vertColor = "#1D4ED8";      // Vibrant Royal Blue for 30° / 90° / 180° / 270° vertical time lines
   const thirdColor = "#0E7490";     // Deep Cyan-Teal for Rule of Thirds (1/3 & 2/3) on BOTH X (cols 4, 8) and Y (rows 8, 16)
   const diagColor = "#EA580C";      // Vibrant Burnt Orange for ALL 45° Inner X-Cross Angles
-  const accentMid = "#DC2626";      // Bright Crimson Red for 180° (1/2) & 360° (□0) major cycle walls
+  const accentMid = "#DC2626";      // Bright Crimson Red for 180° (1/2) & 360° (□0) center/seam accents
+  const outerBoxColor = "#047857";  // Unique Deep Forest Emerald for the 360° Square Outer Box Frame
   const paperBg = "rgba(250, 249, 245, 0.94)";
 
   const fillAlpha = opacity * 0.08;
@@ -355,48 +356,22 @@ export function renderMaster360CircleSheet(params: {
       }
       ctx.stroke();
 
-      // 3. Heavy Quarter-Cycle Borders & Tile Outer Frame (90°, 180°, 270°, 360°)
+      // 3. Heavy Quarter-Cycle Walls (90°, 180°, 270°) + Unique Deep Emerald 360° Outer Square Box
       ctx.setLineDash([]);
       ctx.globalAlpha = heavyAlpha;
 
-      // Top & Bottom Horizontal Frame Edges (Vivid Purple; Crimson seam between stacked Y-Cycles)
-      const yTopSnap = Math.round(rectTop) + 0.5;
-      const yBotSnap = Math.round(rectBottom) + 0.5;
-      ctx.beginPath();
-      ctx.strokeStyle = horizColor;
-      ctx.lineWidth = 2.0;
-      ctx.moveTo(rectLeft, yTopSnap);
-      ctx.lineTo(rectRight, yTopSnap);
-      ctx.stroke();
-
-      ctx.beginPath();
-      ctx.strokeStyle = ty > 0 ? accentMid : horizColor;
-      ctx.lineWidth = ty > 0 ? 2.4 : 2.0;
-      ctx.moveTo(rectLeft, yBotSnap);
-      ctx.lineTo(rectRight, yBotSnap);
-      ctx.stroke();
-
-      // Left Vertical Frame Edge (Royal Blue)
-      const xLeftSnap = Math.round(rectLeft) + 0.5;
-      ctx.beginPath();
-      ctx.strokeStyle = vertColor;
-      ctx.lineWidth = 2.0;
-      ctx.moveTo(xLeftSnap, rectTop);
-      ctx.lineTo(xLeftSnap, rectBottom);
-      ctx.stroke();
-
-      // Heavy vertical quarter walls (Royal Blue): Col 3 (90°), Col 6 (180°), Col 9 (270°), Col 12 (360° □0 in Crimson)
-      for (const c of [3, 6, 9, 12]) {
+      // Heavy internal vertical quarter walls (Royal Blue): Col 3 (90°), Col 6 (180°), Col 9 (270°)
+      for (const c of [3, 6, 9]) {
         const x = Math.round(rectLeft + c * cellW) + 0.5;
         ctx.beginPath();
-        ctx.strokeStyle = c === 12 ? accentMid : vertColor;
-        ctx.lineWidth = c === 12 ? 2.4 : 2.0;
+        ctx.strokeStyle = vertColor;
+        ctx.lineWidth = 2.0;
         ctx.moveTo(x, rectTop);
         ctx.lineTo(x, rectBottom);
         ctx.stroke();
       }
 
-      // Heavy horizontal quarter walls (Vivid Purple): Row 6 (1/4), Row 12 (1/2 in Crimson), Row 18 (3/4)
+      // Heavy internal horizontal quarter walls (Brown): Row 6 (1/4), Row 12 (1/2 in Crimson), Row 18 (3/4)
       for (const r of [6, 12, 18]) {
         const y = Math.round(rectBottom - r * cellH) + 0.5;
         ctx.beginPath();
@@ -406,6 +381,16 @@ export function renderMaster360CircleSheet(params: {
         ctx.lineTo(rectRight, y);
         ctx.stroke();
       }
+
+      // Unique Deep Forest Emerald Outer Square Box enclosing each 360° × 360° square tile
+      const xLeftSnap = Math.round(rectLeft) + 0.5;
+      const yTopSnap = Math.round(rectTop) + 0.5;
+      const boxW = Math.round(rectRight) - Math.round(rectLeft);
+      const boxH = Math.round(rectBottom) - Math.round(rectTop);
+      ctx.beginPath();
+      ctx.strokeStyle = outerBoxColor;
+      ctx.lineWidth = 2.6;
+      ctx.strokeRect(xLeftSnap, yTopSnap, boxW, boxH);
 
       // 4. EXACT INNER ANGLES (Vibrant Burnt Orange): Crisp 45° X-Cross Diagonals inside EVERY 3-col × 6-row block
       ctx.save();
@@ -525,9 +510,9 @@ export function renderMaster360CircleSheet(params: {
     ctx.restore();
   }
 
-  // Title banner with compact 5-color legend pinned cleanly above top header box
+  // Title banner with compact color legend pinned cleanly above top header box
   const repTag = tRep > 1 || pRep > 1 ? ` • ${tRep}×${pRep}` : "";
-  const titleText = `Master 360° [TEST] ${scaleFactor}×${repTag} | ━ H:Brown  ┃ V:Blue  ╋ 1/3,2/3:Cyan  ╳ 45°:Orange  ━ 180°/360°:Red`;
+  const titleText = `Master 360° [TEST] ${scaleFactor}×${repTag} | □ Box:Emerald  ━ H:Brown  ┃ V:Blue  ╋ 1/3,2/3:Cyan  ╳ 45°:Orange  ━ 180°:Red`;
   ctx.save();
   ctx.font = "bold 9.5px 'Courier New', Courier, monospace";
   const tw = ctx.measureText(titleText).width + 12;

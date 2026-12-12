@@ -2077,11 +2077,12 @@ export const DraftingToolbar: React.FC<DraftingToolbarProps> = ({
                   }}
                   title="Color code for Master Chart 360 Circle lines"
                 >
+                  <span style={{ color: "#047857" }}>□ 360 Box</span>
                   <span style={{ color: "#78350F" }}>━ H</span>
                   <span style={{ color: "#1D4ED8" }}>┃ V</span>
                   <span style={{ color: "#0E7490" }}>╋ 1/3,2/3</span>
                   <span style={{ color: "#EA580C" }}>╳ 45°</span>
-                  <span style={{ color: "#DC2626" }}>━ 180°/360°</span>
+                  <span style={{ color: "#DC2626" }}>━ 180°</span>
                 </div>
 
                 {/* Edge-to-Edge Cycle Repeat Controls (+ / −) for Master 360 Circle: Price (Y after 360°) & Time (X) */}
