@@ -110,32 +110,37 @@ type Listener = () => void;
 class MenuLabelRegistryClass {
   private overrides: Record<string, string> = {};
   private listeners = new Set<Listener>();
+  private hasHydratedFromDesktop = false;
+  private hasLocalMutation = false;
 
   constructor() {
     this.overrides = this.loadFromStorage();
+    this.setupDesktopBridgeSync();
+  }
+
+  private sanitizeMap(raw: unknown): Record<string, string> {
+    if (!raw || typeof raw !== "object" || Array.isArray(raw)) return {};
+    const clean: Record<string, string> = {};
+    for (const [k, v] of Object.entries(raw as Record<string, unknown>)) {
+      if (typeof v === "string" && v.trim().length > 0) {
+        clean[k] = v.trim();
+      }
+    }
+    return clean;
   }
 
   private loadFromStorage(): Record<string, string> {
     try {
       const raw = localStorage.getItem(STORAGE_KEY);
       if (!raw) return {};
-      const parsed = JSON.parse(raw);
-      if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
-        const clean: Record<string, string> = {};
-        for (const [k, v] of Object.entries(parsed)) {
-          if (typeof v === "string" && v.trim().length > 0) {
-            clean[k] = v.trim();
-          }
-        }
-        return clean;
-      }
+      return this.sanitizeMap(JSON.parse(raw));
     } catch {
       // ignore storage read errors
     }
     return {};
   }
 
-  private persist(): void {
+  private saveToLocalStorage(): void {
     try {
       if (Object.keys(this.overrides).length === 0) {
         localStorage.removeItem(STORAGE_KEY);
@@ -145,6 +150,66 @@ class MenuLabelRegistryClass {
     } catch {
       // ignore storage write errors
     }
+  }
+
+  private saveToDesktopBridge(): void {
+    if (typeof window === "undefined") return;
+    const saver = window.pywebview?.api?.save_menu_labels;
+    if (typeof saver === "function") {
+      void saver({ ...this.overrides }).catch(() => {
+        // ignore desktop bridge save errors
+      });
+    }
+  }
+
+  private setupDesktopBridgeSync(): void {
+    if (typeof window === "undefined") return;
+
+    const tryHydrate = async () => {
+      if (this.hasHydratedFromDesktop) return;
+      const loader = window.pywebview?.api?.load_menu_labels;
+      if (typeof loader !== "function") return;
+      this.hasHydratedFromDesktop = true;
+      try {
+        const res = await loader();
+        if (res && res.success && res.labels) {
+          const diskLabels = this.sanitizeMap(res.labels);
+          if (this.hasLocalMutation) {
+            // Preserve edits made during this session while filling in older disk labels
+            this.overrides = { ...diskLabels, ...this.overrides };
+            this.saveToLocalStorage();
+            this.saveToDesktopBridge();
+          } else {
+            this.overrides = diskLabels;
+            this.saveToLocalStorage();
+          }
+          this.emit();
+        }
+      } catch {
+        this.hasHydratedFromDesktop = false;
+      }
+    };
+
+    // 1. Immediate attempt if pywebview is already injected
+    void tryHydrate();
+
+    // 2. Listen for PyWebView readiness event (fires asynchronously in desktop_app.py)
+    window.addEventListener("pywebviewready", () => {
+      void tryHydrate();
+      if (this.hasLocalMutation) {
+        this.saveToDesktopBridge();
+      }
+    });
+
+    // 3. Fallback retries in case pywebviewready fired before module registration
+    setTimeout(() => void tryHydrate(), 300);
+    setTimeout(() => void tryHydrate(), 1200);
+  }
+
+  private persist(): void {
+    this.hasLocalMutation = true;
+    this.saveToLocalStorage();
+    this.saveToDesktopBridge();
   }
 
   private emit(): void {

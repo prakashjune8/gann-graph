@@ -1,5 +1,6 @@
 import os
 import sys
+import json
 import time
 import atexit
 import threading
@@ -173,6 +174,53 @@ class VaultJsApi:
         if not vault_manager:
             return {"success": False, "symbol": symbol, "rowCount": 0, "latestTimestamp": None}
         return vault_manager.get_series_version(symbol, timeframe)
+
+    def _get_menu_labels_path(self):
+        vault_root = r"D:\GannMarketVault"
+        if os.path.isdir(vault_root):
+            target_dir = vault_root
+        else:
+            local_app = os.environ.get("LOCALAPPDATA") or os.path.expanduser("~")
+            target_dir = os.path.join(local_app, "GannDraftingDesk")
+            os.makedirs(target_dir, exist_ok=True)
+        return os.path.join(target_dir, "menu_labels.json")
+
+    def load_menu_labels(self):
+        path = self._get_menu_labels_path()
+        try:
+            if not os.path.exists(path):
+                return {"success": True, "labels": {}, "path": path}
+            with open(path, "r", encoding="utf-8") as f:
+                data = json.load(f)
+            if isinstance(data, dict):
+                clean = {
+                    str(k): str(v).strip()
+                    for k, v in data.items()
+                    if isinstance(k, str) and isinstance(v, str) and v.strip()
+                }
+                return {"success": True, "labels": clean, "path": path}
+            return {"success": True, "labels": {}, "path": path}
+        except Exception as e:
+            print(f"[DESKTOP-APP] Failed to load menu labels from {path}: {e}", flush=True)
+            return {"success": False, "labels": {}, "path": path, "message": str(e)}
+
+    def save_menu_labels(self, labels=None):
+        path = self._get_menu_labels_path()
+        try:
+            clean = {}
+            if isinstance(labels, dict):
+                for k, v in labels.items():
+                    if isinstance(k, str) and isinstance(v, str) and v.strip():
+                        clean[k] = v.strip()
+            os.makedirs(os.path.dirname(path), exist_ok=True)
+            tmp_path = f"{path}.tmp"
+            with open(tmp_path, "w", encoding="utf-8") as f:
+                json.dump(clean, f, ensure_ascii=False, indent=2)
+            os.replace(tmp_path, path)
+            return {"success": True, "count": len(clean), "path": path}
+        except Exception as e:
+            print(f"[DESKTOP-APP] Failed to save menu labels to {path}: {e}", flush=True)
+            return {"success": False, "path": path, "message": str(e)}
 
 
 def perform_startup_sync():
