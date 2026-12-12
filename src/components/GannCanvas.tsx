@@ -244,12 +244,10 @@ export const GannCanvas: React.FC<GannCanvasProps> = ({
   } | null>(null);
   const [lineHoverCursor, setLineHoverCursor] = useState<string | null>(null);
 
-  // Clear pending Trendline start point whenever activeLineTool disarms (Esc, Undo/Redo, or tool switch)
+  // Clear pending Trendline start point whenever activeLineTool changes or disarms (tool switch, Esc, or Undo/Redo)
   useEffect(() => {
-    if (activeLineTool === "NONE") {
-      pendingLineStartRef.current = null;
-      linePreviewRef.current = null;
-    }
+    pendingLineStartRef.current = null;
+    linePreviewRef.current = null;
   }, [activeLineTool]);
   const prevInOverlayCursorRef = useRef<boolean>(false);
   const prevPanZoomRef = useRef<{ panX: number; panY: number; zoom: number }>({

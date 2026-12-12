@@ -724,7 +724,8 @@ export const useGridState = create<GridState>((set, get) => ({
         redoStack: [],
         lineDrawings: [...s.lineDrawings, nextLine],
         selectedLineId: id,
-        activeLineTool: "NONE",
+        // Keep activeLineTool armed for continuous drawing until user switches tools, toggles off, presses Esc, or runs Undo/Redo
+        activeLineTool: s.activeLineTool,
       };
     }),
   updateLineDrawingLive: (id, partial) =>
