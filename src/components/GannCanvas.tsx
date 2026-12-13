@@ -2697,11 +2697,15 @@ export const GannCanvas: React.FC<GannCanvasProps> = ({
         }
         case "ArrowUp":
           e.preventDefault();
-          panBy(0, stepDistance);
+          if (!autoFitY) {
+            panBy(0, stepDistance);
+          }
           break;
         case "ArrowDown":
           e.preventDefault();
-          panBy(0, -stepDistance);
+          if (!autoFitY) {
+            panBy(0, -stepDistance);
+          }
           break;
         case "ArrowLeft":
           e.preventDefault();

@@ -1162,15 +1162,70 @@ export const useGridState = create<GridState>((set, get) => ({
     if (!Number.isFinite(scale) || scale <= 0) return;
     // Preserve up to 4 decimals so 1/32 (3.125), 1/16 (6.25), 1/3 (33.3333), and 2/3 (66.6667) stay exact
     const clampedScale = Math.min(10000, Math.max(0.01, Math.round(scale * 10000) / 10000));
-    const { visibleHighestPrice, visibleLowestPrice } = get();
-    const centerPrice = Number.isFinite(visibleHighestPrice) && visibleHighestPrice > 0
-      ? (visibleHighestPrice + (visibleLowestPrice || 0)) / 2
-      : 22000;
-    get().calibratePriceScale(clampedScale, centerPrice);
+    const {
+      candles,
+      pan,
+      zoom,
+      baseUnit,
+      screenWidth,
+      showLeftAxis,
+      showRightAxis,
+      visibleHighestPrice,
+      visibleLowestPrice,
+    } = get();
+
+    // Compute live visible-range midpoint via O(log N) binary search so CUSTOM scaling centers on currently visible candles
+    let centerPrice =
+      Number.isFinite(visibleHighestPrice) && visibleHighestPrice > 0
+        ? (visibleHighestPrice + Math.max(0, visibleLowestPrice || 0)) / 2
+        : 0;
+    let visHigh = visibleHighestPrice;
+    let visLow = visibleLowestPrice;
+
+    if (candles.length > 0) {
+      const screenW = screenWidth || (typeof window !== "undefined" ? window.innerWidth : 1440);
+      const zoomVal = typeof zoom === "number" ? zoom : 1.0;
+      const leftOffset = showLeftAxis ? 84 : 0;
+      const rightOffset = showRightAxis ? 88 : 0;
+      const leftCol = (leftOffset - pan.x) / (zoomVal * baseUnit);
+      const rightCol = (screenW - rightOffset - pan.x) / (zoomVal * baseUnit);
+      const minVisCol = Math.min(leftCol, rightCol);
+      const maxVisCol = Math.max(leftCol, rightCol);
+
+      // Binary search first candle >= minVisCol - 1
+      let lo = 0;
+      let hi = candles.length;
+      while (lo < hi) {
+        const mid = (lo + hi) >> 1;
+        if (candles[mid].gridCol < minVisCol - 1) lo = mid + 1;
+        else hi = mid;
+      }
+      let localMin = Infinity;
+      let localMax = -Infinity;
+      for (let i = lo; i < candles.length && candles[i].gridCol <= maxVisCol + 1; i++) {
+        const c = candles[i];
+        if (Number.isFinite(c.low) && c.low >= 0 && c.low < localMin) localMin = c.low;
+        if (Number.isFinite(c.high) && c.high > 0 && c.high > localMax) localMax = c.high;
+      }
+      if (!Number.isFinite(localMax) || localMax <= 0) {
+        const latest = candles[candles.length - 1];
+        localMin = Math.max(0, latest.low);
+        localMax = Math.max(localMin, latest.high);
+      }
+      if (Number.isFinite(localMax) && localMax > 0) {
+        visLow = Math.max(0, Number.isFinite(localMin) ? localMin : 0);
+        visHigh = localMax;
+        centerPrice = (visHigh + visLow) / 2;
+      }
+    }
+
+    get().calibratePriceScale(clampedScale, centerPrice > 0 ? centerPrice : undefined);
     set({
       autoFitY: false,
       customScaleLocked: true,
       scaleLockMode: "CUSTOM",
+      visibleHighestPrice: visHigh,
+      visibleLowestPrice: visLow,
     });
   },
 
@@ -1178,8 +1233,8 @@ export const useGridState = create<GridState>((set, get) => ({
     const nextVal = !get().autoFitY;
     set({
       autoFitY: nextVal,
-      customScaleLocked: nextVal ? false : get().customScaleLocked,
-      scaleLockMode: nextVal ? "AUTO_FIT" : (get().scaleLockMode === "AUTO_FIT" ? "CUSTOM" : get().scaleLockMode),
+      customScaleLocked: !nextVal,
+      scaleLockMode: nextVal ? "AUTO_FIT" : "CUSTOM",
     });
     if (nextVal) {
       get().fitViewportToActiveCandles();
@@ -1189,8 +1244,8 @@ export const useGridState = create<GridState>((set, get) => ({
   setAutoFitY: (enabled: boolean) => {
     set({
       autoFitY: enabled,
-      customScaleLocked: enabled ? false : get().customScaleLocked,
-      scaleLockMode: enabled ? "AUTO_FIT" : (get().scaleLockMode === "AUTO_FIT" ? "CUSTOM" : get().scaleLockMode),
+      customScaleLocked: !enabled,
+      scaleLockMode: enabled ? "AUTO_FIT" : "CUSTOM",
     });
     if (enabled) {
       get().fitViewportToActiveCandles();
@@ -1440,11 +1495,17 @@ export const useGridState = create<GridState>((set, get) => ({
       zoom: nextZoom,
       pan: clamped,
     });
+    if (get().autoFitY) {
+      get().fitViewportToActiveCandles(clamped.x);
+    }
   },
 
   setZoom: (newZoom) => {
     const { minZoom, maxZoom } = get();
     set({ zoom: Math.min(Math.max(newZoom, minZoom), maxZoom) });
+    if (get().autoFitY) {
+      get().fitViewportToActiveCandles();
+    }
   },
 
   resetView: (_canvasWidth = 1440, canvasHeight = 900) => {
@@ -1779,13 +1840,15 @@ export const useGridState = create<GridState>((set, get) => ({
       }
     }
 
+    const isScaleLocked = get().customScaleLocked || get().scaleLockMode === "CUSTOM";
     const safeLowest = Math.max(0, Number.isFinite(minPrice) ? minPrice : 0);
     const safeHighest = maxPrice;
     // Dynamic +10% Upper Ceiling
     const dynamicPriceCeiling = Math.round(safeHighest * 1.10 * 100) / 100;
 
+    const effectiveHarmonic = isScaleLocked ? get().pricePerUnit : closestHarmonic;
     const updates: Partial<GridState> = {
-      pricePerUnit: closestHarmonic,
+      pricePerUnit: effectiveHarmonic,
       basePrice: 0,
       highestPrice: safeHighest,
       lowestPrice: safeLowest,
@@ -1795,7 +1858,7 @@ export const useGridState = create<GridState>((set, get) => ({
     if (maintainCenterPrice !== undefined && Number.isFinite(maintainCenterPrice)) {
       const { pan, zoom, baseUnit, screenWidth, screenHeight, showLeftAxis, showTopAxis, showBottomAxis } = get();
       const zoomVal = typeof zoom === "number" ? zoom : ((zoom as any).y ?? 1.0);
-      const safeDivisor = Math.max(0.0001, closestHarmonic);
+      const safeDivisor = Math.max(0.0001, effectiveHarmonic);
       const newWorldY = (maintainCenterPrice / safeDivisor) * baseUnit;
       const canvasH = screenHeight || (typeof window !== "undefined" ? window.innerHeight : 900);
       const topOffset = showTopAxis ? 30 : 0;
@@ -1840,36 +1903,47 @@ export const useGridState = create<GridState>((set, get) => ({
     const minVisCol = Math.min(leftWorldX, rightWorldX) / baseUnit;
     const maxVisCol = Math.max(leftWorldX, rightWorldX) / baseUnit;
 
-    // 2. Fetch active visible candles (with a 1-column edge margin)
-    let activeCandles = candles.filter(
-      (c) => c.gridCol >= minVisCol - 1 && c.gridCol <= maxVisCol + 1
-    );
-
-    // Fallback: If panning over a gap or no candles are directly in view, find nearest bars
-    if (activeCandles.length === 0) {
-      const midCol = (minVisCol + maxVisCol) / 2;
-      let closestCandle = candles[0];
-      let minDiff = Math.abs(candles[0].gridCol - midCol);
-      for (let i = 1; i < candles.length; i++) {
-        const diff = Math.abs(candles[i].gridCol - midCol);
-        if (diff < minDiff) {
-          minDiff = diff;
-          closestCandle = candles[i];
-        }
-      }
-      const closestIdx = candles.indexOf(closestCandle);
-      const startIdx = Math.max(0, closestIdx - 5);
-      const endIdx = Math.min(candles.length, closestIdx + 6);
-      activeCandles = candles.slice(startIdx, endIdx);
+    // 2. O(log N) binary search over sorted gridCol candles (zero per-frame .filter() allocation)
+    let loIdx = 0;
+    let hiSearch = candles.length;
+    while (loIdx < hiSearch) {
+      const mid = (loIdx + hiSearch) >> 1;
+      if (candles[mid].gridCol < minVisCol - 1) loIdx = mid + 1;
+      else hiSearch = mid;
     }
 
-    // 3. Compute localMinLow and localMaxHigh strictly from active candles (non-negative >= 0)
+    // 3. Compute localMinLow and localMaxHigh strictly from visible candles (non-negative >= 0)
     let localMinLow = Infinity;
     let localMaxHigh = -Infinity;
-    for (let i = 0; i < activeCandles.length; i++) {
-      const c = activeCandles[i];
+    let matchedCount = 0;
+    for (let i = loIdx; i < candles.length && candles[i].gridCol <= maxVisCol + 1; i++) {
+      const c = candles[i];
       if (Number.isFinite(c.low) && c.low >= 0 && c.low < localMinLow) localMinLow = c.low;
       if (Number.isFinite(c.high) && c.high > 0 && c.high > localMaxHigh) localMaxHigh = c.high;
+      matchedCount++;
+    }
+
+    // Fallback: If panning over a gap with no visible candles, binary-search nearest bar and inspect ±5 bars
+    if (matchedCount === 0) {
+      const midCol = (minVisCol + maxVisCol) / 2;
+      let bLo = 0;
+      let bHi = candles.length - 1;
+      while (bLo < bHi) {
+        const mid = (bLo + bHi) >> 1;
+        if (candles[mid].gridCol < midCol) bLo = mid + 1;
+        else bHi = mid;
+      }
+      let closestIdx = bLo;
+      if (bLo > 0 && Math.abs(candles[bLo - 1].gridCol - midCol) < Math.abs(candles[bLo].gridCol - midCol)) {
+        closestIdx = bLo - 1;
+      }
+      const startIdx = Math.max(0, closestIdx - 5);
+      const endIdx = Math.min(candles.length - 1, closestIdx + 5);
+      for (let i = startIdx; i <= endIdx; i++) {
+        const c = candles[i];
+        if (Number.isFinite(c.low) && c.low >= 0 && c.low < localMinLow) localMinLow = c.low;
+        if (Number.isFinite(c.high) && c.high > 0 && c.high > localMaxHigh) localMaxHigh = c.high;
+      }
     }
 
     if (!Number.isFinite(localMinLow) || !Number.isFinite(localMaxHigh) || localMaxHigh <= 0) {
@@ -1906,11 +1980,11 @@ export const useGridState = create<GridState>((set, get) => ({
       1250, 1500, 2000, 2500, 3333, 3750, 5000, 10000,
     ];
 
-    // Prefer the closest harmonic that prevents candles from overfilling/clipping (> ~76% of plot height)
+    // Prefer the closest harmonic >= 0.95 * rawIdealScale so tall wicks stay comfortably clear of top/bottom rulers
     let safeScale = harmonics[harmonics.length - 1];
     let minDiff = Infinity;
     for (let i = 0; i < harmonics.length; i++) {
-      if (harmonics[i] >= rawIdealScale * 0.85) {
+      if (harmonics[i] >= rawIdealScale * 0.95) {
         const diff = Math.abs(rawIdealScale - harmonics[i]);
         if (diff < minDiff) {
           minDiff = diff;
@@ -1960,7 +2034,7 @@ export const useGridState = create<GridState>((set, get) => ({
       if (Number.isFinite(c.high) && c.high > 0 && c.high > maxPrice) maxPrice = c.high;
       if (Number.isFinite(c.low) && c.low > 0 && c.low < minPrice) minPrice = c.low;
     }
-    if (candles.length > 0) {
+    if (candles.length > 0 && !(get().customScaleLocked || get().scaleLockMode === "CUSTOM")) {
       get().calibratePriceScale(candles);
     }
     const count = candles.filter((c) => c.pattern).length;
@@ -1983,7 +2057,7 @@ export const useGridState = create<GridState>((set, get) => ({
       if (Number.isFinite(c.high) && c.high > 0 && c.high > maxPrice) maxPrice = c.high;
       if (Number.isFinite(c.low) && c.low > 0 && c.low < minPrice) minPrice = c.low;
     }
-    if (candles.length > 0) {
+    if (candles.length > 0 && !(get().customScaleLocked || get().scaleLockMode === "CUSTOM")) {
       get().calibratePriceScale(candles);
     }
     const count = candles.filter((c) => c.pattern).length;

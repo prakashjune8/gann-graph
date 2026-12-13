@@ -33,18 +33,44 @@ export function fitViewportToActiveCandles(bridge: IGridBridge): void {
 }
 
 function registerScalerHooks(bridge: IGridBridge): () => void {
-  // Transparent render overlay hook to measure exact viewport dimensions on window/canvas resize
-  let lastHeight = 0;
-  bridge.registerOverlay("autoscale-v2-viewport-scaler", (_ctx, b, dimensions) => {
-    if (!bridge.autoFitY) return;
-    if (dimensions.height !== lastHeight) {
-      lastHeight = dimensions.height;
-      fitViewportToActiveCandles(b);
+  // Handle viewport resize cleanly outside the canvas draw loop (zero synchronous Zustand set() during render)
+  let rafId: number | null = null;
+  let lastHeight = typeof window !== "undefined" ? window.innerHeight : 0;
+
+  const scheduleRefit = (nextHeight: number) => {
+    if (!bridge.autoFitY || nextHeight === lastHeight) return;
+    lastHeight = nextHeight;
+    if (rafId !== null) cancelAnimationFrame(rafId);
+    rafId = requestAnimationFrame(() => {
+      rafId = null;
+      if (bridge.autoFitY) {
+        fitViewportToActiveCandles(bridge);
+      }
+    });
+  };
+
+  const handleWindowResize = () => {
+    if (typeof window !== "undefined") {
+      scheduleRefit(window.innerHeight);
+    }
+  };
+
+  const unsubStore = bridge.subscribe((state, prevState) => {
+    if (state.screenHeight !== prevState.screenHeight) {
+      scheduleRefit(state.screenHeight);
     }
   });
 
+  if (typeof window !== "undefined") {
+    window.addEventListener("resize", handleWindowResize);
+  }
+
   return () => {
-    bridge.unregisterOverlay("autoscale-v2-viewport-scaler");
+    if (rafId !== null) cancelAnimationFrame(rafId);
+    unsubStore();
+    if (typeof window !== "undefined") {
+      window.removeEventListener("resize", handleWindowResize);
+    }
   };
 }
 
