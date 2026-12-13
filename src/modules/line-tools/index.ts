@@ -1,6 +1,7 @@
 export {
   safeNonNeg,
   isValidLineToolType,
+  isTwoPointLineTool,
   getDefaultLineColor,
   getLineToolLabel,
   sanitizeLineDrawing,

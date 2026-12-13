@@ -19,7 +19,7 @@ import {
  * Completely independent from manual (time, price) Gann seeds and custom Gann angles.
  */
 
-export type LineToolType = "TRENDLINE" | "HORIZONTAL" | "VERTICAL";
+export type LineToolType = "TRENDLINE" | "HORIZONTAL" | "VERTICAL" | "RAY" | "EXTENDED";
 export type ActiveLineDrawTool = "NONE" | LineToolType;
 
 export interface IndependentLineDrawing {
@@ -50,13 +50,27 @@ export function safeNonNeg(val: unknown, fallback = 0): number {
 }
 
 export function isValidLineToolType(val: unknown): val is LineToolType {
-  return val === "TRENDLINE" || val === "HORIZONTAL" || val === "VERTICAL";
+  return (
+    val === "TRENDLINE" ||
+    val === "HORIZONTAL" ||
+    val === "VERTICAL" ||
+    val === "RAY" ||
+    val === "EXTENDED"
+  );
+}
+
+export function isTwoPointLineTool(type: string): boolean {
+  return type === "TRENDLINE" || type === "RAY" || type === "EXTENDED";
 }
 
 export function getDefaultLineColor(type: LineToolType | string): string {
   switch (type) {
     case "TRENDLINE":
       return "#0F766E"; // Deep Architectural Teal
+    case "RAY":
+      return "#7C3AED"; // Drafting Royal Violet
+    case "EXTENDED":
+      return "#C2410C"; // Architectural Burnt Sienna
     case "HORIZONTAL":
       return "#1D4ED8"; // Blueprint Cobalt Blue
     case "VERTICAL":
@@ -70,6 +84,10 @@ export function getLineToolLabel(type: LineToolType | string): string {
   switch (type) {
     case "TRENDLINE":
       return "Standard Trendline";
+    case "RAY":
+      return "Ray";
+    case "EXTENDED":
+      return "Extended Line";
     case "HORIZONTAL":
       return "Horizontal Line";
     case "VERTICAL":
@@ -77,6 +95,64 @@ export function getLineToolLabel(type: LineToolType | string): string {
     default:
       return "Line Drawing";
   }
+}
+
+/**
+ * Exact Liang–Barsky clipping of a finite segment (TRENDLINE), forward ray (RAY: t >= 0),
+ * or bidirectional infinite line (EXTENDED: t in (-inf, +inf)) against the Quadrant I viewport rect.
+ * Guarantees strict Quadrant I (+x >= 0, price >= 0) and bottom-ruler exclusion with zero distortion.
+ */
+function clipParametricLineToRect(
+  p1: Point2D,
+  p2: Point2D,
+  mode: "TRENDLINE" | "RAY" | "EXTENDED",
+  left: number,
+  right: number,
+  top: number,
+  bottom: number
+): { a: Point2D; b: Point2D } | null {
+  const dx = p2.x - p1.x;
+  const dy = p2.y - p1.y;
+  if (Math.hypot(dx, dy) < 1e-4) {
+    if (p1.x >= left && p1.x <= right && p1.y >= top && p1.y <= bottom) {
+      return { a: p1, b: p2 };
+    }
+    return null;
+  }
+
+  let tMin = mode === "EXTENDED" ? -1e9 : 0;
+  let tMax = mode === "TRENDLINE" ? 1 : 1e9;
+
+  const clipEdge = (p: number, q: number): boolean => {
+    if (Math.abs(p) < 1e-9) {
+      return q >= 0;
+    }
+    const r = q / p;
+    if (p < 0) {
+      if (r > tMax) return false;
+      if (r > tMin) tMin = r;
+    } else {
+      if (r < tMin) return false;
+      if (r < tMax) tMax = r;
+    }
+    return true;
+  };
+
+  if (
+    !clipEdge(-dx, p1.x - left) ||
+    !clipEdge(dx, right - p1.x) ||
+    !clipEdge(-dy, p1.y - top) ||
+    !clipEdge(dy, bottom - p1.y)
+  ) {
+    return null;
+  }
+
+  if (tMin > tMax) return null;
+
+  return {
+    a: { x: p1.x + tMin * dx, y: p1.y + tMin * dy },
+    b: { x: p1.x + tMax * dx, y: p1.y + tMax * dy },
+  };
 }
 
 /**
@@ -226,12 +302,12 @@ export function hitTestIndependentLines(params: {
 
   const handleTolerance = Math.max(11, tolerancePx + 2);
 
-  // Pass 1: Prioritize Trendline START/END endpoint handles (nearest visible endpoint within Q1 clip rect)
+  // Pass 1: Prioritize 2-point (TRENDLINE / RAY / EXTENDED) START/END endpoint handles (nearest visible endpoint within Q1 clip rect)
   let bestHandleHit: LineHitResult | null = null;
   let bestHandleDist = handleTolerance;
   for (let i = lines.length - 1; i >= 0; i--) {
     const line = lines[i];
-    if (line.type !== "TRENDLINE") continue;
+    if (!isTwoPointLineTool(line.type)) continue;
     const sCol = resolveCol(line.startDate, line.startCol);
     const eCol = resolveCol(line.endDate, line.endCol);
     const p1 = worldToScreen(sCol * baseUnit, priceToWorldY(safeNonNeg(line.startPrice)));
@@ -276,9 +352,14 @@ export function hitTestIndependentLines(params: {
         d = Math.abs(screenX - p.x);
       }
     } else {
-      const p1 = worldToScreen(sCol * baseUnit, priceToWorldY(Math.max(0, line.startPrice)));
-      const p2 = worldToScreen(eCol * baseUnit, priceToWorldY(Math.max(0, line.endPrice)));
-      d = distToSegment(screenX, screenY, p1.x, p1.y, p2.x, p2.y);
+      const p1 = worldToScreen(sCol * baseUnit, priceToWorldY(safeNonNeg(line.startPrice)));
+      const p2 = worldToScreen(eCol * baseUnit, priceToWorldY(safeNonNeg(line.endPrice)));
+      const mode: "TRENDLINE" | "RAY" | "EXTENDED" =
+        line.type === "RAY" ? "RAY" : line.type === "EXTENDED" ? "EXTENDED" : "TRENDLINE";
+      const clipped = clipParametricLineToRect(p1, p2, mode, q1Left, q1Right, q1Top, q1Bottom);
+      if (clipped) {
+        d = distToSegment(screenX, screenY, clipped.a.x, clipped.a.y, clipped.b.x, clipped.b.y);
+      }
     }
 
     if (d <= bestDist) {
@@ -444,42 +525,47 @@ export function renderIndependentLineDrawings(params: {
         });
       }
     } else {
-      // Standard finite 2-point Trendline segment (no Ray, no Extended Line)
+      // 2-Point Line Drawing: TRENDLINE (finite), RAY (A -> B forward), or EXTENDED (bidirectional)
       const p1 = worldToScreen(sCol * baseUnit, priceToWorldY(safeNonNeg(line.startPrice)));
       const p2 = worldToScreen(eCol * baseUnit, priceToWorldY(safeNonNeg(line.endPrice)));
-
-      // Off-screen AABB frustum culling (skip completely invisible segments)
-      const segMinX = Math.min(p1.x, p2.x);
-      const segMaxX = Math.max(p1.x, p2.x);
-      const segMinY = Math.min(p1.y, p2.y);
-      const segMaxY = Math.max(p1.y, p2.y);
-      if (
-        segMaxX < q1ClipLeft - 10 ||
-        segMinX > q1ClipRight + 10 ||
-        segMaxY < q1ClipTop - 10 ||
-        segMinY > q1ClipBottom + 10
-      ) {
+      const mode: "TRENDLINE" | "RAY" | "EXTENDED" =
+        line.type === "RAY" ? "RAY" : line.type === "EXTENDED" ? "EXTENDED" : "TRENDLINE";
+      const clipped = clipParametricLineToRect(
+        p1,
+        p2,
+        mode,
+        q1ClipLeft - 4,
+        q1ClipRight + 4,
+        q1ClipTop - 4,
+        q1ClipBottom + 4
+      );
+      if (!clipped) {
         ctx.restore();
         continue;
       }
 
       if (isSelected) {
-        ctx.strokeStyle = "rgba(15, 118, 110, 0.22)";
+        ctx.strokeStyle =
+          mode === "RAY"
+            ? "rgba(124, 58, 237, 0.22)"
+            : mode === "EXTENDED"
+            ? "rgba(194, 65, 12, 0.22)"
+            : "rgba(15, 118, 110, 0.22)";
         ctx.lineWidth = width + 5;
         ctx.beginPath();
-        ctx.moveTo(p1.x, p1.y);
-        ctx.lineTo(p2.x, p2.y);
+        ctx.moveTo(clipped.a.x, clipped.a.y);
+        ctx.lineTo(clipped.b.x, clipped.b.y);
         ctx.stroke();
       }
 
       ctx.strokeStyle = strokeColor;
       ctx.lineWidth = width;
       ctx.beginPath();
-      ctx.moveTo(p1.x, p1.y);
-      ctx.lineTo(p2.x, p2.y);
+      ctx.moveTo(clipped.a.x, clipped.a.y);
+      ctx.lineTo(clipped.b.x, clipped.b.y);
       ctx.stroke();
 
-      // Subtle anchor dots on segment endpoints
+      // Subtle anchor dots on segment anchors A & B
       const dotR = isSelected ? 4.5 : isHovered ? 3.8 : 2.8;
       ctx.fillStyle = isSelected || isHovered ? "#FFFFFF" : strokeColor;
       ctx.strokeStyle = strokeColor;
@@ -633,7 +719,9 @@ export function renderPendingLinePreview(params: {
       bounds,
       offsetY: -16,
     });
-  } else if (preview.type === "TRENDLINE") {
+  } else if (isTwoPointLineTool(preview.type)) {
+    const mode: "TRENDLINE" | "RAY" | "EXTENDED" =
+      preview.type === "RAY" ? "RAY" : preview.type === "EXTENDED" ? "EXTENDED" : "TRENDLINE";
     if (preview.hasStartPoint) {
       const safeStartCol = safeNonNeg(preview.startCol);
       const safeStartPrice = safeNonNeg(preview.startPrice);
@@ -641,20 +729,33 @@ export function renderPendingLinePreview(params: {
         safeStartCol * baseUnit,
         priceToWorldY(safeStartPrice)
       );
-      ctx.beginPath();
-      ctx.moveTo(pStart.x, pStart.y);
-      ctx.lineTo(pCursor.x, pCursor.y);
-      ctx.stroke();
+      const clipped = clipParametricLineToRect(
+        pStart,
+        pCursor,
+        mode,
+        q1ClipLeft - 4,
+        q1ClipRight + 4,
+        q1ClipTop - 4,
+        q1ClipBottom + 4
+      );
+      if (clipped) {
+        ctx.beginPath();
+        ctx.moveTo(clipped.a.x, clipped.a.y);
+        ctx.lineTo(clipped.b.x, clipped.b.y);
+        ctx.stroke();
+      }
 
       ctx.setLineDash([]);
       ctx.globalAlpha = 1;
       ctx.fillStyle = "#FFFFFF";
       ctx.strokeStyle = color;
       ctx.lineWidth = 1.8;
-      ctx.beginPath();
-      ctx.arc(pStart.x, pStart.y, 4.5, 0, Math.PI * 2);
-      ctx.fill();
-      ctx.stroke();
+      for (const pt of [pStart, pCursor]) {
+        ctx.beginPath();
+        ctx.arc(pt.x, pt.y, pt === pStart ? 4.5 : 3.5, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.stroke();
+      }
 
       const startDt = formatCoordDateTime(undefined, safeStartCol, candles, currentTimeframe);
       const endDt = formatCoordDateTime(undefined, safeCursorCol, candles, currentTimeframe);

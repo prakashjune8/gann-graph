@@ -35,6 +35,7 @@ import {
   renderPendingLinePreview,
   hitTestIndependentLines,
   getLineToolLabel,
+  isTwoPointLineTool,
   formatInrPrice,
   formatCoordDateTime,
   drawClampedCalloutPill,
@@ -2855,8 +2856,8 @@ export const GannCanvas: React.FC<GannCanvasProps> = ({
             closeAllToolbarPanels();
             return;
           }
-          // Priority 2 (2-step Esc): Cancel an in-progress 1st-click Trendline anchor while keeping TRENDLINE armed
-          if (live.activeLineTool === "TRENDLINE" && pendingLineStartRef.current) {
+          // Priority 2 (2-step Esc): Cancel an in-progress 1st-click 2-point line anchor while keeping the tool armed
+          if (isTwoPointLineTool(live.activeLineTool) && pendingLineStartRef.current) {
             e.preventDefault();
             pendingLineStartRef.current = null;
             linePreviewRef.current = null;
@@ -3082,12 +3083,12 @@ export const GannCanvas: React.FC<GannCanvasProps> = ({
         return;
       }
 
-      if (activeLineTool === "TRENDLINE") {
+      if (isTwoPointLineTool(activeLineTool)) {
         if (!pendingLineStartRef.current) {
           pendingLineStartRef.current = { col, price, date: dateStr };
           setHasPendingLineStart(true);
           linePreviewRef.current = {
-            type: "TRENDLINE",
+            type: activeLineTool,
             startCol: col,
             startPrice: price,
             cursorCol: col,
@@ -3105,7 +3106,7 @@ export const GannCanvas: React.FC<GannCanvasProps> = ({
             return;
           }
           addLineDrawing({
-            type: "TRENDLINE",
+            type: activeLineTool,
             startCol: st.col,
             startPrice: st.price,
             startDate: st.date,
@@ -3455,7 +3456,7 @@ export const GannCanvas: React.FC<GannCanvasProps> = ({
           startDate: dateStr,
           endDate: dateStr,
         });
-      } else if (before.type === "TRENDLINE") {
+      } else if (isTwoPointLineTool(before.type)) {
         if (drag.part === "START") {
           updateLineDrawingLive(drag.lineId, {
             startCol: currCol,
@@ -3955,6 +3956,14 @@ export const GannCanvas: React.FC<GannCanvasProps> = ({
               ? hasPendingLineStart
                 ? "Click second point to finish Trendline"
                 : "Click start point in Quadrant I"
+              : activeLineTool === "RAY"
+              ? hasPendingLineStart
+                ? "Click direction point B to finish Ray"
+                : "Click Anchor A in Quadrant I to start Ray"
+              : activeLineTool === "EXTENDED"
+              ? hasPendingLineStart
+                ? "Click second point B to finish Extended Line"
+                : "Click Anchor A in Quadrant I to start Extended Line"
               : activeLineTool === "HORIZONTAL"
               ? "Click anywhere in Quadrant I to place Horizontal Line"
               : "Click anywhere in Quadrant I to place Vertical Line"}

@@ -64,6 +64,8 @@ export const MENU_LABEL_DEFINITIONS: readonly MenuLabelDefinition[] = [
   // Lines Shelf Components
   { key: "lines.HEADER", group: "LINES", defaultLabel: "LINE TOOLS", description: "Lines shelf title header" },
   { key: "lines.TRENDLINE", group: "LINES", defaultLabel: "Standard Trendline", description: "2-point trendline tool" },
+  { key: "lines.RAY", group: "LINES", defaultLabel: "Ray", description: "2-point forward ray tool" },
+  { key: "lines.EXTENDED", group: "LINES", defaultLabel: "Extended Line", description: "2-point bidirectional extended line tool" },
   { key: "lines.HORIZONTAL", group: "LINES", defaultLabel: "Horizontal Line", description: "Horizontal price line tool" },
   { key: "lines.VERTICAL", group: "LINES", defaultLabel: "Vertical Line", description: "Vertical time line tool" },
   { key: "lines.CROSSHAIR", group: "LINES", defaultLabel: "Precision Crosshair", description: "Precision Crosshair toggle button" },

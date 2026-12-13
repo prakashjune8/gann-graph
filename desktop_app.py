@@ -291,7 +291,7 @@ class VaultJsApi:
         clean_map = {}
         if not isinstance(raw_map, dict):
             return clean_map
-        valid_types = {"TRENDLINE", "HORIZONTAL", "VERTICAL"}
+        valid_types = {"TRENDLINE", "HORIZONTAL", "VERTICAL", "RAY", "EXTENDED"}
         for sym, items in raw_map.items():
             if not self._is_allowed_indian_symbol(sym) or not isinstance(items, list):
                 continue

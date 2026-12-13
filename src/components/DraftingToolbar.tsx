@@ -61,8 +61,26 @@ const LineDrawingsPopoverList: React.FC<{ selectedLineId: string | null }> = ({ 
     >
       {lineDrawings.map((ln, idx) => {
         const isSel = ln.id === selectedLineId;
-        const icon = ln.type === "HORIZONTAL" ? "─" : ln.type === "VERTICAL" ? "│" : "╱";
-        const name = ln.type === "HORIZONTAL" ? "Horizontal" : ln.type === "VERTICAL" ? "Vertical" : "Trendline";
+        const icon =
+          ln.type === "HORIZONTAL"
+            ? "─"
+            : ln.type === "VERTICAL"
+            ? "│"
+            : ln.type === "RAY"
+            ? "↗"
+            : ln.type === "EXTENDED"
+            ? "⤢"
+            : "╱";
+        const name =
+          ln.type === "HORIZONTAL"
+            ? "Horizontal"
+            : ln.type === "VERTICAL"
+            ? "Vertical"
+            : ln.type === "RAY"
+            ? "Ray"
+            : ln.type === "EXTENDED"
+            ? "Extended"
+            : "Trendline";
         let coordSummary = "";
         if (ln.type === "HORIZONTAL") {
           coordSummary = formatInrPrice(ln.startPrice);
@@ -932,7 +950,7 @@ export const DraftingToolbar: React.FC<DraftingToolbarProps> = ({
               accentColor: "#0F766E",
               activeBg: "#CCFBF1",
             })}
-            title="Independent Line Tools: Standard Trendline, Horizontal Line, Vertical Line & Precision Crosshair (Right-click to rename)"
+            title="Independent Line Tools: Trendline, Ray, Extended Line, Horizontal, Vertical & Precision Crosshair (Right-click to rename)"
           >
             <span>╱</span>
             {!barLayout.isCompactViewport && <span>{getLabel("frontline.LINES", "Lines")}</span>}
