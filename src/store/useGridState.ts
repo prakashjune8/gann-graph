@@ -41,12 +41,14 @@ import {
 import {
   IndependentLineDrawing,
   ActiveLineDrawTool,
+  MeasurementScaleMode,
   LineDiskBridge,
   getDefaultLineColor,
   getLineToolLabel,
   isValidLineToolType,
   safeNonNeg,
   sanitizeLineDrawingsList,
+  sanitizeMeasurementScaleMode,
 } from "../modules/line-tools";
 import {
   TieredSeed,
@@ -359,6 +361,8 @@ export interface GridState {
   setCustomDatePickMode: (active: boolean) => void;
   deleteCustomPinnedDate: (id: string) => void;
   setSelectedAngleId: (id: string | null) => void;
+  measurementScaleMode: MeasurementScaleMode;
+  setMeasurementScaleMode: (mode: MeasurementScaleMode) => void;
   setHoveredAngleId: (id: string | null) => void;
   setEditingAngleId: (id: string | null) => void;
   setAnglePanelOpen: (open: boolean) => void;
@@ -708,6 +712,8 @@ export const useGridState = create<GridState>((set, get) => ({
   activeLineTool: "NONE",
   selectedLineId: null,
   hoveredLineId: null,
+  measurementScaleMode: "PRICE_TIME",
+  setMeasurementScaleMode: (mode) => set({ measurementScaleMode: sanitizeMeasurementScaleMode(mode) }),
   setActiveLineTool: (tool) =>
     set((s) => ({
       activeLineTool: tool,
@@ -1664,6 +1670,7 @@ export const useGridState = create<GridState>((set, get) => ({
       customAngles: [],
       customPinnedDates: [],
       lineDrawings: [],
+      measurementScaleMode: "PRICE_TIME",
       activeLineTool: "NONE",
       selectedLineId: null,
       hoveredLineId: null,
@@ -1734,6 +1741,7 @@ export const useGridState = create<GridState>((set, get) => ({
       activeLineTool: "NONE",
       selectedLineId: null,
       hoveredLineId: null,
+      measurementScaleMode: sanitizeMeasurementScaleMode(snap.measurementScaleMode),
       transparentOverlay: snap.transparentOverlay
         ? { ...DEFAULT_TRANSPARENT_OVERLAY_CONFIG, ...snap.transparentOverlay }
         : { ...DEFAULT_TRANSPARENT_OVERLAY_CONFIG, enabled: false },
@@ -1798,6 +1806,7 @@ export const useGridState = create<GridState>((set, get) => ({
       customAngles: s.customAngles,
       customPinnedDates: s.customPinnedDates,
       lineDrawings: s.lineDrawings,
+      measurementScaleMode: s.measurementScaleMode,
       transparentOverlay: s.transparentOverlay,
       master360Circle: s.master360Circle,
       importantDateToggles: s.importantDateToggles,

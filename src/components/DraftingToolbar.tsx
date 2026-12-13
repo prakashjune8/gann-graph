@@ -37,13 +37,18 @@ import {
   MenuLabelDefinition,
 } from "../modules/menu-bar";
 import {
+  MeasurementScaleMode,
   formatInrPrice,
   formatCoordDateTime,
+  formatAnchorCoordinate,
   formatTrendlineSpan,
 } from "../modules/line-tools";
 import { SeedPopover } from "../modules/manual-seeds";
 
-const LineDrawingsPopoverList: React.FC<{ selectedLineId: string | null }> = ({ selectedLineId }) => {
+const LineDrawingsPopoverList: React.FC<{
+  selectedLineId: string | null;
+  measurementScaleMode: MeasurementScaleMode;
+}> = ({ selectedLineId, measurementScaleMode }) => {
   const lineDrawings = useGridState((s) => s.lineDrawings);
   const candles = useGridState((s) => s.candles);
   const timePerUnit = useGridState((s) => s.timePerUnit);
@@ -87,10 +92,31 @@ const LineDrawingsPopoverList: React.FC<{ selectedLineId: string | null }> = ({ 
         } else if (ln.type === "VERTICAL") {
           coordSummary = formatCoordDateTime(ln.startDate, ln.startCol, candles, activeTf);
         } else {
-          const sDt = formatCoordDateTime(ln.startDate, ln.startCol, candles, activeTf);
-          const eDt = formatCoordDateTime(ln.endDate, ln.endCol, candles, activeTf);
-          const span = formatTrendlineSpan(ln.startCol, ln.startPrice, ln.endCol, ln.endPrice);
-          coordSummary = `${sDt} (${formatInrPrice(ln.startPrice)}) → ${eDt} (${formatInrPrice(ln.endPrice)}) · ${span}`;
+          const sCoord = formatAnchorCoordinate(
+            ln.startDate,
+            ln.startCol,
+            ln.startPrice,
+            candles,
+            activeTf,
+            measurementScaleMode
+          );
+          const eCoord = formatAnchorCoordinate(
+            ln.endDate,
+            ln.endCol,
+            ln.endPrice,
+            candles,
+            activeTf,
+            measurementScaleMode
+          );
+          const span = formatTrendlineSpan(
+            ln.startCol,
+            ln.startPrice,
+            ln.endCol,
+            ln.endPrice,
+            activeTf,
+            measurementScaleMode
+          );
+          coordSummary = `${sCoord} → ${eCoord} · ${span}`;
         }
         return (
           <div
@@ -229,6 +255,8 @@ export const DraftingToolbar: React.FC<DraftingToolbarProps> = ({
   const lineDrawingsCount = useGridState((s) => s.lineDrawings.length);
   const activeLineTool = useGridState((s) => s.activeLineTool);
   const selectedLineId = useGridState((s) => s.selectedLineId);
+  const measurementScaleMode = useGridState((s) => s.measurementScaleMode);
+  const setMeasurementScaleMode = useGridState((s) => s.setMeasurementScaleMode);
 
   const [pinDateInput, setPinDateInput] = useState("");
   const [pinLabelInput, setPinLabelInput] = useState("");
@@ -1006,6 +1034,52 @@ export const DraftingToolbar: React.FC<DraftingToolbarProps> = ({
                 </span>
               </div>
 
+              {/* 3-Mode Measurement Scale Selector: Pure Price (₹) | Pure Time | Price + Time */}
+              <div
+                style={{
+                  display: "flex",
+                  flexDirection: "column",
+                  gap: "3px",
+                  paddingBottom: "4px",
+                  borderBottom: "1px solid rgba(15, 118, 110, 0.18)",
+                }}
+              >
+                <span style={{ fontSize: "8px", fontWeight: "bold", color: "#546E7A", letterSpacing: "0.3px" }}>
+                  MEASUREMENT SCALE
+                </span>
+                <div style={{ display: "grid", gridTemplateColumns: "repeat(3, 1fr)", gap: "3px" }}>
+                  {(
+                    [
+                      { id: "PRICE", label: "₹ Price", title: "1. Pure Price in Rupee (₹) & Δ₹" },
+                      { id: "TIME", label: "⏱ Time", title: "2. Pure Time (Date/Time & ΔBars)" },
+                      { id: "PRICE_TIME", label: "₹+⏱ Both", title: "3. Combination of Price (₹) and Time" },
+                    ] as const
+                  ).map((opt) => {
+                    const isSelectedMode = measurementScaleMode === opt.id;
+                    return (
+                      <button
+                        key={opt.id}
+                        onClick={() => setMeasurementScaleMode(opt.id)}
+                        title={opt.title}
+                        style={{
+                          ...buttonStyle,
+                          justifyContent: "center",
+                          padding: "3px 3px",
+                          fontSize: "8.5px",
+                          fontWeight: isSelectedMode ? "bold" : "normal",
+                          backgroundColor: isSelectedMode ? "#0F766E" : "#FFFFFF",
+                          borderColor: isSelectedMode ? "#115E59" : "rgba(15, 118, 110, 0.30)",
+                          color: isSelectedMode ? "#FFFFFF" : "#1E2A24",
+                          whiteSpace: "nowrap",
+                        }}
+                      >
+                        {opt.label}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+
               {LINE_TOOL_MENU_ITEMS.map((lt) => {
                 const isArmed = activeLineTool === lt.id;
                 const ltKey = `lines.${lt.id}`;
@@ -1074,7 +1148,12 @@ export const DraftingToolbar: React.FC<DraftingToolbarProps> = ({
                     borderTop: "1px solid rgba(15, 118, 110, 0.20)",
                   }}
                 >
-                  {lineDrawingsCount > 0 && <LineDrawingsPopoverList selectedLineId={selectedLineId} />}
+                  {lineDrawingsCount > 0 && (
+                    <LineDrawingsPopoverList
+                      selectedLineId={selectedLineId}
+                      measurementScaleMode={measurementScaleMode}
+                    />
+                  )}
                   <div style={{ display: "flex", gap: "4px" }}>
                     {selectedLineId && (
                       <button

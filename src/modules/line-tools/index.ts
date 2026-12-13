@@ -12,13 +12,16 @@ export {
 } from "./LineToolsEngine";
 export { LineDiskBridge } from "./LineDiskBridge";
 export {
+  sanitizeMeasurementScaleMode,
   formatInrPrice,
   formatSignedInrDelta,
   formatCoordDateTime,
+  formatElapsedTimeSpan,
+  formatAnchorCoordinate,
   formatTrendlineSpan,
   drawClampedCalloutPill,
 } from "./CoordinateReadoutFormatter";
-export type { CalloutClipBounds } from "./CoordinateReadoutFormatter";
+export type { CalloutClipBounds, MeasurementScaleMode } from "./CoordinateReadoutFormatter";
 
 export type {
   LineToolType,

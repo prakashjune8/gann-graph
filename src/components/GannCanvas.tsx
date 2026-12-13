@@ -36,8 +36,7 @@ import {
   hitTestIndependentLines,
   getLineToolLabel,
   isTwoPointLineTool,
-  formatInrPrice,
-  formatCoordDateTime,
+  formatAnchorCoordinate,
   drawClampedCalloutPill,
   PendingLinePreview,
   IndependentLineDrawing,
@@ -190,6 +189,7 @@ export const GannCanvas: React.FC<GannCanvasProps> = ({
   const master360Circle = useGridState((s) => s.master360Circle);
   const lineDrawings = useGridState((s) => s.lineDrawings);
   const activeLineTool = useGridState((s) => s.activeLineTool);
+  const measurementScaleMode = useGridState((s) => s.measurementScaleMode);
   const selectedLineId = useGridState((s) => s.selectedLineId);
   const hoveredLineId = useGridState((s) => s.hoveredLineId);
   const setActiveLineTool = useGridState((s) => s.setActiveLineTool);
@@ -1256,6 +1256,7 @@ export const GannCanvas: React.FC<GannCanvasProps> = ({
         lines: lineDrawings,
         candles,
         currentTimeframe: timePerUnit || "1D",
+        measurementScaleMode,
         selectedLineId,
         hoveredLineId,
         baseUnit,
@@ -1377,12 +1378,19 @@ export const GannCanvas: React.FC<GannCanvasProps> = ({
           ctx.arc(startScreen.x, startScreen.y, isSelected ? 3 : 2.2, 0, Math.PI * 2);
           ctx.fill();
 
-          // Exact (Date/Time · ₹Price) anchor coordinate pill when angle is hovered or selected
+          // Anchor coordinate pill respecting active Measurement Scale mode when angle is hovered or selected
           if (isSelected || isHoveredRay) {
-            const anchorDt = formatCoordDateTime(angle.anchorDate, resolvedCol, candles, activeTf);
+            const anchorText = formatAnchorCoordinate(
+              angle.anchorDate,
+              resolvedCol,
+              angle.anchorPrice,
+              candles,
+              activeTf,
+              measurementScaleMode
+            );
             drawClampedCalloutPill({
               ctx,
-              text: `⚓ ${anchorDt} · ${formatInrPrice(angle.anchorPrice)}`,
+              text: `⚓ ${anchorText}`,
               anchorX: startScreen.x,
               anchorY: startScreen.y,
               color: angle.color,
@@ -1480,6 +1488,7 @@ export const GannCanvas: React.FC<GannCanvasProps> = ({
     transparentOverlay,
     master360Circle,
     lineDrawings,
+    measurementScaleMode,
     selectedLineId,
     hoveredLineId,
     lowestSeed,
@@ -1976,6 +1985,7 @@ export const GannCanvas: React.FC<GannCanvasProps> = ({
         preview: linePreviewRef.current,
         candles,
         currentTimeframe: timePerUnit || "1D",
+        measurementScaleMode,
         baseUnit,
         q1ClipLeft,
         q1ClipTop: topRulerClip,
@@ -2422,12 +2432,19 @@ export const GannCanvas: React.FC<GannCanvasProps> = ({
         }
       }
       if (nearestSeed) {
-        const sdDt = formatCoordDateTime(nearestSeed.date, nearestCol, candles, activeTf);
+        const sdCoord = formatAnchorCoordinate(
+          nearestSeed.date,
+          nearestCol,
+          nearestSeed.price,
+          candles,
+          activeTf,
+          measurementScaleMode
+        );
         const sdColor = getFixedSeedColor(nearestSeed.polarity);
         const sdTitle = nearestSeed.name ? `${nearestSeed.name} · ` : "";
         const pillRect = drawClampedCalloutPill({
           ctx,
-          text: `${nearestSeed.symbol} ${sdTitle}${sdDt} · ${formatInrPrice(nearestSeed.price)}`,
+          text: `${nearestSeed.symbol} ${sdTitle}${sdCoord}`,
           anchorX: nearestPt.x,
           anchorY: nearestPt.y,
           color: sdColor,
@@ -2531,6 +2548,7 @@ export const GannCanvas: React.FC<GannCanvasProps> = ({
     showRightAxis,
     isAngleDrawMode,
     activeLineTool,
+    measurementScaleMode,
     activeTieredSeedPick,
     selectedAngleKey,
     selectedAngleTrend,

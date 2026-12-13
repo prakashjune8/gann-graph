@@ -10,7 +10,9 @@ import { Master360CircleConfig } from "../modules/master-360-circle";
 import {
   IndependentLineDrawing,
   LineDiskBridge,
+  MeasurementScaleMode,
   sanitizeLineDrawingsList,
+  sanitizeMeasurementScaleMode,
 } from "../modules/line-tools";
 import {
   TieredSeed,
@@ -44,6 +46,7 @@ export interface ScriptWorkspaceSnapshot {
   customAngles: CustomGannAngle[];
   customPinnedDates: CustomPinnedDate[];
   lineDrawings?: IndependentLineDrawing[];
+  measurementScaleMode?: MeasurementScaleMode;
   transparentOverlay: TransparentOverlayConfig;
   master360Circle?: Master360CircleConfig;
   importantDateToggles: Record<ImportantDateCategory, boolean>;
@@ -125,6 +128,7 @@ export function saveScriptWorkspace(symbol: string, snap: ScriptWorkspaceSnapsho
     scaleLockMode: isLocked ? "CUSTOM" : "AUTO_FIT",
     tieredSeeds: cleanTiered,
     lineDrawings: cleanLines,
+    measurementScaleMode: sanitizeMeasurementScaleMode(snap.measurementScaleMode),
     lowestSeed: snap.lowestSeed,
     highestSeed: snap.highestSeed,
     customSeeds: snap.customSeeds || [],
@@ -217,6 +221,7 @@ export function loadScriptWorkspace(symbol: string): ScriptWorkspaceSnapshot | n
     scaleLockMode: migratedScaleLockMode,
     tieredSeeds: cleanTiered,
     lineDrawings: cleanLines,
+    measurementScaleMode: sanitizeMeasurementScaleMode(snap?.measurementScaleMode),
     lowestSeed: derivedAnchors.lowestSeed,
     highestSeed: derivedAnchors.highestSeed,
     customSeeds: derivedAnchors.customSeeds,

@@ -1,8 +1,10 @@
 import { CandleData, Point2D } from "../../types/gann";
 import { resolveAngleDisplayCol } from "../custom-angles";
 import {
+  MeasurementScaleMode,
   formatInrPrice,
   formatCoordDateTime,
+  formatAnchorCoordinate,
   formatTrendlineSpan,
   drawClampedCalloutPill,
 } from "./CoordinateReadoutFormatter";
@@ -380,6 +382,7 @@ export function renderIndependentLineDrawings(params: {
   lines: IndependentLineDrawing[];
   candles?: readonly CandleData[];
   currentTimeframe?: string;
+  measurementScaleMode?: MeasurementScaleMode;
   selectedLineId: string | null;
   hoveredLineId: string | null;
   baseUnit: number;
@@ -395,6 +398,7 @@ export function renderIndependentLineDrawings(params: {
     lines,
     candles,
     currentTimeframe = "1D",
+    measurementScaleMode = "PRICE_TIME",
     selectedLineId,
     hoveredLineId,
     baseUnit,
@@ -577,13 +581,25 @@ export function renderIndependentLineDrawings(params: {
         ctx.stroke();
       }
 
-      // Compact Start/End (Date/Time · ₹Price) & Δ₹/bar-span pills ONLY when hovered or selected
+      // Compact Start/End & span pills ONLY when hovered or selected (respects Measurement Scale mode)
       if (isSelected || isHovered) {
         const bounds = { left: q1ClipLeft, right: q1ClipRight, top: q1ClipTop, bottom: q1ClipBottom };
-        const startDt = formatCoordDateTime(line.startDate, sCol, candles, currentTimeframe);
-        const endDt = formatCoordDateTime(line.endDate, eCol, candles, currentTimeframe);
-        const startText = `${startDt} · ${formatInrPrice(line.startPrice)}`;
-        const endText = `${endDt} · ${formatInrPrice(line.endPrice)}`;
+        const startText = formatAnchorCoordinate(
+          line.startDate,
+          sCol,
+          line.startPrice,
+          candles,
+          currentTimeframe,
+          measurementScaleMode
+        );
+        const endText = formatAnchorCoordinate(
+          line.endDate,
+          eCol,
+          line.endPrice,
+          candles,
+          currentTimeframe,
+          measurementScaleMode
+        );
         const segLen = Math.hypot(p2.x - p1.x, p2.y - p1.y);
         const p1Above = p1.y <= p2.y;
 
@@ -608,7 +624,14 @@ export function renderIndependentLineDrawings(params: {
         });
 
         if (segLen >= 58) {
-          const spanText = formatTrendlineSpan(sCol, line.startPrice, eCol, line.endPrice);
+          const spanText = formatTrendlineSpan(
+            sCol,
+            line.startPrice,
+            eCol,
+            line.endPrice,
+            currentTimeframe,
+            measurementScaleMode
+          );
           drawClampedCalloutPill({
             ctx,
             text: spanText,
@@ -638,6 +661,7 @@ export function renderPendingLinePreview(params: {
   preview: PendingLinePreview;
   candles?: readonly CandleData[];
   currentTimeframe?: string;
+  measurementScaleMode?: MeasurementScaleMode;
   baseUnit: number;
   q1ClipLeft: number;
   q1ClipTop: number;
@@ -651,6 +675,7 @@ export function renderPendingLinePreview(params: {
     preview,
     candles,
     currentTimeframe = "1D",
+    measurementScaleMode = "PRICE_TIME",
     baseUnit,
     q1ClipLeft,
     q1ClipTop,
@@ -757,14 +782,28 @@ export function renderPendingLinePreview(params: {
         ctx.stroke();
       }
 
-      const startDt = formatCoordDateTime(undefined, safeStartCol, candles, currentTimeframe);
-      const endDt = formatCoordDateTime(undefined, safeCursorCol, candles, currentTimeframe);
+      const startText = formatAnchorCoordinate(
+        undefined,
+        safeStartCol,
+        safeStartPrice,
+        candles,
+        currentTimeframe,
+        measurementScaleMode
+      );
+      const endText = formatAnchorCoordinate(
+        undefined,
+        safeCursorCol,
+        safeCursorPrice,
+        candles,
+        currentTimeframe,
+        measurementScaleMode
+      );
       const p1Above = pStart.y <= pCursor.y;
       const segLen = Math.hypot(pCursor.x - pStart.x, pCursor.y - pStart.y);
 
       drawClampedCalloutPill({
         ctx,
-        text: `${startDt} · ${formatInrPrice(safeStartPrice)}`,
+        text: startText,
         anchorX: pStart.x,
         anchorY: pStart.y,
         color,
@@ -774,7 +813,7 @@ export function renderPendingLinePreview(params: {
 
       drawClampedCalloutPill({
         ctx,
-        text: `${endDt} · ${formatInrPrice(safeCursorPrice)}`,
+        text: endText,
         anchorX: pCursor.x,
         anchorY: pCursor.y,
         color,
@@ -785,7 +824,14 @@ export function renderPendingLinePreview(params: {
       if (segLen >= 58) {
         drawClampedCalloutPill({
           ctx,
-          text: formatTrendlineSpan(safeStartCol, safeStartPrice, safeCursorCol, safeCursorPrice),
+          text: formatTrendlineSpan(
+            safeStartCol,
+            safeStartPrice,
+            safeCursorCol,
+            safeCursorPrice,
+            currentTimeframe,
+            measurementScaleMode
+          ),
           anchorX: (pStart.x + pCursor.x) / 2,
           anchorY: (pStart.y + pCursor.y) / 2,
           color,
@@ -805,10 +851,17 @@ export function renderPendingLinePreview(params: {
       ctx.fill();
       ctx.stroke();
 
-      const startDt = formatCoordDateTime(undefined, safeCursorCol, candles, currentTimeframe);
+      const anchorText = formatAnchorCoordinate(
+        undefined,
+        safeCursorCol,
+        safeCursorPrice,
+        candles,
+        currentTimeframe,
+        measurementScaleMode
+      );
       drawClampedCalloutPill({
         ctx,
-        text: `Anchor: ${startDt} · ${formatInrPrice(safeCursorPrice)}`,
+        text: `Anchor: ${anchorText}`,
         anchorX: pCursor.x,
         anchorY: pCursor.y,
         color,
