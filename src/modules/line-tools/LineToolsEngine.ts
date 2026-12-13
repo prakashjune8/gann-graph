@@ -1,5 +1,11 @@
 import { CandleData, Point2D } from "../../types/gann";
 import { resolveAngleDisplayCol } from "../custom-angles";
+import {
+  formatInrPrice,
+  formatCoordDateTime,
+  formatTrendlineSpan,
+  drawClampedCalloutPill,
+} from "./CoordinateReadoutFormatter";
 
 /**
  * Independent Line Tools Engine (SutraScale / W.D. Gann Drafting Desk)
@@ -379,6 +385,17 @@ export function renderIndependentLineDrawings(params: {
         ctx.arc(handleX, ySnap, isSelected ? 4.5 : 3.5, 0, Math.PI * 2);
         ctx.fill();
         ctx.stroke();
+
+        // Compact Price (₹) callout pill for active/hovered/selected Horizontal Line
+        drawClampedCalloutPill({
+          ctx,
+          text: `─ ${formatInrPrice(line.startPrice)}`,
+          anchorX: handleX,
+          anchorY: ySnap,
+          color: strokeColor,
+          bounds: { left: q1ClipLeft, right: q1ClipRight, top: q1ClipTop, bottom: q1ClipBottom },
+          offsetY: -15,
+        });
       }
     } else if (line.type === "VERTICAL") {
       const p = worldToScreen(sCol * baseUnit, priceToWorldY(Math.max(0, line.startPrice)));
@@ -413,6 +430,18 @@ export function renderIndependentLineDrawings(params: {
         ctx.arc(xSnap, handleY, isSelected ? 4.5 : 3.5, 0, Math.PI * 2);
         ctx.fill();
         ctx.stroke();
+
+        // Compact Date/Time callout pill for active/hovered/selected Vertical Line
+        const dtLabel = formatCoordDateTime(line.startDate, sCol, candles, currentTimeframe);
+        drawClampedCalloutPill({
+          ctx,
+          text: `│ ${dtLabel}`,
+          anchorX: xSnap,
+          anchorY: handleY,
+          color: strokeColor,
+          bounds: { left: q1ClipLeft, right: q1ClipRight, top: q1ClipTop, bottom: q1ClipBottom },
+          offsetY: -16,
+        });
       }
     } else {
       // Standard finite 2-point Trendline segment (no Ray, no Extended Line)
@@ -461,6 +490,51 @@ export function renderIndependentLineDrawings(params: {
         ctx.fill();
         ctx.stroke();
       }
+
+      // Compact Start/End (Date/Time · ₹Price) & Δ₹/bar-span pills ONLY when hovered or selected
+      if (isSelected || isHovered) {
+        const bounds = { left: q1ClipLeft, right: q1ClipRight, top: q1ClipTop, bottom: q1ClipBottom };
+        const startDt = formatCoordDateTime(line.startDate, sCol, candles, currentTimeframe);
+        const endDt = formatCoordDateTime(line.endDate, eCol, candles, currentTimeframe);
+        const startText = `${startDt} · ${formatInrPrice(line.startPrice)}`;
+        const endText = `${endDt} · ${formatInrPrice(line.endPrice)}`;
+        const segLen = Math.hypot(p2.x - p1.x, p2.y - p1.y);
+        const p1Above = p1.y <= p2.y;
+
+        drawClampedCalloutPill({
+          ctx,
+          text: startText,
+          anchorX: p1.x,
+          anchorY: p1.y,
+          color: strokeColor,
+          bounds,
+          offsetY: p1Above ? -16 : 16,
+        });
+
+        drawClampedCalloutPill({
+          ctx,
+          text: endText,
+          anchorX: p2.x,
+          anchorY: p2.y,
+          color: strokeColor,
+          bounds,
+          offsetY: p1Above ? 16 : -16,
+        });
+
+        if (segLen >= 58) {
+          const spanText = formatTrendlineSpan(sCol, line.startPrice, eCol, line.endPrice);
+          drawClampedCalloutPill({
+            ctx,
+            text: spanText,
+            anchorX: (p1.x + p2.x) / 2,
+            anchorY: (p1.y + p2.y) / 2,
+            color: strokeColor,
+            bounds,
+            offsetY: -15,
+            bgAlpha: 0.92,
+          });
+        }
+      }
     }
 
     ctx.restore();
@@ -470,11 +544,14 @@ export function renderIndependentLineDrawings(params: {
 }
 
 /**
- * Renders the live dashed preview while a Line Tool is armed inside Quadrant I.
+ * Renders the live dashed preview and live Price (₹) / Date-Time coordinate pills
+ * while a Line Tool is armed inside Quadrant I.
  */
 export function renderPendingLinePreview(params: {
   ctx: CanvasRenderingContext2D;
   preview: PendingLinePreview;
+  candles?: readonly CandleData[];
+  currentTimeframe?: string;
   baseUnit: number;
   q1ClipLeft: number;
   q1ClipTop: number;
@@ -486,6 +563,8 @@ export function renderPendingLinePreview(params: {
   const {
     ctx,
     preview,
+    candles,
+    currentTimeframe = "1D",
     baseUnit,
     q1ClipLeft,
     q1ClipTop,
@@ -499,6 +578,7 @@ export function renderPendingLinePreview(params: {
 
   const q1ClipRight = q1ClipLeft + q1ClipWidth;
   const q1ClipBottom = q1ClipTop + q1ClipHeight;
+  const bounds = { left: q1ClipLeft, right: q1ClipRight, top: q1ClipTop, bottom: q1ClipBottom };
   const color = getDefaultLineColor(preview.type);
 
   ctx.save();
@@ -511,9 +591,11 @@ export function renderPendingLinePreview(params: {
   ctx.setLineDash([6, 4]);
   ctx.globalAlpha = 0.85;
 
+  const safeCursorCol = safeNonNeg(preview.cursorCol);
+  const safeCursorPrice = safeNonNeg(preview.cursorPrice);
   const pCursor = worldToScreen(
-    Math.max(0, preview.cursorCol) * baseUnit,
-    priceToWorldY(Math.max(0, preview.cursorPrice))
+    safeCursorCol * baseUnit,
+    priceToWorldY(safeCursorPrice)
   );
 
   if (preview.type === "HORIZONTAL") {
@@ -522,17 +604,42 @@ export function renderPendingLinePreview(params: {
     ctx.moveTo(q1ClipLeft, ySnap);
     ctx.lineTo(q1ClipRight, ySnap);
     ctx.stroke();
+
+    ctx.globalAlpha = 1;
+    drawClampedCalloutPill({
+      ctx,
+      text: `─ ${formatInrPrice(safeCursorPrice)}`,
+      anchorX: pCursor.x,
+      anchorY: ySnap,
+      color,
+      bounds,
+      offsetY: -16,
+    });
   } else if (preview.type === "VERTICAL") {
     const xSnap = Math.round(pCursor.x) + 0.5;
     ctx.beginPath();
     ctx.moveTo(xSnap, q1ClipTop);
     ctx.lineTo(xSnap, q1ClipBottom);
     ctx.stroke();
+
+    ctx.globalAlpha = 1;
+    const dtLabel = formatCoordDateTime(undefined, safeCursorCol, candles, currentTimeframe);
+    drawClampedCalloutPill({
+      ctx,
+      text: `│ ${dtLabel}`,
+      anchorX: xSnap,
+      anchorY: pCursor.y,
+      color,
+      bounds,
+      offsetY: -16,
+    });
   } else if (preview.type === "TRENDLINE") {
     if (preview.hasStartPoint) {
+      const safeStartCol = safeNonNeg(preview.startCol);
+      const safeStartPrice = safeNonNeg(preview.startPrice);
       const pStart = worldToScreen(
-        Math.max(0, preview.startCol) * baseUnit,
-        priceToWorldY(Math.max(0, preview.startPrice))
+        safeStartCol * baseUnit,
+        priceToWorldY(safeStartPrice)
       );
       ctx.beginPath();
       ctx.moveTo(pStart.x, pStart.y);
@@ -540,6 +647,7 @@ export function renderPendingLinePreview(params: {
       ctx.stroke();
 
       ctx.setLineDash([]);
+      ctx.globalAlpha = 1;
       ctx.fillStyle = "#FFFFFF";
       ctx.strokeStyle = color;
       ctx.lineWidth = 1.8;
@@ -547,8 +655,47 @@ export function renderPendingLinePreview(params: {
       ctx.arc(pStart.x, pStart.y, 4.5, 0, Math.PI * 2);
       ctx.fill();
       ctx.stroke();
+
+      const startDt = formatCoordDateTime(undefined, safeStartCol, candles, currentTimeframe);
+      const endDt = formatCoordDateTime(undefined, safeCursorCol, candles, currentTimeframe);
+      const p1Above = pStart.y <= pCursor.y;
+      const segLen = Math.hypot(pCursor.x - pStart.x, pCursor.y - pStart.y);
+
+      drawClampedCalloutPill({
+        ctx,
+        text: `${startDt} · ${formatInrPrice(safeStartPrice)}`,
+        anchorX: pStart.x,
+        anchorY: pStart.y,
+        color,
+        bounds,
+        offsetY: p1Above ? -16 : 16,
+      });
+
+      drawClampedCalloutPill({
+        ctx,
+        text: `${endDt} · ${formatInrPrice(safeCursorPrice)}`,
+        anchorX: pCursor.x,
+        anchorY: pCursor.y,
+        color,
+        bounds,
+        offsetY: p1Above ? 16 : -16,
+      });
+
+      if (segLen >= 58) {
+        drawClampedCalloutPill({
+          ctx,
+          text: formatTrendlineSpan(safeStartCol, safeStartPrice, safeCursorCol, safeCursorPrice),
+          anchorX: (pStart.x + pCursor.x) / 2,
+          anchorY: (pStart.y + pCursor.y) / 2,
+          color,
+          bounds,
+          offsetY: -15,
+          bgAlpha: 0.92,
+        });
+      }
     } else {
       ctx.setLineDash([]);
+      ctx.globalAlpha = 1;
       ctx.fillStyle = "#FFFFFF";
       ctx.strokeStyle = color;
       ctx.lineWidth = 1.6;
@@ -556,6 +703,17 @@ export function renderPendingLinePreview(params: {
       ctx.arc(pCursor.x, pCursor.y, 4.0, 0, Math.PI * 2);
       ctx.fill();
       ctx.stroke();
+
+      const startDt = formatCoordDateTime(undefined, safeCursorCol, candles, currentTimeframe);
+      drawClampedCalloutPill({
+        ctx,
+        text: `Anchor: ${startDt} · ${formatInrPrice(safeCursorPrice)}`,
+        anchorX: pCursor.x,
+        anchorY: pCursor.y,
+        color,
+        bounds,
+        offsetY: -16,
+      });
     }
   }
 

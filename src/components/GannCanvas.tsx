@@ -35,6 +35,9 @@ import {
   renderPendingLinePreview,
   hitTestIndependentLines,
   getLineToolLabel,
+  formatInrPrice,
+  formatCoordDateTime,
+  drawClampedCalloutPill,
   PendingLinePreview,
   IndependentLineDrawing,
   LineHitPart,
@@ -43,6 +46,8 @@ import {
   renderTieredSeedsOnCanvas,
   resolveMagneticSeedPick,
   resolveExact1mTurningBarAsync,
+  resolveSeedDisplayCol,
+  isSeedVisibleOnTimeframe,
   inspectSeedOnTargetTimeframe,
   SeedDiskBridge,
   getDefaultSeedSymbol,
@@ -1371,6 +1376,25 @@ export const GannCanvas: React.FC<GannCanvasProps> = ({
           ctx.arc(startScreen.x, startScreen.y, isSelected ? 3 : 2.2, 0, Math.PI * 2);
           ctx.fill();
 
+          // Exact (Date/Time · ₹Price) anchor coordinate pill when angle is hovered or selected
+          if (isSelected || isHoveredRay) {
+            const anchorDt = formatCoordDateTime(angle.anchorDate, resolvedCol, candles, activeTf);
+            drawClampedCalloutPill({
+              ctx,
+              text: `⚓ ${anchorDt} · ${formatInrPrice(angle.anchorPrice)}`,
+              anchorX: startScreen.x,
+              anchorY: startScreen.y,
+              color: angle.color,
+              bounds: {
+                left: q1ClipLeft,
+                right: mainRight,
+                top: topRulerClip,
+                bottom: q1ClipBottom,
+              },
+              offsetY: angle.trend === "BUY" ? 18 : -18,
+            });
+          }
+
           // Baseline termination marker when Sell Trend descends to hit ₹0 cleanly (skip zero-length rays)
           if (endpoint.hitsZeroBaseline && endpoint.endCol > resolvedCol) {
             ctx.fillStyle = angle.color;
@@ -1949,6 +1973,8 @@ export const GannCanvas: React.FC<GannCanvasProps> = ({
       renderPendingLinePreview({
         ctx,
         preview: linePreviewRef.current,
+        candles,
+        currentTimeframe: timePerUnit || "1D",
         baseUnit,
         q1ClipLeft,
         q1ClipTop: topRulerClip,
@@ -2372,6 +2398,56 @@ export const GannCanvas: React.FC<GannCanvasProps> = ({
     ctx.textBaseline = "middle";
     ctx.fillText(badgeText, bX + 6, bY - 3);
     newDirtyRects.push({ x: bX - 3, y: bY - 14, w: bW + 6, h: bH + 6 });
+
+    // 4b. Hovered 3-Tier Manual Seed Anchor Coordinate Callout (clamped inside Q1, never clutters idle seeds)
+    if (tieredSeeds.length > 0 && !isAngleDrawMode && !isLineDrawActive && !isSeedPickActive) {
+      const activeTf = timePerUnit || "1D";
+      const seedQ1Left = Math.max(mainLeft, Math.round(pan.x));
+      const seedQ1Bottom = Math.min(mainBottom, Math.round(pan.y));
+      let nearestSeed: (typeof tieredSeeds)[number] | null = null;
+      let nearestDist = 14;
+      let nearestPt = { x: 0, y: 0 };
+      let nearestCol = 0;
+      for (const sd of tieredSeeds) {
+        if (!isSeedVisibleOnTimeframe(sd, activeTf)) continue;
+        const sdCol = resolveSeedDisplayCol(sd, candles, activeTf);
+        const pt = worldToScreen(sdCol * baseUnit, priceToWorldY(Math.max(0, sd.price)));
+        const d = Math.hypot(cursorScreen.x - pt.x, cursorScreen.y - pt.y);
+        if (d <= nearestDist) {
+          nearestDist = d;
+          nearestSeed = sd;
+          nearestPt = pt;
+          nearestCol = sdCol;
+        }
+      }
+      if (nearestSeed) {
+        const sdDt = formatCoordDateTime(nearestSeed.date, nearestCol, candles, activeTf);
+        const sdColor = getFixedSeedColor(nearestSeed.polarity);
+        const sdTitle = nearestSeed.name ? `${nearestSeed.name} · ` : "";
+        const pillRect = drawClampedCalloutPill({
+          ctx,
+          text: `${nearestSeed.symbol} ${sdTitle}${sdDt} · ${formatInrPrice(nearestSeed.price)}`,
+          anchorX: nearestPt.x,
+          anchorY: nearestPt.y,
+          color: sdColor,
+          bounds: {
+            left: seedQ1Left,
+            right: mainRight,
+            top: mainTop,
+            bottom: seedQ1Bottom,
+          },
+          offsetY: nearestSeed.polarity === "HIGH" ? -20 : 20,
+        });
+        if (pillRect) {
+          newDirtyRects.push({
+            x: pillRect.x - 3,
+            y: pillRect.y - 3,
+            w: pillRect.w + 6,
+            h: pillRect.h + 6,
+          });
+        }
+      }
+    }
 
     // 5. Live Snapped Indicators on Axis Tracks
     // Left Price Indicator (strictly positive Y >= 0, no -y axis)

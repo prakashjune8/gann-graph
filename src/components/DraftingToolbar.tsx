@@ -36,45 +36,83 @@ import {
   RenameMenuManagerModal,
   MenuLabelDefinition,
 } from "../modules/menu-bar";
+import {
+  formatInrPrice,
+  formatCoordDateTime,
+  formatTrendlineSpan,
+} from "../modules/line-tools";
 import { SeedPopover } from "../modules/manual-seeds";
 
 const LineDrawingsPopoverList: React.FC<{ selectedLineId: string | null }> = ({ selectedLineId }) => {
   const lineDrawings = useGridState((s) => s.lineDrawings);
+  const candles = useGridState((s) => s.candles);
+  const timePerUnit = useGridState((s) => s.timePerUnit);
   if (lineDrawings.length === 0) return null;
+  const activeTf = timePerUnit || "1D";
   return (
     <div
       style={{
-        maxHeight: "96px",
+        maxHeight: "136px",
         overflowY: "auto",
         display: "flex",
         flexDirection: "column",
-        gap: "2px",
+        gap: "3px",
       }}
     >
       {lineDrawings.map((ln, idx) => {
         const isSel = ln.id === selectedLineId;
         const icon = ln.type === "HORIZONTAL" ? "─" : ln.type === "VERTICAL" ? "│" : "╱";
         const name = ln.type === "HORIZONTAL" ? "Horizontal" : ln.type === "VERTICAL" ? "Vertical" : "Trendline";
+        let coordSummary = "";
+        if (ln.type === "HORIZONTAL") {
+          coordSummary = formatInrPrice(ln.startPrice);
+        } else if (ln.type === "VERTICAL") {
+          coordSummary = formatCoordDateTime(ln.startDate, ln.startCol, candles, activeTf);
+        } else {
+          const sDt = formatCoordDateTime(ln.startDate, ln.startCol, candles, activeTf);
+          const eDt = formatCoordDateTime(ln.endDate, ln.endCol, candles, activeTf);
+          const span = formatTrendlineSpan(ln.startCol, ln.startPrice, ln.endCol, ln.endPrice);
+          coordSummary = `${sDt} (${formatInrPrice(ln.startPrice)}) → ${eDt} (${formatInrPrice(ln.endPrice)}) · ${span}`;
+        }
         return (
           <div
             key={ln.id}
+            onClick={() => useGridState.getState().setSelectedLineId(isSel ? null : ln.id)}
             style={{
               display: "flex",
-              alignItems: "center",
+              alignItems: "flex-start",
               justifyContent: "space-between",
-              padding: "2px 5px",
+              gap: "4px",
+              padding: "3px 5px",
               borderRadius: "3px",
               fontSize: "8.5px",
               backgroundColor: isSel ? "#EEF2FF" : "#FFFFFF",
               border: `1px solid ${isSel ? ln.color : "rgba(15, 118, 110, 0.22)"}`,
+              cursor: "pointer",
             }}
+            title="Click to select/highlight on chart"
           >
-            <span style={{ color: "#1E2A24", fontWeight: isSel ? "bold" : "normal" }}>
-              <span style={{ color: ln.color, fontWeight: "bold", marginRight: "4px" }}>{icon}</span>
-              {name} #{idx + 1}
-            </span>
+            <div style={{ display: "flex", flexDirection: "column", minWidth: 0, flex: 1 }}>
+              <span style={{ color: "#1E2A24", fontWeight: isSel ? "bold" : "normal" }}>
+                <span style={{ color: ln.color, fontWeight: "bold", marginRight: "4px" }}>{icon}</span>
+                {name} #{idx + 1}
+              </span>
+              <span
+                style={{
+                  color: "#475569",
+                  fontSize: "8px",
+                  lineHeight: 1.25,
+                  wordBreak: "break-word",
+                }}
+              >
+                {coordSummary}
+              </span>
+            </div>
             <button
-              onClick={() => useGridState.getState().deleteLineDrawing(ln.id)}
+              onClick={(e) => {
+                e.stopPropagation();
+                useGridState.getState().deleteLineDrawing(ln.id);
+              }}
               title={`Delete ${name} #${idx + 1} (undoable with Ctrl+Z)`}
               style={{
                 border: "none",
