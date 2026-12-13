@@ -43,6 +43,15 @@ import {
   getDefaultLineColor,
   getLineToolLabel,
 } from "../modules/line-tools";
+import {
+  TieredSeed,
+  ActiveTieredSeedPick,
+  SeedPlacementBanner,
+  sanitizeTieredSeed,
+  sanitizeTieredSeedsList,
+  deriveLegacyAnchorsFromTieredSeeds,
+  normalizeTimeframeKey,
+} from "../modules/manual-seeds";
 
 // Hysteresis Cache Reset: Purge any persisted grid-state-storage from localStorage on reload
 if (typeof window !== "undefined") {
@@ -168,6 +177,7 @@ export interface DraftingUndoSnapshot {
   customAngles: CustomGannAngle[];
   customPinnedDates: CustomPinnedDate[];
   lineDrawings: IndependentLineDrawing[];
+  tieredSeeds: TieredSeed[];
 }
 
 function buildDraftingSnapshot(s: GridState, label: string): DraftingUndoSnapshot {
@@ -179,6 +189,10 @@ function buildDraftingSnapshot(s: GridState, label: string): DraftingUndoSnapsho
     customAngles: s.customAngles.map((a) => ({ ...a })),
     customPinnedDates: s.customPinnedDates.map((p) => ({ ...p })),
     lineDrawings: s.lineDrawings.map((l) => ({ ...l })),
+    tieredSeeds: s.tieredSeeds.map((ts) => ({
+      ...ts,
+      visibilityByTimeframe: { ...ts.visibilityByTimeframe },
+    })),
   };
 }
 
@@ -395,6 +409,23 @@ export interface GridState {
   toggleCustomSeedLock: (id: string) => void;
   removeCustomSeed: (id: string) => void;
   setActiveCustomSeedPick: (pick: ActiveCustomSeedPick | null) => void;
+  // 3-Tier Manual Seeds State & Actions (Historic / Intermediate / Intraday)
+  tieredSeeds: TieredSeed[];
+  activeTieredSeedPick: ActiveTieredSeedPick | null;
+  seedPlacementBanner: SeedPlacementBanner | null;
+  addTieredSeed: (
+    seed: Partial<TieredSeed> & Pick<TieredSeed, "tier" | "polarity" | "price" | "gridCol">
+  ) => TieredSeed;
+  updateTieredSeed: (id: string, partial: Partial<TieredSeed>) => void;
+  toggleTieredSeedActive: (id: string) => void;
+  setTieredSeedTimeframeVisibility: (id: string, timeframe: string, visible: boolean) => void;
+  setTieredSeedAllTimeframes: (id: string, showAll: boolean) => void;
+  resetTieredSeedTimeframeVisibility: (id: string) => void;
+  removeTieredSeed: (id: string) => void;
+  clearIntradaySeeds: () => void;
+  clearAllTieredSeeds: () => void;
+  setActiveTieredSeedPick: (pick: ActiveTieredSeedPick | null) => void;
+  setSeedPlacementBanner: (banner: SeedPlacementBanner | null) => void;
   setPan: (pan: Point2D) => void;
   panBy: (deltaX: number, deltaY: number) => void;
   zoomAt: (screenX: number, screenY: number, zoomFactorDelta: number) => void;
@@ -694,6 +725,7 @@ export const useGridState = create<GridState>((set, get) => ({
       hoveredLineId: tool !== "NONE" ? null : s.hoveredLineId,
       // Disarm competing pick/draw tools and close dropdown shelf when arming a line tool
       isAngleDrawMode: tool !== "NONE" ? false : s.isAngleDrawMode,
+      activeTieredSeedPick: tool !== "NONE" ? null : s.activeTieredSeedPick,
       activeSeedTool: tool !== "NONE" ? "NONE" : s.activeSeedTool,
       activeCustomSeedPick: tool !== "NONE" ? null : s.activeCustomSeedPick,
       isCustomDatePickMode: tool !== "NONE" ? false : s.isCustomDatePickMode,
@@ -838,8 +870,10 @@ export const useGridState = create<GridState>((set, get) => ({
       customAngles: prev.customAngles,
       customPinnedDates: prev.customPinnedDates,
       lineDrawings: prev.lineDrawings || [],
+      tieredSeeds: prev.tieredSeeds || [],
       activeSeedTool: "NONE",
       activeCustomSeedPick: null,
+      activeTieredSeedPick: null,
       isCustomDatePickMode: false,
       isAngleDrawMode: false,
       activeLineTool: "NONE",
@@ -867,8 +901,10 @@ export const useGridState = create<GridState>((set, get) => ({
       customAngles: nextState.customAngles,
       customPinnedDates: nextState.customPinnedDates,
       lineDrawings: nextState.lineDrawings || [],
+      tieredSeeds: nextState.tieredSeeds || [],
       activeSeedTool: "NONE",
       activeCustomSeedPick: null,
+      activeTieredSeedPick: null,
       isCustomDatePickMode: false,
       isAngleDrawMode: false,
       activeLineTool: "NONE",
@@ -973,6 +1009,7 @@ export const useGridState = create<GridState>((set, get) => ({
     set((s) => ({
       isCustomDatePickMode: active,
       activeSeedTool: active ? "NONE" : s.activeSeedTool,
+      activeTieredSeedPick: active ? null : s.activeTieredSeedPick,
       isAngleDrawMode: active ? false : s.isAngleDrawMode,
       activeLineTool: active ? "NONE" : s.activeLineTool,
     })),
@@ -1026,6 +1063,7 @@ export const useGridState = create<GridState>((set, get) => ({
     set((s) => ({
       isAngleDrawMode: active,
       activeSeedTool: active ? "NONE" : s.activeSeedTool,
+      activeTieredSeedPick: active ? null : s.activeTieredSeedPick,
       activeLineTool: active ? "NONE" : s.activeLineTool,
       hoveredAngleId: active ? null : s.hoveredAngleId,
     })),
@@ -1180,7 +1218,141 @@ export const useGridState = create<GridState>((set, get) => ({
     }
   },
 
-  // Seed actions — inert clean-slate stubs (no seed module active; awaiting fresh specification)
+  // 3-Tier Manual Seeds State (starts empty for pure bar-graph startup)
+  tieredSeeds: [],
+  activeTieredSeedPick: null,
+  seedPlacementBanner: null,
+
+  addTieredSeed: (rawSeed) => {
+    const clean = sanitizeTieredSeed(rawSeed);
+    set((s) => {
+      const nextSeeds = [...s.tieredSeeds, clean];
+      const anchors = deriveLegacyAnchorsFromTieredSeeds(nextSeeds);
+      return {
+        undoStack: captureUndoSnapshot(s, `Add ${clean.tier} ${clean.polarity} Seed`),
+        redoStack: [],
+        tieredSeeds: nextSeeds,
+        ...anchors,
+      };
+    });
+    return clean;
+  },
+  updateTieredSeed: (id, partial) =>
+    set((s) => {
+      const target = s.tieredSeeds.find((ts) => ts.id === id);
+      if (!target) return s;
+      const nextSeeds = s.tieredSeeds.map((ts) =>
+        ts.id === id ? sanitizeTieredSeed({ ...ts, ...partial, id: ts.id }) : ts
+      );
+      const anchors = deriveLegacyAnchorsFromTieredSeeds(nextSeeds);
+      return {
+        undoStack: captureUndoSnapshot(s, `Edit ${target.tier} Seed`),
+        redoStack: [],
+        tieredSeeds: nextSeeds,
+        ...anchors,
+      };
+    }),
+  toggleTieredSeedActive: (id) =>
+    set((s) => {
+      const target = s.tieredSeeds.find((ts) => ts.id === id);
+      if (!target) return s;
+      const nextSeeds = s.tieredSeeds.map((ts) =>
+        ts.id === id ? { ...ts, active: !ts.active } : ts
+      );
+      const anchors = deriveLegacyAnchorsFromTieredSeeds(nextSeeds);
+      return {
+        undoStack: captureUndoSnapshot(s, `${target.active ? "Deactivate" : "Activate"} Seed`),
+        redoStack: [],
+        tieredSeeds: nextSeeds,
+        ...anchors,
+      };
+    }),
+  setTieredSeedTimeframeVisibility: (id, timeframe, visible) =>
+    set((s) => {
+      const tf = normalizeTimeframeKey(timeframe);
+      return {
+        tieredSeeds: s.tieredSeeds.map((ts) =>
+          ts.id === id
+            ? {
+                ...ts,
+                showOnAllTimeframes: false,
+                visibilityByTimeframe: {
+                  ...ts.visibilityByTimeframe,
+                  [tf]: Boolean(visible),
+                },
+              }
+            : ts
+        ),
+      };
+    }),
+  setTieredSeedAllTimeframes: (id, showAll) =>
+    set((s) => ({
+      tieredSeeds: s.tieredSeeds.map((ts) =>
+        ts.id === id ? { ...ts, showOnAllTimeframes: Boolean(showAll) } : ts
+      ),
+    })),
+  resetTieredSeedTimeframeVisibility: (id) =>
+    set((s) => ({
+      tieredSeeds: s.tieredSeeds.map((ts) =>
+        ts.id === id ? { ...ts, showOnAllTimeframes: false, visibilityByTimeframe: {} } : ts
+      ),
+    })),
+  removeTieredSeed: (id) =>
+    set((s) => {
+      const target = s.tieredSeeds.find((ts) => ts.id === id);
+      if (!target) return s;
+      const nextSeeds = s.tieredSeeds.filter((ts) => ts.id !== id);
+      const anchors = deriveLegacyAnchorsFromTieredSeeds(nextSeeds);
+      return {
+        undoStack: captureUndoSnapshot(s, `Delete ${target.tier} Seed`),
+        redoStack: [],
+        tieredSeeds: nextSeeds,
+        ...anchors,
+      };
+    }),
+  clearIntradaySeeds: () =>
+    set((s) => {
+      const hasIntraday = s.tieredSeeds.some((ts) => ts.tier === "INTRADAY");
+      if (!hasIntraday) return s;
+      const nextSeeds = s.tieredSeeds.filter((ts) => ts.tier !== "INTRADAY");
+      const anchors = deriveLegacyAnchorsFromTieredSeeds(nextSeeds);
+      return {
+        undoStack: captureUndoSnapshot(s, "Clear Intraday Seeds"),
+        redoStack: [],
+        tieredSeeds: nextSeeds,
+        activeTieredSeedPick:
+          s.activeTieredSeedPick?.tier === "INTRADAY" ? null : s.activeTieredSeedPick,
+        ...anchors,
+      };
+    }),
+  clearAllTieredSeeds: () =>
+    set((s) => {
+      if (s.tieredSeeds.length === 0) {
+        return { activeTieredSeedPick: null, seedPlacementBanner: null };
+      }
+      return {
+        undoStack: captureUndoSnapshot(s, "Clear All Seeds"),
+        redoStack: [],
+        tieredSeeds: [],
+        lowestSeed: null,
+        highestSeed: null,
+        customSeeds: [],
+        activeTieredSeedPick: null,
+        seedPlacementBanner: null,
+      };
+    }),
+  setActiveTieredSeedPick: (pick) =>
+    set((s) => ({
+      activeTieredSeedPick: pick,
+      activeSeedTool: pick ? "NONE" : s.activeSeedTool,
+      activeCustomSeedPick: pick ? null : s.activeCustomSeedPick,
+      isCustomDatePickMode: pick ? false : s.isCustomDatePickMode,
+      isAngleDrawMode: pick ? false : s.isAngleDrawMode,
+      activeLineTool: pick ? "NONE" : s.activeLineTool,
+    })),
+  setSeedPlacementBanner: (banner) => set({ seedPlacementBanner: banner }),
+
+  // Legacy seed actions kept as no-op stubs (all seed mutations go through 3-Tier Manual Seeds)
   setLowestSeed: () => {},
   setHighestSeed: () => {},
   setActiveSeedTool: () => {},
@@ -1339,6 +1511,9 @@ export const useGridState = create<GridState>((set, get) => ({
       lowestSeed: null,
       highestSeed: null,
       customSeeds: [],
+      tieredSeeds: [],
+      activeTieredSeedPick: null,
+      seedPlacementBanner: null,
       customAngles: [],
       customPinnedDates: [],
       lineDrawings: [],
@@ -1382,10 +1557,15 @@ export const useGridState = create<GridState>((set, get) => ({
       if (exact) return { ...seed, gridCol: Math.max(0, exact.gridCol) };
       return seed;
     };
+    const cleanTiered = sanitizeTieredSeedsList(snap.tieredSeeds);
+    const anchors = deriveLegacyAnchorsFromTieredSeeds(cleanTiered);
     set({
-      lowestSeed: resyncSeed(snap.lowestSeed),
-      highestSeed: resyncSeed(snap.highestSeed),
-      customSeeds: (snap.customSeeds || []).map((cs) => resyncSeed(cs) || cs),
+      tieredSeeds: cleanTiered,
+      lowestSeed: resyncSeed(anchors.lowestSeed),
+      highestSeed: resyncSeed(anchors.highestSeed),
+      customSeeds: anchors.customSeeds.map((cs) => resyncSeed(cs) || cs),
+      activeTieredSeedPick: null,
+      seedPlacementBanner: null,
       customAngles: snap.customAngles || [],
       customPinnedDates: snap.customPinnedDates || [],
       lineDrawings: (snap.lineDrawings || []).map((l) => {
@@ -1465,6 +1645,7 @@ export const useGridState = create<GridState>((set, get) => ({
       lowestSeed: s.lowestSeed,
       highestSeed: s.highestSeed,
       customSeeds: s.customSeeds,
+      tieredSeeds: s.tieredSeeds,
       customAngles: s.customAngles,
       customPinnedDates: s.customPinnedDates,
       lineDrawings: s.lineDrawings,

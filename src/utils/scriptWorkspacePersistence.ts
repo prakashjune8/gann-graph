@@ -8,6 +8,11 @@ import {
 import { TransparentOverlayConfig } from "../modules/transparent-overlay";
 import { Master360CircleConfig } from "../modules/master-360-circle";
 import { IndependentLineDrawing } from "../modules/line-tools";
+import {
+  TieredSeed,
+  sanitizeTieredSeedsList,
+  saveHistoricCrossSectorSeeds,
+} from "../modules/manual-seeds";
 
 const STORAGE_KEY = "gann_script_workspaces_v1";
 const BULLION_BLOCKLIST_RE =
@@ -20,6 +25,7 @@ export interface ScriptWorkspaceSnapshot {
   lowestSeed: ManualSeedPoint | null;
   highestSeed: ManualSeedPoint | null;
   customSeeds: CustomSeedPoint[];
+  tieredSeeds?: TieredSeed[];
   customAngles: CustomGannAngle[];
   customPinnedDates: CustomPinnedDate[];
   lineDrawings?: IndependentLineDrawing[];
@@ -41,6 +47,7 @@ function normalizeSymbol(symbol: string): string {
 }
 
 export function hasMeaningfulScriptWork(snap: ScriptWorkspaceSnapshot): boolean {
+  if (snap.tieredSeeds && snap.tieredSeeds.length > 0) return true;
   if (snap.customAngles && snap.customAngles.length > 0) return true;
   if (snap.customPinnedDates && snap.customPinnedDates.length > 0) return true;
   if (snap.lineDrawings && snap.lineDrawings.length > 0) return true;
@@ -86,13 +93,16 @@ export function saveScriptWorkspace(symbol: string, snap: ScriptWorkspaceSnapsho
   if (!key || BULLION_BLOCKLIST_RE.test(key)) return;
 
   const all = readAllWorkspaces();
+  const cleanTiered = sanitizeTieredSeedsList(snap.tieredSeeds);
+  saveHistoricCrossSectorSeeds(key, cleanTiered);
   const sanitizedSnap: ScriptWorkspaceSnapshot = {
     ...snap,
     symbol: key,
     savedAt: Date.now(),
-    lowestSeed: null,
-    highestSeed: null,
-    customSeeds: [],
+    tieredSeeds: cleanTiered,
+    lowestSeed: snap.lowestSeed,
+    highestSeed: snap.highestSeed,
+    customSeeds: snap.customSeeds || [],
   };
   if (hasMeaningfulScriptWork(sanitizedSnap)) {
     all[key] = sanitizedSnap;
@@ -110,11 +120,13 @@ export function loadScriptWorkspace(symbol: string): ScriptWorkspaceSnapshot | n
   const all = readAllWorkspaces();
   const snap = all[key];
   if (!snap) return null;
+  const cleanTiered = sanitizeTieredSeedsList(snap.tieredSeeds);
   const sanitized: ScriptWorkspaceSnapshot = {
     ...snap,
-    lowestSeed: null,
-    highestSeed: null,
-    customSeeds: [],
+    tieredSeeds: cleanTiered,
+    lowestSeed: snap.lowestSeed || null,
+    highestSeed: snap.highestSeed || null,
+    customSeeds: snap.customSeeds || [],
   };
   if (!hasMeaningfulScriptWork(sanitized)) return null;
   return sanitized;

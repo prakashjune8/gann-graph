@@ -109,7 +109,7 @@ export const FRONTLINE_SHELF_SPECS: FrontlineShelfSpec[] = [
     id: "SEEDS",
     icon: "📍",
     label: "Seeds",
-    title: "Seeds Shelf: Clean slate — awaiting fresh specification",
+    title: "3-Tier Manual Seeds: Historic (1M→1D), Intermediate (1W→1D) & Intraday (→1m) with dynamic per-TF visibility",
     accentColor: "#1B5E20",
     activeBg: "#E8F5E9",
   },

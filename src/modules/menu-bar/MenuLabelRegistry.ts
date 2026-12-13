@@ -64,7 +64,8 @@ export const MENU_LABEL_DEFINITIONS: readonly MenuLabelDefinition[] = [
   { key: "lines.VERTICAL", group: "LINES", defaultLabel: "Vertical Line", description: "Vertical time line tool" },
   { key: "lines.CROSSHAIR", group: "LINES", defaultLabel: "Precision Crosshair", description: "Precision Crosshair toggle button" },
 
-  // Seeds Shelf Components (clean slate — awaiting fresh specification)
+  // Seeds Shelf Components
+  { key: "seeds.HEADER", group: "SEEDS", defaultLabel: "3-TIER MANUAL SEEDS", description: "Seeds panel title header" },
 
   // Overlays Shelf Components
   { key: "overlays.sec.CHART_MODE", group: "OVERLAYS", defaultLabel: "CHART DISPLAY MODE", description: "Chart Display Mode section header" },

@@ -37,6 +37,14 @@ import {
   IndependentLineDrawing,
   LineHitPart,
 } from "../modules/line-tools";
+import {
+  renderTieredSeedsOnCanvas,
+  resolveMagneticSeedPick,
+  getDefaultSeedSymbol,
+  getFixedSeedColor,
+  getTierDisplayName,
+  formatSeedDateLabel,
+} from "../modules/manual-seeds";
 
 // Classic drafting room color palette for Keuffel & Esser 8x8 engineering vellum
 const DRAFTING_THEME: GridTheme = {
@@ -151,6 +159,12 @@ export const GannCanvas: React.FC<GannCanvasProps> = ({
   const customSeeds = useGridState((s) => s.customSeeds);
   const activeCustomSeedPick = useGridState((s) => s.activeCustomSeedPick);
   const setActiveCustomSeedPick = useGridState((s) => s.setActiveCustomSeedPick);
+  const tieredSeeds = useGridState((s) => s.tieredSeeds);
+  const activeTieredSeedPick = useGridState((s) => s.activeTieredSeedPick);
+  const seedPlacementBanner = useGridState((s) => s.seedPlacementBanner);
+  const addTieredSeed = useGridState((s) => s.addTieredSeed);
+  const setActiveTieredSeedPick = useGridState((s) => s.setActiveTieredSeedPick);
+  const setSeedPlacementBanner = useGridState((s) => s.setSeedPlacementBanner);
   const undoLastChange = useGridState((s) => s.undoLastChange);
   const redoLastChange = useGridState((s) => s.redoLastChange);
   const activeToolbarPanel = useGridState((s) => s.activeToolbarPanel);
@@ -1201,7 +1215,25 @@ export const GannCanvas: React.FC<GannCanvasProps> = ({
       });
     }
 
-    // 5a3. Seeds Layer — clean slate (no seed module active)
+    // 5a3. 3-Tier Manual Seeds Layer (Historic / Intermediate / Intraday — strictly Quadrant I)
+    if (tieredSeeds.length > 0) {
+      renderTieredSeedsOnCanvas({
+        ctx,
+        seeds: tieredSeeds,
+        candles,
+        currentTimeframe: timePerUnit || "1D",
+        panX: pan.x,
+        panY: pan.y,
+        baseUnit,
+        scaledBase,
+        mainLeft,
+        mainRight,
+        mainBottom,
+        showTopAxis,
+        worldToScreen,
+        priceToWorldY,
+      });
+    }
 
     // 5b. Individual Custom Gann Angles (Full 15 Angles: 8*1..2*1, 1*1, 1*2..1*8 + Custom P*T)
     if (customAngles.length > 0) {
@@ -1361,6 +1393,8 @@ export const GannCanvas: React.FC<GannCanvasProps> = ({
     importantDateMarkers,
     shortTermBands,
     customSeeds,
+    tieredSeeds,
+    timePerUnit,
     transparentOverlay,
     master360Circle,
     lineDrawings,
@@ -2505,6 +2539,7 @@ export const GannCanvas: React.FC<GannCanvasProps> = ({
           if (
             activeToolbarPanel !== "NONE" ||
             activeCustomSeedPick ||
+            activeTieredSeedPick ||
             isCustomDatePickMode ||
             isAngleDrawMode ||
             activeLineTool !== "NONE" ||
@@ -2513,6 +2548,8 @@ export const GannCanvas: React.FC<GannCanvasProps> = ({
             e.preventDefault();
             closeAllToolbarPanels();
             setActiveCustomSeedPick(null);
+            setActiveTieredSeedPick(null);
+            setSeedPlacementBanner(null);
             setCustomDatePickMode(false);
             setAngleDrawMode(false);
             anglePreviewRef.current = null;
@@ -2725,7 +2762,57 @@ export const GannCanvas: React.FC<GannCanvasProps> = ({
       return;
     }
 
-    // 0.4. Secondary Seed Pick — clean slate (no seed module active)
+    // 0.4. 3-Tier Magnetic Seed Pick Capture (stays on current chart, locks exact 1D/1m turning bar)
+    if (activeTieredSeedPick && e.button === 0) {
+      const container = containerRef.current;
+      if (!container) return;
+      const rect = container.getBoundingClientRect();
+      const screenX = e.clientX - rect.left;
+      const screenY = e.clientY - rect.top;
+      const worldX = (screenX - pan.x) / zoom;
+      const worldY = (pan.y - screenY) / zoom;
+      const clickedPrice = Math.max(0, worldToPrice(worldY));
+      const clickedCol = Math.max(0, Math.round(worldX / baseUnit));
+
+      const resolved = resolveMagneticSeedPick({
+        candles,
+        clickedCol,
+        clickedPrice,
+        tier: activeTieredSeedPick.tier,
+        polarity: activeTieredSeedPick.polarity,
+        currentTimeframe: timePerUnit || "1D",
+      });
+
+      const activeSym = DataDisplayCoordinator.getState().activeSymbol || "NIFTY 50";
+      const created = addTieredSeed({
+        tier: activeTieredSeedPick.tier,
+        polarity: activeTieredSeedPick.polarity,
+        name: activeTieredSeedPick.name || "",
+        symbol:
+          activeTieredSeedPick.symbol ||
+          getDefaultSeedSymbol(activeTieredSeedPick.tier, activeTieredSeedPick.polarity),
+        date: resolved.date,
+        gridCol: resolved.gridCol,
+        price: resolved.price,
+        sourceTimeframe: timePerUnit || "1D",
+        originSymbol: activeSym,
+        active: true,
+        visibilityByTimeframe: {},
+        showOnAllTimeframes: false,
+      });
+
+      setActiveTieredSeedPick(null);
+      setSeedPlacementBanner({
+        seedId: created.id,
+        tier: created.tier,
+        polarity: created.polarity,
+        date: created.date,
+        price: created.price,
+        inspectTimeframe: created.resolvedTimeframe,
+        timestamp: Date.now(),
+      });
+      return;
+    }
 
     // 0.5. From-Graph Custom Date Pick Mode (1M -> 1W -> 1D drilldown, exact 1D capture; zero seed disruption)
     if (isCustomDatePickMode && e.button === 0) {
@@ -3507,6 +3594,140 @@ export const GannCanvas: React.FC<GannCanvasProps> = ({
             }}
           >
             Cancel (Esc)
+          </button>
+        </div>
+      )}
+
+      {/* Floating 3-Tier Seed Pick Mode Banner */}
+      {activeTieredSeedPick && (
+        <div
+          onMouseDown={(e) => e.stopPropagation()}
+          style={{
+            position: "fixed",
+            bottom: "94px",
+            left: "50%",
+            transform: "translateX(-50%)",
+            zIndex: 93,
+            display: "flex",
+            alignItems: "center",
+            gap: "8px",
+            padding: "5px 12px",
+            backgroundColor:
+              activeTieredSeedPick.polarity === "HIGH"
+                ? "rgba(240, 253, 244, 0.96)"
+                : "rgba(254, 242, 242, 0.96)",
+            border: `1.5px solid ${getFixedSeedColor(activeTieredSeedPick.polarity)}`,
+            borderRadius: "20px",
+            boxShadow: "0 4px 14px rgba(0, 0, 0, 0.14)",
+            fontFamily: "'Courier New', Courier, monospace",
+            fontSize: "10px",
+            color: "#1E2A24",
+            whiteSpace: "nowrap",
+          }}
+        >
+          <strong style={{ color: getFixedSeedColor(activeTieredSeedPick.polarity) }}>
+            {activeTieredSeedPick.symbol || getDefaultSeedSymbol(activeTieredSeedPick.tier, activeTieredSeedPick.polarity)}{" "}
+            PICK {getTierDisplayName(activeTieredSeedPick.tier).toUpperCase()} {activeTieredSeedPick.polarity}:
+          </strong>
+          <span>
+            {activeTieredSeedPick.tier === "HISTORIC"
+              ? "Click 1M bar → locks exact 1D turning bar (stays on 1M)"
+              : activeTieredSeedPick.tier === "INTERMEDIATE"
+              ? "Click 1W bar → locks exact 1D turning bar (stays on 1W)"
+              : "Click intraday bar → locks exact 1m turning bar (stays on chart)"}
+          </span>
+          <button
+            onClick={() => setActiveTieredSeedPick(null)}
+            style={{
+              padding: "2px 8px",
+              fontSize: "9.5px",
+              fontWeight: "bold",
+              fontFamily: "'Courier New', Courier, monospace",
+              borderRadius: "4px",
+              border: `1px solid ${getFixedSeedColor(activeTieredSeedPick.polarity)}`,
+              backgroundColor: getFixedSeedColor(activeTieredSeedPick.polarity),
+              color: "#FFFFFF",
+              cursor: "pointer",
+            }}
+          >
+            Cancel (Esc)
+          </button>
+        </div>
+      )}
+
+      {/* Post-Placement Magnetic Confirmation Banner with 1-Click Inspect in 1D / 1m */}
+      {seedPlacementBanner && !activeTieredSeedPick && (
+        <div
+          onMouseDown={(e) => e.stopPropagation()}
+          style={{
+            position: "fixed",
+            bottom: "54px",
+            left: "50%",
+            transform: "translateX(-50%)",
+            zIndex: 93,
+            display: "flex",
+            alignItems: "center",
+            gap: "8px",
+            padding: "5px 12px",
+            backgroundColor: "rgba(250, 249, 245, 0.97)",
+            border: `1.5px solid ${getFixedSeedColor(seedPlacementBanner.polarity)}`,
+            borderRadius: "20px",
+            boxShadow: "0 6px 18px rgba(15, 30, 22, 0.18)",
+            fontFamily: "'Courier New', Courier, monospace",
+            fontSize: "10px",
+            color: "#1E2A24",
+            whiteSpace: "nowrap",
+          }}
+        >
+          <strong style={{ color: getFixedSeedColor(seedPlacementBanner.polarity) }}>
+            ✓ {getTierDisplayName(seedPlacementBanner.tier)} {seedPlacementBanner.polarity} Locked:
+          </strong>
+          <span>
+            {seedPlacementBanner.date ? formatSeedDateLabel(seedPlacementBanner.date) : "Origin"} @{" "}
+            <strong>₹{seedPlacementBanner.price.toLocaleString("en-IN", { maximumFractionDigits: 2 })}</strong>{" "}
+            ({seedPlacementBanner.inspectTimeframe})
+          </span>
+          <button
+            onClick={() => {
+              if (seedPlacementBanner.inspectTimeframe === "1D") {
+                DataDisplayCoordinator.drillDownTo1D(
+                  seedPlacementBanner.date,
+                  seedPlacementBanner.price,
+                  "NONE"
+                );
+              } else {
+                DataDisplayCoordinator.setTimeframe("1m");
+              }
+              setSeedPlacementBanner(null);
+            }}
+            style={{
+              padding: "2px 8px",
+              fontSize: "9.5px",
+              fontWeight: "bold",
+              fontFamily: "'Courier New', Courier, monospace",
+              borderRadius: "4px",
+              border: "1px solid #0F766E",
+              backgroundColor: "#0F766E",
+              color: "#FFFFFF",
+              cursor: "pointer",
+            }}
+          >
+            🔍 Inspect in {seedPlacementBanner.inspectTimeframe}
+          </button>
+          <button
+            onClick={() => setSeedPlacementBanner(null)}
+            style={{
+              background: "none",
+              border: "none",
+              color: "#64748B",
+              cursor: "pointer",
+              fontSize: "11px",
+              fontWeight: "bold",
+              padding: "0 2px",
+            }}
+            title="Dismiss"
+          >
+            ✕
           </button>
         </div>
       )}
