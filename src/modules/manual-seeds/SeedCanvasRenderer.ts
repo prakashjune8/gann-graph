@@ -158,25 +158,20 @@ export function renderTieredSeedsOnCanvas(params: RenderTieredSeedsParams): void
 
     ctx.globalAlpha = seed.active ? 1.0 : 0.48;
 
-    // Outer halo ring (solid when Active, dashed when Inactive)
-    ctx.strokeStyle = color;
-    ctx.lineWidth = isHistoric ? 1.8 : 1.4;
-    ctx.setLineDash(seed.active ? [] : [3, 2]);
-    ctx.beginPath();
-    ctx.arc(sx, sy, isHistoric ? 9.5 : 8, 0, Math.PI * 2);
-    ctx.stroke();
-
-    // Inner filled anchor dot
+    // Exact wick-tip pinpoint anchor (2.2px) — never covers or occludes the black candle wick or angle origin
     ctx.setLineDash([]);
-    ctx.fillStyle = seed.active ? color : "#FFFFFF";
-    ctx.strokeStyle = seed.active ? "#FFFFFF" : color;
-    ctx.lineWidth = 1.6;
     ctx.beginPath();
-    ctx.arc(sx, sy, isHistoric ? 4.5 : 3.8, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.stroke();
+    ctx.arc(sx, sy, isHistoric ? 2.4 : 2.1, 0, Math.PI * 2);
+    if (seed.active) {
+      ctx.fillStyle = color;
+      ctx.fill();
+    } else {
+      ctx.strokeStyle = color;
+      ctx.lineWidth = 1.3;
+      ctx.stroke();
+    }
 
-    // Extreme zoom-out LOD: render anchor dot/halo only when bars are narrower than 2.5px
+    // Extreme zoom-out LOD: render pinpoint only when bars are narrower than 2.5px
     if (!renderPills) continue;
 
     const shortDt = seed.date ? formatSeedDateLabel(seed.date) : `T+${displayCol}`;
@@ -194,13 +189,13 @@ export function renderTieredSeedsOnCanvas(params: RenderTieredSeedsParams): void
       bx = Math.round(Math.max(q1ClipLeft + 4, mainRight - tw - 4)) + 0.5;
     }
 
-    // 2D AABB collision avoidance: stack vertically in 17px increments if colliding with any placed pill
+    // 2D AABB collision avoidance: offset pill cleanly outside the wick tip and stack vertically in 17px steps
     const dir = isHigh ? -1 : 1;
-    let baseBy = isHigh ? sy - 27 : sy + 12;
+    let baseBy = isHigh ? sy - 24 : sy + 9;
     if (baseBy < topRulerClip + 4) {
-      baseBy = Math.min(q1ClipBottom - th - 6, sy + 12);
+      baseBy = Math.min(q1ClipBottom - th - 6, sy + 9);
     } else if (baseBy + th > q1ClipBottom - 6) {
-      baseBy = Math.max(topRulerClip + 4, sy - 27);
+      baseBy = Math.max(topRulerClip + 4, sy - 24);
     }
 
     let by = Math.round(baseBy) + 0.5;
@@ -230,6 +225,18 @@ export function renderTieredSeedsOnCanvas(params: RenderTieredSeedsParams): void
     }
 
     placedPills.push({ x1: bx, y1: by, x2: bx + tw, y2: by + th });
+
+    // Delicate 1px hairline leader from exact wick-tip pinpoint to the offset seed pill
+    const pillEdgeY = by + th < sy ? by + th : by > sy ? by : sy;
+    if (Math.abs(pillEdgeY - sy) >= 4) {
+      ctx.strokeStyle = color;
+      ctx.lineWidth = 1;
+      ctx.setLineDash([2, 2]);
+      ctx.beginPath();
+      ctx.moveTo(sx, sy + (pillEdgeY < sy ? -3 : 3));
+      ctx.lineTo(sx, pillEdgeY);
+      ctx.stroke();
+    }
 
     ctx.fillStyle = "rgba(250, 249, 245, 0.95)";
     ctx.strokeStyle = color;

@@ -233,6 +233,15 @@ export const GannCanvas: React.FC<GannCanvasProps> = ({
   const [angleHoverTooltip, setAngleHoverTooltip] = useState<{ angle: CustomGannAngle; x: number; y: number } | null>(null);
   const [angleContextMenu, setAngleContextMenu] = useState<{ angle: CustomGannAngle; x: number; y: number } | null>(null);
   const anglePreviewRef = useRef<AngleAnchorPreview | null>(null);
+  const tieredSeedPreviewRef = useRef<{
+    screenX: number;
+    screenY: number;
+    date: string;
+    price: number;
+    isCandleSnap: boolean;
+    polarity: "HIGH" | "LOW";
+    tier: "HISTORIC" | "INTERMEDIATE" | "INTRADAY";
+  } | null>(null);
   const mouseDownPosRef = useRef<{ x: number; y: number }>({ x: 0, y: 0 });
 
   const isDraggingRef = useRef(false);
@@ -253,6 +262,7 @@ export const GannCanvas: React.FC<GannCanvasProps> = ({
   const prevDirtyRectsRef = useRef<DirtyRect[] | null>(null);
   const prevAngleDrawModeRef = useRef<boolean>(false);
   const prevLineDrawModeRef = useRef<boolean>(false);
+  const prevTieredSeedPickRef = useRef<boolean>(false);
   const pendingLineStartRef = useRef<{ col: number; price: number; date?: string } | null>(null);
   const linePreviewRef = useRef<PendingLinePreview | null>(null);
   const draggingLineRef = useRef<{
@@ -1305,24 +1315,21 @@ export const GannCanvas: React.FC<GannCanvasProps> = ({
           ctx.lineTo(endScreen.x, endScreen.y);
           ctx.stroke();
 
-          // Anchor point marker (prominent halo when selected)
-          if (isSelected) {
+          // Pinpoint drafting anchor directly on the exact wick tip (never hides the black candle wick)
+          if (isSelected || isHoveredRay) {
             ctx.save();
             ctx.strokeStyle = angle.color;
-            ctx.globalAlpha = 0.45;
-            ctx.lineWidth = 2;
+            ctx.globalAlpha = isSelected ? 0.65 : 0.45;
+            ctx.lineWidth = isSelected ? 1.8 : 1.4;
             ctx.beginPath();
-            ctx.arc(startScreen.x, startScreen.y, 9, 0, Math.PI * 2);
+            ctx.arc(startScreen.x, startScreen.y, isSelected ? 8.5 : 6.5, 0, Math.PI * 2);
             ctx.stroke();
             ctx.restore();
           }
-          ctx.fillStyle = "#FFFFFF";
-          ctx.strokeStyle = angle.color;
-          ctx.lineWidth = isSelected ? 2.6 : 2;
+          ctx.fillStyle = angle.color;
           ctx.beginPath();
-          ctx.arc(startScreen.x, startScreen.y, isSelected ? 5.5 : isHoveredRay ? 4.8 : 4, 0, Math.PI * 2);
+          ctx.arc(startScreen.x, startScreen.y, isSelected ? 3 : 2.2, 0, Math.PI * 2);
           ctx.fill();
-          ctx.stroke();
 
           // Baseline termination marker when Sell Trend hits ₹0 cleanly
           if (endpoint.hitsZeroBaseline) {
@@ -1823,13 +1830,23 @@ export const GannCanvas: React.FC<GannCanvasProps> = ({
       prevDirtyRectsRef.current = null;
     }
 
-    // 1. Erase previous microscopic dirty rectangles (if any) or full clear during/after Angle or Line Draw Mode
+    // 1. Erase previous microscopic dirty rectangles (if any) or full clear during/after Angle, Line, or Seed Pick Mode
     const isLineDrawActive = activeLineTool !== "NONE";
+    const isSeedPickActive = Boolean(activeTieredSeedPick);
     const exitedAngleDrawMode = prevAngleDrawModeRef.current && !isAngleDrawMode;
     const exitedLineDrawMode = prevLineDrawModeRef.current && !isLineDrawActive;
+    const exitedSeedPickMode = prevTieredSeedPickRef.current && !isSeedPickActive;
     prevAngleDrawModeRef.current = isAngleDrawMode;
     prevLineDrawModeRef.current = isLineDrawActive;
-    if (isAngleDrawMode || exitedAngleDrawMode || isLineDrawActive || exitedLineDrawMode) {
+    prevTieredSeedPickRef.current = isSeedPickActive;
+    if (
+      isAngleDrawMode ||
+      exitedAngleDrawMode ||
+      isLineDrawActive ||
+      exitedLineDrawMode ||
+      isSeedPickActive ||
+      exitedSeedPickMode
+    ) {
       ctx.clearRect(0, 0, width, height);
       prevDirtyRectsRef.current = null;
     } else if (prevDirtyRectsRef.current && prevDirtyRectsRef.current.length > 0) {
@@ -1974,6 +1991,63 @@ export const GannCanvas: React.FC<GannCanvasProps> = ({
       ctx.textAlign = "left";
       ctx.textBaseline = "middle";
       ctx.fillText(previewText, bX + 6, bY + bH / 2);
+      ctx.restore();
+      return;
+    }
+
+    // 1b2. Live Magnetic Attachment Preview when picking a 3-Tier Seed (Historic / Intermediate / Intraday)
+    if (isHovered && activeTieredSeedPick && tieredSeedPreviewRef.current) {
+      const sp = tieredSeedPreviewRef.current;
+      const seedColor = getFixedSeedColor(sp.polarity);
+      const sx = Math.round(sp.screenX) + 0.5;
+      const sy = Math.round(sp.screenY) + 0.5;
+
+      ctx.save();
+      // Hollow target ring + crisp 2.2px pinpoint right on the exact wick tip
+      ctx.strokeStyle = seedColor;
+      ctx.lineWidth = 1.8;
+      ctx.setLineDash([]);
+      ctx.beginPath();
+      ctx.arc(sx, sy, 6.5, 0, Math.PI * 2);
+      ctx.stroke();
+
+      ctx.setLineDash([3, 2]);
+      ctx.lineWidth = 1.1;
+      ctx.beginPath();
+      ctx.arc(sx, sy, 11, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.setLineDash([]);
+
+      ctx.fillStyle = seedColor;
+      ctx.beginPath();
+      ctx.arc(sx, sy, 2.2, 0, Math.PI * 2);
+      ctx.fill();
+
+      const dtText = sp.date ? formatSeedDateLabel(sp.date) : "Free";
+      const snapIcon = sp.isCandleSnap ? "🧲" : "✦";
+      const badgeText = `${snapIcon} ${sp.polarity} · ${dtText} · ₹${sp.price.toLocaleString("en-IN", { maximumFractionDigits: 2 })}`;
+      ctx.font = "bold 9.5px 'Courier New', Courier, monospace";
+      const txtW = ctx.measureText(badgeText).width;
+      const bW = txtW + 12;
+      const bH = 18;
+      let bX = sx + 14;
+      let bY = sp.polarity === "HIGH" ? sy - 24 : sy + 10;
+      if (bX + bW > width - 95) bX = sx - bW - 14;
+      if (bY < 38) bY = sy + 14;
+
+      ctx.fillStyle = "rgba(247, 246, 240, 0.96)";
+      ctx.strokeStyle = seedColor;
+      ctx.lineWidth = 1.3;
+      ctx.beginPath();
+      if (ctx.roundRect) ctx.roundRect(bX, bY, bW, bH, 4);
+      else ctx.rect(bX, bY, bW, bH);
+      ctx.fill();
+      ctx.stroke();
+
+      ctx.fillStyle = seedColor;
+      ctx.textAlign = "left";
+      ctx.textBaseline = "middle";
+      ctx.fillText(badgeText, bX + 6, bY + bH / 2);
       ctx.restore();
       return;
     }
@@ -2282,6 +2356,7 @@ export const GannCanvas: React.FC<GannCanvasProps> = ({
     showRightAxis,
     isAngleDrawMode,
     activeLineTool,
+    activeTieredSeedPick,
     selectedAngleKey,
     selectedAngleTrend,
     candles,
@@ -2561,6 +2636,7 @@ export const GannCanvas: React.FC<GannCanvasProps> = ({
             closeAllToolbarPanels();
             setActiveCustomSeedPick(null);
             setActiveTieredSeedPick(null);
+            tieredSeedPreviewRef.current = null;
             setSeedPlacementBanner(null);
             setCustomDatePickMode(false);
             setAngleDrawMode(false);
@@ -2815,6 +2891,7 @@ export const GannCanvas: React.FC<GannCanvasProps> = ({
       });
 
       setActiveTieredSeedPick(null);
+      tieredSeedPreviewRef.current = null;
       setSeedPlacementBanner({
         seedId: created.id,
         tier: created.tier,
@@ -3015,6 +3092,11 @@ export const GannCanvas: React.FC<GannCanvasProps> = ({
     const screenX = e.clientX - rect.left;
     const screenY = e.clientY - rect.top;
 
+    // Guarantee hover state is active even when moving directly from a floating panel onto the canvas
+    if (!useGridState.getState().isHovered) {
+      setHovered(true);
+    }
+
     updateCursor(screenX, screenY);
 
     // Live Drag-to-Adjust / Extend an existing Independent Line Drawing (Horizontal, Vertical, or Trendline)
@@ -3154,6 +3236,34 @@ export const GannCanvas: React.FC<GannCanvasProps> = ({
       });
     } else if (anglePreviewRef.current !== null) {
       anglePreviewRef.current = null;
+    }
+
+    // Live Magnetic Wick-Tip Preview when 3-Tier Seed Pick Mode is active
+    if (activeTieredSeedPick) {
+      const worldX = (screenX - pan.x) / zoom;
+      const worldY = (pan.y - screenY) / zoom;
+      const clickedPrice = Math.max(0, worldToPrice(worldY));
+      const clickedCol = Math.max(0, Math.round(worldX / baseUnit));
+      const resolved = resolveMagneticSeedPick({
+        candles,
+        clickedCol,
+        clickedPrice,
+        tier: activeTieredSeedPick.tier,
+        polarity: activeTieredSeedPick.polarity,
+        currentTimeframe: timePerUnit || "1D",
+      });
+      const pt = worldToScreen(resolved.gridCol * baseUnit, priceToWorldY(resolved.price));
+      tieredSeedPreviewRef.current = {
+        screenX: pt.x,
+        screenY: pt.y,
+        date: resolved.date,
+        price: resolved.price,
+        isCandleSnap: Boolean(resolved.nearCandle),
+        polarity: activeTieredSeedPick.polarity,
+        tier: activeTieredSeedPick.tier,
+      };
+    } else if (tieredSeedPreviewRef.current !== null) {
+      tieredSeedPreviewRef.current = null;
     }
 
     // On-Graph Hover Hit-Testing for Drawn Custom Gann Angles (when not drawing, picking seed, or dragging)
@@ -3335,6 +3445,7 @@ export const GannCanvas: React.FC<GannCanvasProps> = ({
     setHoveredLineId(null);
     setLineHoverCursor(null);
     setAngleHoverTooltip(null);
+    tieredSeedPreviewRef.current = null;
     if (animFrameCrosshairRef.current) cancelAnimationFrame(animFrameCrosshairRef.current);
     animFrameCrosshairRef.current = requestAnimationFrame(renderCrosshair);
   };
