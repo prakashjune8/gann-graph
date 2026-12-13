@@ -63,6 +63,9 @@ export function renderTieredSeedsOnCanvas(params: RenderTieredSeedsParams): void
   ctx.rect(q1ClipLeft, topRulerClip, q1ClipW, q1ClipH);
   ctx.clip();
 
+  // Track vertical stacking slots per (displayCol, polarity) so same-bar seeds never overlap
+  const pillSlotCount = new Map<string, number>();
+
   for (const seed of seeds) {
     if (!isSeedVisibleOnTimeframe(seed, currentTimeframe)) continue;
 
@@ -73,6 +76,11 @@ export function renderTieredSeedsOnCanvas(params: RenderTieredSeedsParams): void
     if (sx < q1ClipLeft - 8 || sx > mainRight + 8 || sy < topRulerClip - 8 || sy > q1ClipBottom + 8) {
       continue;
     }
+
+    const slotKey = `${displayCol}:${seed.polarity}`;
+    const slotIndex = pillSlotCount.get(slotKey) ?? 0;
+    pillSlotCount.set(slotKey, slotIndex + 1);
+    const stackOffsetPx = slotIndex * 17;
 
     const color = seed.color;
     const isHigh = seed.polarity === "HIGH";
@@ -113,9 +121,9 @@ export function renderTieredSeedsOnCanvas(params: RenderTieredSeedsParams): void
     if (bx < q1ClipLeft + 4) bx = q1ClipLeft + 4;
     if (bx + tw > mainRight - 4) bx = Math.max(q1ClipLeft + 4, mainRight - tw - 4);
 
-    let by = isHigh ? sy - 27 : sy + 12;
-    if (by < topRulerClip + 4) by = sy + 12;
-    if (by + th > q1ClipBottom - 6) by = Math.max(topRulerClip + 4, sy - 27);
+    let by = isHigh ? sy - 27 - stackOffsetPx : sy + 12 + stackOffsetPx;
+    if (by < topRulerClip + 4) by = Math.min(q1ClipBottom - th - 6, sy + 12 + stackOffsetPx);
+    if (by + th > q1ClipBottom - 6) by = Math.max(topRulerClip + 4, sy - 27 - stackOffsetPx);
 
     ctx.fillStyle = "rgba(250, 249, 245, 0.95)";
     ctx.strokeStyle = color;

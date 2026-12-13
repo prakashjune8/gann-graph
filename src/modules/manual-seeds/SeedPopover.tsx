@@ -15,9 +15,10 @@ import {
   getDefaultSeedSymbol,
   isHTFTimeframe,
   isSeedVisibleOnTimeframe,
-  loadCrossSectorHistoricReferences,
   normalizeTimeframeKey,
 } from "./SeedEngine";
+import { SeedDiskBridge } from "./SeedDiskBridge";
+import { inspectSeedOnTargetTimeframe } from "./SeedInspectHelper";
 
 export interface SeedPopoverProps {
   onClose: () => void;
@@ -73,7 +74,7 @@ export const SeedPopover: React.FC<SeedPopoverProps> = ({
     [tieredSeeds]
   );
   const crossSectorRefs = useMemo(
-    () => (showCrossSector ? loadCrossSectorHistoricReferences(activeSymbol) : []),
+    () => (showCrossSector ? SeedDiskBridge.getCrossSectorHistoricReferences(activeSymbol) : []),
     [showCrossSector, activeSymbol, tieredSeeds]
   );
 
@@ -90,7 +91,7 @@ export const SeedPopover: React.FC<SeedPopoverProps> = ({
     } else if (tier === "INTERMEDIATE" && normTf !== "1W") {
       DataDisplayCoordinator.setTimeframe("1W");
     } else if (tier === "INTRADAY" && isHTFTimeframe(normTf)) {
-      DataDisplayCoordinator.setTimeframe("15m");
+      DataDisplayCoordinator.setTimeframe("60m");
     }
     setActiveTieredSeedPick({
       tier,
@@ -103,11 +104,7 @@ export const SeedPopover: React.FC<SeedPopoverProps> = ({
   };
 
   const inspectSeed = (seed: TieredSeed) => {
-    if (seed.resolvedTimeframe === "1D") {
-      DataDisplayCoordinator.drillDownTo1D(seed.date, seed.price, "NONE");
-    } else {
-      DataDisplayCoordinator.setTimeframe("1m");
-    }
+    inspectSeedOnTargetTimeframe(seed.date, seed.price, seed.resolvedTimeframe);
     onClose();
   };
 
@@ -301,7 +298,7 @@ export const SeedPopover: React.FC<SeedPopoverProps> = ({
               }
             >
               {getDefaultSeedSymbol(activeTab, "HIGH")} Pick HIGH{" "}
-              {activeTab === "HISTORIC" ? "(1M)" : activeTab === "INTERMEDIATE" ? "(1W)" : `(${isHTFTimeframe(normTf) ? "15m" : normTf})`}
+              {activeTab === "HISTORIC" ? "(1M)" : activeTab === "INTERMEDIATE" ? "(1W)" : `(${isHTFTimeframe(normTf) ? "1H" : normTf})`}
             </button>
             <button
               onClick={() => armChartPick(activeTab, "LOW")}
@@ -325,7 +322,7 @@ export const SeedPopover: React.FC<SeedPopoverProps> = ({
               }
             >
               {getDefaultSeedSymbol(activeTab, "LOW")} Pick LOW{" "}
-              {activeTab === "HISTORIC" ? "(1M)" : activeTab === "INTERMEDIATE" ? "(1W)" : `(${isHTFTimeframe(normTf) ? "15m" : normTf})`}
+              {activeTab === "HISTORIC" ? "(1M)" : activeTab === "INTERMEDIATE" ? "(1W)" : `(${isHTFTimeframe(normTf) ? "1H" : normTf})`}
             </button>
           </div>
           <div style={{ fontSize: "8.5px", color: "#546E7A", lineHeight: 1.35 }}>

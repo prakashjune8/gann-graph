@@ -10,8 +10,8 @@ import { Master360CircleConfig } from "../modules/master-360-circle";
 import { IndependentLineDrawing } from "../modules/line-tools";
 import {
   TieredSeed,
+  SeedDiskBridge,
   sanitizeTieredSeedsList,
-  saveHistoricCrossSectorSeeds,
 } from "../modules/manual-seeds";
 
 const STORAGE_KEY = "gann_script_workspaces_v1";
@@ -94,7 +94,7 @@ export function saveScriptWorkspace(symbol: string, snap: ScriptWorkspaceSnapsho
 
   const all = readAllWorkspaces();
   const cleanTiered = sanitizeTieredSeedsList(snap.tieredSeeds);
-  saveHistoricCrossSectorSeeds(key, cleanTiered);
+  SeedDiskBridge.saveSeedsForSymbol(key, cleanTiered);
   const sanitizedSnap: ScriptWorkspaceSnapshot = {
     ...snap,
     symbol: key,
@@ -119,14 +119,56 @@ export function loadScriptWorkspace(symbol: string): ScriptWorkspaceSnapshot | n
 
   const all = readAllWorkspaces();
   const snap = all[key];
-  if (!snap) return null;
-  const cleanTiered = sanitizeTieredSeedsList(snap.tieredSeeds);
+  const diskSeeds = SeedDiskBridge.getSeedsForSymbol(key);
+  if (!snap && diskSeeds.length === 0) return null;
+
+  const cleanTiered =
+    diskSeeds.length > 0 ? diskSeeds : sanitizeTieredSeedsList(snap?.tieredSeeds);
   const sanitized: ScriptWorkspaceSnapshot = {
-    ...snap,
+    ...(snap || {
+      symbol: key,
+      savedAt: Date.now(),
+      timeframe: "1D",
+      lowestSeed: null,
+      highestSeed: null,
+      customSeeds: [],
+      customAngles: [],
+      customPinnedDates: [],
+      lineDrawings: [],
+      transparentOverlay: {
+        enabled: false,
+        mode: "GENERAL",
+        generalType: "SQ90",
+        permanentSize: 12,
+        opacity: 0.35,
+        priceMultiplier: 1,
+        timeRepeat: 1,
+        priceRepeat: 1,
+        showSixteenths: false,
+        circleSqrtLevels: true,
+        anchorMode: "AUTO_SEED",
+      },
+      importantDateToggles: {
+        SHORT_TERM: false,
+        SEASONAL: false,
+        INTERMEDIATE_SEASONAL: false,
+        ANNIVERSARY: false,
+        LONG_DURATION: false,
+        CUSTOM_PINNED: false,
+      },
+      shortTermRanges: { D7_14: false, D21_28: false, D28_34: false },
+      showPatterns: false,
+      showVolumeBars: false,
+      showGannRay: false,
+      pricePerUnit: 25,
+      autoFitY: true,
+      customScaleLocked: false,
+      scaleLockMode: "AUTO_FIT",
+    }),
     tieredSeeds: cleanTiered,
-    lowestSeed: snap.lowestSeed || null,
-    highestSeed: snap.highestSeed || null,
-    customSeeds: snap.customSeeds || [],
+    lowestSeed: snap?.lowestSeed || null,
+    highestSeed: snap?.highestSeed || null,
+    customSeeds: snap?.customSeeds || [],
   };
   if (!hasMeaningfulScriptWork(sanitized)) return null;
   return sanitized;

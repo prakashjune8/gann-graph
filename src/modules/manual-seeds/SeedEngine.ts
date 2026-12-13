@@ -356,10 +356,99 @@ export function resolveSeedDisplayCol(
   return Math.max(0, seed.gridCol);
 }
 
+export function parseIntradayBarMinutes(tf: string): number {
+  const norm = normalizeTimeframeKey(tf);
+  if (norm === "1H") return 60;
+  const m = norm.match(/^(\d+)\s*m$/i);
+  if (m) return Math.max(1, parseInt(m[1], 10));
+  const h = norm.match(/^(\d+)\s*h$/i);
+  if (h) return Math.max(1, parseInt(h[1], 10) * 60);
+  return 15;
+}
+
+function formatLocalTimestamp(ms: number): string {
+  const d = new Date(ms);
+  const pad = (n: number) => String(n).padStart(2, "0");
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}:00`;
+}
+
+/**
+ * True 1m Magnetic Drilldown for Intraday Seeds:
+ * Queries underlying 1m vault candles within the clicked aggregated bar's time window
+ * (60m, 15m, 8m, 5m, 4m, 2m, or custom) to lock the exact 1-minute turning high/low.
+ */
+export async function resolveExact1mTurningBarAsync(params: {
+  symbol: string;
+  clickedTimestamp: string;
+  sourceTimeframe: string;
+  polarity: SeedPolarity;
+  fallbackDate: string;
+  fallbackPrice: number;
+}): Promise<{ date: string; price: number; refined: boolean }> {
+  const normTf = normalizeTimeframeKey(params.sourceTimeframe);
+  if (normTf === "1m" || !params.clickedTimestamp) {
+    return { date: params.fallbackDate, price: Math.max(0, params.fallbackPrice), refined: false };
+  }
+  if (typeof window === "undefined" || typeof window.pywebview?.api?.query_vault_candles !== "function") {
+    return { date: params.fallbackDate, price: Math.max(0, params.fallbackPrice), refined: false };
+  }
+
+  const normalizedTs = params.clickedTimestamp.trim().replace(" ", "T");
+  const startMs = Date.parse(normalizedTs);
+  if (!Number.isFinite(startMs)) {
+    return { date: params.fallbackDate, price: Math.max(0, params.fallbackPrice), refined: false };
+  }
+
+  const barMinutes = parseIntradayBarMinutes(normTf);
+  const endMs = startMs + barMinutes * 60 * 1000;
+  const startStr = formatLocalTimestamp(startMs);
+  const endStr = formatLocalTimestamp(endMs);
+
+  try {
+    const res = await window.pywebview.api.query_vault_candles(
+      params.symbol,
+      startStr,
+      endStr,
+      Math.max(120, barMinutes + 10),
+      "1m"
+    );
+    const rows: Array<{ timestamp?: string; high?: number; low?: number }> =
+      res && res.success && Array.isArray(res.candles) ? res.candles : [];
+    if (rows.length === 0) {
+      return { date: params.fallbackDate, price: Math.max(0, params.fallbackPrice), refined: false };
+    }
+
+    const isHigh = params.polarity === "HIGH";
+    let bestTs = params.fallbackDate;
+    let bestPrice = isHigh ? -Infinity : Infinity;
+    let found = false;
+
+    for (const r of rows) {
+      const val = isHigh ? Number(r.high) : Number(r.low);
+      if (!Number.isFinite(val) || val < 0) continue;
+      if ((isHigh && val > bestPrice) || (!isHigh && val < bestPrice)) {
+        bestPrice = val;
+        bestTs = typeof r.timestamp === "string" && r.timestamp.trim() ? r.timestamp.trim() : bestTs;
+        found = true;
+      }
+    }
+
+    if (found && Number.isFinite(bestPrice)) {
+      return {
+        date: bestTs,
+        price: Math.max(0, Math.round(bestPrice * 10000) / 10000),
+        refined: true,
+      };
+    }
+  } catch {
+    // Graceful fallback if 1m bars are not in vault for this symbol/window
+  }
+  return { date: params.fallbackDate, price: Math.max(0, params.fallbackPrice), refined: false };
+}
+
 /**
  * Cross-Sector Historic Seed Reference Store (strictly excluding gold, silver, and bullion).
- * Allows referencing Historic turning dates/prices across allowed Indian market instruments
- * while keeping explicit per-instrument Active/Inactive user authority.
+ * Mirrors to localStorage (and permanent disk via SeedDiskBridge).
  */
 export function saveHistoricCrossSectorSeeds(symbol: string, seeds: readonly TieredSeed[]): void {
   if (typeof window === "undefined" || !isAllowedIndianInstrument(symbol)) return;

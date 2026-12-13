@@ -224,6 +224,52 @@ class VaultJsApi:
             print(f"[DESKTOP-APP] Failed to save menu labels to {path}: {e}", flush=True)
             return {"success": False, "path": path, "message": str(e)}
 
+    def _get_tiered_seeds_path(self):
+        vault_root = r"D:\GannMarketVault"
+        if os.path.isdir(vault_root):
+            target_dir = vault_root
+        else:
+            local_app = os.environ.get("LOCALAPPDATA") or os.path.expanduser("~")
+            target_dir = os.path.join(local_app, "GannDraftingDesk")
+            os.makedirs(target_dir, exist_ok=True)
+        return os.path.join(target_dir, "tiered_seeds.json")
+
+    def load_tiered_seeds(self):
+        path = self._get_tiered_seeds_path()
+        try:
+            if not os.path.exists(path):
+                return {"success": True, "bySymbol": {}, "crossSectorHistoric": {}, "path": path}
+            with open(path, "r", encoding="utf-8") as f:
+                data = json.load(f)
+            if isinstance(data, dict):
+                by_sym = data.get("bySymbol") if isinstance(data.get("bySymbol"), dict) else {}
+                cross = data.get("crossSectorHistoric") if isinstance(data.get("crossSectorHistoric"), dict) else {}
+                return {"success": True, "bySymbol": by_sym, "crossSectorHistoric": cross, "path": path}
+            return {"success": True, "bySymbol": {}, "crossSectorHistoric": {}, "path": path}
+        except Exception as e:
+            print(f"[DESKTOP-APP] Failed to load tiered seeds from {path}: {e}", flush=True)
+            return {"success": False, "bySymbol": {}, "crossSectorHistoric": {}, "path": path, "message": str(e)}
+
+    def save_tiered_seeds(self, payload=None):
+        path = self._get_tiered_seeds_path()
+        try:
+            if isinstance(payload, str):
+                payload = json.loads(payload)
+            if not isinstance(payload, dict):
+                payload = {}
+            by_sym = payload.get("bySymbol") if isinstance(payload.get("bySymbol"), dict) else {}
+            cross = payload.get("crossSectorHistoric") if isinstance(payload.get("crossSectorHistoric"), dict) else {}
+            out = {"bySymbol": by_sym, "crossSectorHistoric": cross}
+            os.makedirs(os.path.dirname(path), exist_ok=True)
+            tmp_path = f"{path}.tmp"
+            with open(tmp_path, "w", encoding="utf-8") as f:
+                json.dump(out, f, ensure_ascii=False, indent=2)
+            os.replace(tmp_path, path)
+            return {"success": True, "symbols": len(by_sym), "path": path}
+        except Exception as e:
+            print(f"[DESKTOP-APP] Failed to save tiered seeds to {path}: {e}", flush=True)
+            return {"success": False, "path": path, "message": str(e)}
+
 
 def perform_startup_sync():
     """

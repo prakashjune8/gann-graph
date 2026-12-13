@@ -40,6 +40,9 @@ import {
 import {
   renderTieredSeedsOnCanvas,
   resolveMagneticSeedPick,
+  resolveExact1mTurningBarAsync,
+  inspectSeedOnTargetTimeframe,
+  SeedDiskBridge,
   getDefaultSeedSymbol,
   getFixedSeedColor,
   getTierDisplayName,
@@ -163,8 +166,18 @@ export const GannCanvas: React.FC<GannCanvasProps> = ({
   const activeTieredSeedPick = useGridState((s) => s.activeTieredSeedPick);
   const seedPlacementBanner = useGridState((s) => s.seedPlacementBanner);
   const addTieredSeed = useGridState((s) => s.addTieredSeed);
+  const updateTieredSeed = useGridState((s) => s.updateTieredSeed);
   const setActiveTieredSeedPick = useGridState((s) => s.setActiveTieredSeedPick);
   const setSeedPlacementBanner = useGridState((s) => s.setSeedPlacementBanner);
+  const hydrateTieredSeedsFromDisk = useGridState((s) => s.hydrateTieredSeedsFromDisk);
+
+  // Hydrate persisted 3-tier seeds from permanent disk (D:\GannMarketVault\tiered_seeds.json) on desktop startup
+  useEffect(() => {
+    return SeedDiskBridge.onHydrated(() => {
+      const sym = DataDisplayCoordinator.getState().activeSymbol || "NIFTY 50";
+      hydrateTieredSeedsFromDisk(sym);
+    });
+  }, [hydrateTieredSeedsFromDisk]);
   const undoLastChange = useGridState((s) => s.undoLastChange);
   const redoLastChange = useGridState((s) => s.redoLastChange);
   const activeToolbarPanel = useGridState((s) => s.activeToolbarPanel);
@@ -219,7 +232,7 @@ export const GannCanvas: React.FC<GannCanvasProps> = ({
     [candles, lowestSeed, highestSeed, shortTermRanges, timePerUnit]
   );
 
-  const [hoveredSeedCandle, setHoveredSeedCandle] = useState<CandleData | null>(null);
+  const [, setHoveredSeedCandle] = useState<CandleData | null>(null);
   const [angleHoverTooltip, setAngleHoverTooltip] = useState<{ angle: CustomGannAngle; x: number; y: number } | null>(null);
   const [angleContextMenu, setAngleContextMenu] = useState<{ angle: CustomGannAngle; x: number; y: number } | null>(null);
   const anglePreviewRef = useRef<AngleAnchorPreview | null>(null);
@@ -2811,6 +2824,34 @@ export const GannCanvas: React.FC<GannCanvasProps> = ({
         inspectTimeframe: created.resolvedTimeframe,
         timestamp: Date.now(),
       });
+
+      // True 1m Magnetic Drilldown for aggregated intraday bars (60m, 15m, 8m, 5m, 4m, 2m, custom)
+      if (created.tier === "INTRADAY" && resolved.nearCandle) {
+        void resolveExact1mTurningBarAsync({
+          symbol: activeSym,
+          clickedTimestamp: resolved.nearCandle.timestamp,
+          sourceTimeframe: timePerUnit || "60m",
+          polarity: created.polarity,
+          fallbackDate: created.date,
+          fallbackPrice: created.price,
+        }).then((refined) => {
+          if (refined.refined) {
+            updateTieredSeed(created.id, {
+              date: refined.date,
+              price: refined.price,
+            });
+            setSeedPlacementBanner({
+              seedId: created.id,
+              tier: created.tier,
+              polarity: created.polarity,
+              date: refined.date,
+              price: refined.price,
+              inspectTimeframe: "1m",
+              timestamp: Date.now(),
+            });
+          }
+        });
+      }
       return;
     }
 
@@ -3371,103 +3412,6 @@ export const GannCanvas: React.FC<GannCanvasProps> = ({
         }}
       />
 
-      {/* Interactive Manual Seed HUD Banner with Live Coordinate Readout & 1M->1W->1D Drilldown */}
-      {activeSeedTool !== "NONE" && (
-        <div
-          style={{
-            position: "absolute",
-            top: "40px",
-            left: "50%",
-            transform: "translateX(-50%)",
-            backgroundColor: activeSeedTool === "PICK_LOWEST" ? "#FFF8E1" : "#E0F7FA",
-            border:
-              activeSeedTool === "PICK_LOWEST" ? "2px solid #FF8F00" : "2px solid #00ACC1",
-            borderRadius: "6px",
-            padding: "10px 18px",
-            boxShadow: "0 6px 20px rgba(0,0,0,0.25)",
-            display: "flex",
-            flexDirection: "column",
-            alignItems: "center",
-            gap: "6px",
-            zIndex: 100,
-            fontFamily: "'Courier New', Courier, monospace",
-            fontWeight: "bold",
-            fontSize: "12px",
-            color: "#1E2A24",
-            pointerEvents: "auto",
-            maxWidth: "90vw",
-          }}
-        >
-          <div style={{ display: "flex", alignItems: "center", gap: "14px", width: "100%", justifyContent: "space-between" }}>
-            <span style={{ color: activeSeedTool === "PICK_LOWEST" ? "#B78103" : "#00838F" }}>
-              {activeSeedTool === "PICK_LOWEST"
-                ? "🎯 SELECTING LOWEST SEED (BULL ANCHOR)"
-                : "🎯 SELECTING HIGHEST SEED (BEAR ANCHOR)"}
-              <span style={{ fontSize: "10px", marginLeft: "8px", color: "#555", fontWeight: "normal" }}>
-                [Active Timeframe: {timePerUnit || "1D"}]
-              </span>
-            </span>
-            <button
-              onClick={(ev) => {
-                ev.stopPropagation();
-                setActiveSeedTool("NONE");
-                setHoveredSeedCandle(null);
-              }}
-              style={{
-                backgroundColor: "#C62828",
-                color: "#FFF",
-                border: "none",
-                borderRadius: "4px",
-                padding: "3px 8px",
-                cursor: "pointer",
-                fontSize: "11px",
-                fontFamily: "'Courier New', Courier, monospace",
-                fontWeight: "bold",
-              }}
-            >
-              ✕ Cancel
-            </button>
-          </div>
-
-          {/* Live Hover Readout of Candle Under Cursor */}
-          <div
-            style={{
-              fontSize: "11px",
-              backgroundColor: "rgba(255, 255, 255, 0.90)",
-              padding: "5px 10px",
-              borderRadius: "4px",
-              border: "1px dashed rgba(74, 120, 102, 0.4)",
-              width: "100%",
-              boxSizing: "border-box",
-              color: "#333",
-            }}
-          >
-            {hoveredSeedCandle ? (
-              <div style={{ display: "flex", flexDirection: "column", gap: "3px" }}>
-                <div>
-                  Candle: <strong>{hoveredSeedCandle.timestamp}</strong> | Col: <strong>{hoveredSeedCandle.gridCol}</strong> | High: <strong>₹{hoveredSeedCandle.high.toLocaleString("en-IN")}</strong> | Low: <strong>₹{hoveredSeedCandle.low.toLocaleString("en-IN")}</strong>
-                </div>
-                {(timePerUnit === "1M" || timePerUnit === "1W") ? (
-                  <div style={{ color: activeSeedTool === "PICK_LOWEST" ? "#B78103" : "#00838F", fontSize: "11px", fontWeight: "bold" }}>
-                    {activeSeedTool === "PICK_LOWEST"
-                      ? `★ Exact 1D Turning Low: ${hoveredSeedCandle.exactLowestDate || hoveredSeedCandle.timestamp} @ ₹${(hoveredSeedCandle.exactLowestPrice ?? hoveredSeedCandle.low).toFixed(2)} (Click to drill down to 1D)`
-                      : `★ Exact 1D Turning High: ${hoveredSeedCandle.exactHighestDate || hoveredSeedCandle.timestamp} @ ₹${(hoveredSeedCandle.exactHighestPrice ?? hoveredSeedCandle.high).toFixed(2)} (Click to drill down to 1D)`}
-                  </div>
-                ) : (
-                  <div style={{ color: "#2E7D32", fontSize: "10px" }}>
-                    👉 Click candle to lock seed: {activeSeedTool === "PICK_LOWEST" ? `Low ₹${hoveredSeedCandle.low.toFixed(2)}` : `High ₹${hoveredSeedCandle.high.toFixed(2)}`} @ {hoveredSeedCandle.timestamp}
-                  </div>
-                )}
-              </div>
-            ) : (
-              <span style={{ color: "#777", fontStyle: "italic" }}>
-                Hover cursor over any candle to inspect coordinates & click to set seed
-              </span>
-            )}
-          </div>
-        </div>
-      )}
-
       {/* Compact On-Graph Hover Badge for Drawn Custom Gann Angles */}
       {angleHoverTooltip && !angleContextMenu && (
         <div
@@ -3491,57 +3435,6 @@ export const GannCanvas: React.FC<GannCanvasProps> = ({
         >
           {angleHoverTooltip.angle.label} | {angleHoverTooltip.angle.anchorDate} @ ₹
           {angleHoverTooltip.angle.anchorPrice.toLocaleString("en-IN")} | Click to select
-        </div>
-      )}
-
-      {/* Floating Additional Custom Seed Pick Status Pill (1M -> 1W -> 1D) */}
-      {activeCustomSeedPick && (
-        <div
-          onMouseDown={(e) => e.stopPropagation()}
-          style={{
-            position: "fixed",
-            bottom: "94px",
-            left: "50%",
-            transform: "translateX(-50%)",
-            zIndex: 92,
-            display: "flex",
-            alignItems: "center",
-            gap: "8px",
-            padding: "5px 12px",
-            backgroundColor: "rgba(255, 247, 237, 0.96)",
-            border: "1.5px solid #C2410C",
-            borderRadius: "20px",
-            boxShadow: "0 4px 14px rgba(194, 65, 12, 0.18)",
-            fontFamily: "'Courier New', Courier, monospace",
-            fontSize: "10.5px",
-            color: "#7C2D12",
-            whiteSpace: "nowrap",
-          }}
-        >
-          <strong>📍 PICK CUSTOM SEED [{activeCustomSeedPick.label}] ({timePerUnit || "1D"}):</strong>
-          <span>
-            {(timePerUnit || "1D") === "1M"
-              ? "Click a month bar to drill 1M → 1W"
-              : (timePerUnit || "1D").toUpperCase() === "1W"
-              ? "Click a week bar to drill 1W → 1D"
-              : `Click 1D chart (${activeCustomSeedPick.snapMode.replace("_", " ")})`}
-          </span>
-          <button
-            onClick={() => setActiveCustomSeedPick(null)}
-            style={{
-              padding: "2px 8px",
-              fontSize: "9.5px",
-              fontWeight: "bold",
-              fontFamily: "'Courier New', Courier, monospace",
-              borderRadius: "4px",
-              border: "1px solid #C2410C",
-              backgroundColor: "#C2410C",
-              color: "#FFFFFF",
-              cursor: "pointer",
-            }}
-          >
-            Cancel (Esc)
-          </button>
         </div>
       )}
 
@@ -3689,15 +3582,11 @@ export const GannCanvas: React.FC<GannCanvasProps> = ({
           </span>
           <button
             onClick={() => {
-              if (seedPlacementBanner.inspectTimeframe === "1D") {
-                DataDisplayCoordinator.drillDownTo1D(
-                  seedPlacementBanner.date,
-                  seedPlacementBanner.price,
-                  "NONE"
-                );
-              } else {
-                DataDisplayCoordinator.setTimeframe("1m");
-              }
+              inspectSeedOnTargetTimeframe(
+                seedPlacementBanner.date,
+                seedPlacementBanner.price,
+                seedPlacementBanner.inspectTimeframe
+              );
               setSeedPlacementBanner(null);
             }}
             style={{

@@ -28,10 +28,15 @@ export {
   deriveLegacyAnchorsFromTieredSeeds,
   findNearestCandleByCol,
   resolveMagneticSeedPick,
+  resolveExact1mTurningBarAsync,
+  parseIntradayBarMinutes,
   resolveSeedDisplayCol,
   saveHistoricCrossSectorSeeds,
   loadCrossSectorHistoricReferences,
 } from "./SeedEngine";
+
+export { SeedDiskBridge } from "./SeedDiskBridge";
+export { inspectSeedOnTargetTimeframe } from "./SeedInspectHelper";
 
 export { renderTieredSeedsOnCanvas } from "./SeedCanvasRenderer";
 export type { RenderTieredSeedsParams } from "./SeedCanvasRenderer";

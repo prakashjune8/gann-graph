@@ -70,6 +70,17 @@ declare global {
         get_series_version?: (symbol?: string, timeframe?: string | null) => Promise<any>;
         load_menu_labels?: () => Promise<{ success: boolean; labels?: Record<string, string>; path?: string; message?: string }>;
         save_menu_labels?: (labels: Record<string, string>) => Promise<{ success: boolean; count?: number; path?: string; message?: string }>;
+        load_tiered_seeds?: () => Promise<{
+          success: boolean;
+          bySymbol?: Record<string, any[]>;
+          crossSectorHistoric?: Record<string, any[]>;
+          path?: string;
+          message?: string;
+        }>;
+        save_tiered_seeds?: (payload: {
+          bySymbol: Record<string, any[]>;
+          crossSectorHistoric: Record<string, any[]>;
+        }) => Promise<{ success: boolean; symbols?: number; path?: string; message?: string }>;
       };
     };
   }

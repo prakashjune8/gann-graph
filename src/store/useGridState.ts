@@ -47,6 +47,7 @@ import {
   TieredSeed,
   ActiveTieredSeedPick,
   SeedPlacementBanner,
+  SeedDiskBridge,
   sanitizeTieredSeed,
   sanitizeTieredSeedsList,
   deriveLegacyAnchorsFromTieredSeeds,
@@ -426,6 +427,7 @@ export interface GridState {
   clearAllTieredSeeds: () => void;
   setActiveTieredSeedPick: (pick: ActiveTieredSeedPick | null) => void;
   setSeedPlacementBanner: (banner: SeedPlacementBanner | null) => void;
+  hydrateTieredSeedsFromDisk: (symbol: string) => void;
   setPan: (pan: Point2D) => void;
   panBy: (deltaX: number, deltaY: number) => void;
   zoomAt: (screenX: number, screenY: number, zoomFactorDelta: number) => void;
@@ -1228,6 +1230,8 @@ export const useGridState = create<GridState>((set, get) => ({
     set((s) => {
       const nextSeeds = [...s.tieredSeeds, clean];
       const anchors = deriveLegacyAnchorsFromTieredSeeds(nextSeeds);
+      const sym = clean.originSymbol || (typeof localStorage !== "undefined" ? localStorage.getItem("gann_active_symbol") : null) || "NIFTY 50";
+      SeedDiskBridge.saveSeedsForSymbol(sym, nextSeeds);
       return {
         undoStack: captureUndoSnapshot(s, `Add ${clean.tier} ${clean.polarity} Seed`),
         redoStack: [],
@@ -1245,6 +1249,8 @@ export const useGridState = create<GridState>((set, get) => ({
         ts.id === id ? sanitizeTieredSeed({ ...ts, ...partial, id: ts.id }) : ts
       );
       const anchors = deriveLegacyAnchorsFromTieredSeeds(nextSeeds);
+      const sym = target.originSymbol || (typeof localStorage !== "undefined" ? localStorage.getItem("gann_active_symbol") : null) || "NIFTY 50";
+      SeedDiskBridge.saveSeedsForSymbol(sym, nextSeeds);
       return {
         undoStack: captureUndoSnapshot(s, `Edit ${target.tier} Seed`),
         redoStack: [],
@@ -1260,6 +1266,8 @@ export const useGridState = create<GridState>((set, get) => ({
         ts.id === id ? { ...ts, active: !ts.active } : ts
       );
       const anchors = deriveLegacyAnchorsFromTieredSeeds(nextSeeds);
+      const sym = target.originSymbol || (typeof localStorage !== "undefined" ? localStorage.getItem("gann_active_symbol") : null) || "NIFTY 50";
+      SeedDiskBridge.saveSeedsForSymbol(sym, nextSeeds);
       return {
         undoStack: captureUndoSnapshot(s, `${target.active ? "Deactivate" : "Activate"} Seed`),
         redoStack: [],
@@ -1270,39 +1278,48 @@ export const useGridState = create<GridState>((set, get) => ({
   setTieredSeedTimeframeVisibility: (id, timeframe, visible) =>
     set((s) => {
       const tf = normalizeTimeframeKey(timeframe);
-      return {
-        tieredSeeds: s.tieredSeeds.map((ts) =>
-          ts.id === id
-            ? {
-                ...ts,
-                showOnAllTimeframes: false,
-                visibilityByTimeframe: {
-                  ...ts.visibilityByTimeframe,
-                  [tf]: Boolean(visible),
-                },
-              }
-            : ts
-        ),
-      };
+      const nextSeeds = s.tieredSeeds.map((ts) =>
+        ts.id === id
+          ? {
+              ...ts,
+              showOnAllTimeframes: false,
+              visibilityByTimeframe: {
+                ...ts.visibilityByTimeframe,
+                [tf]: Boolean(visible),
+              },
+            }
+          : ts
+      );
+      const sym = (typeof localStorage !== "undefined" ? localStorage.getItem("gann_active_symbol") : null) || "NIFTY 50";
+      SeedDiskBridge.saveSeedsForSymbol(sym, nextSeeds);
+      return { tieredSeeds: nextSeeds };
     }),
   setTieredSeedAllTimeframes: (id, showAll) =>
-    set((s) => ({
-      tieredSeeds: s.tieredSeeds.map((ts) =>
+    set((s) => {
+      const nextSeeds = s.tieredSeeds.map((ts) =>
         ts.id === id ? { ...ts, showOnAllTimeframes: Boolean(showAll) } : ts
-      ),
-    })),
+      );
+      const sym = (typeof localStorage !== "undefined" ? localStorage.getItem("gann_active_symbol") : null) || "NIFTY 50";
+      SeedDiskBridge.saveSeedsForSymbol(sym, nextSeeds);
+      return { tieredSeeds: nextSeeds };
+    }),
   resetTieredSeedTimeframeVisibility: (id) =>
-    set((s) => ({
-      tieredSeeds: s.tieredSeeds.map((ts) =>
+    set((s) => {
+      const nextSeeds = s.tieredSeeds.map((ts) =>
         ts.id === id ? { ...ts, showOnAllTimeframes: false, visibilityByTimeframe: {} } : ts
-      ),
-    })),
+      );
+      const sym = (typeof localStorage !== "undefined" ? localStorage.getItem("gann_active_symbol") : null) || "NIFTY 50";
+      SeedDiskBridge.saveSeedsForSymbol(sym, nextSeeds);
+      return { tieredSeeds: nextSeeds };
+    }),
   removeTieredSeed: (id) =>
     set((s) => {
       const target = s.tieredSeeds.find((ts) => ts.id === id);
       if (!target) return s;
       const nextSeeds = s.tieredSeeds.filter((ts) => ts.id !== id);
       const anchors = deriveLegacyAnchorsFromTieredSeeds(nextSeeds);
+      const sym = target.originSymbol || (typeof localStorage !== "undefined" ? localStorage.getItem("gann_active_symbol") : null) || "NIFTY 50";
+      SeedDiskBridge.saveSeedsForSymbol(sym, nextSeeds);
       return {
         undoStack: captureUndoSnapshot(s, `Delete ${target.tier} Seed`),
         redoStack: [],
@@ -1316,6 +1333,8 @@ export const useGridState = create<GridState>((set, get) => ({
       if (!hasIntraday) return s;
       const nextSeeds = s.tieredSeeds.filter((ts) => ts.tier !== "INTRADAY");
       const anchors = deriveLegacyAnchorsFromTieredSeeds(nextSeeds);
+      const sym = (typeof localStorage !== "undefined" ? localStorage.getItem("gann_active_symbol") : null) || "NIFTY 50";
+      SeedDiskBridge.saveSeedsForSymbol(sym, nextSeeds);
       return {
         undoStack: captureUndoSnapshot(s, "Clear Intraday Seeds"),
         redoStack: [],
@@ -1330,6 +1349,8 @@ export const useGridState = create<GridState>((set, get) => ({
       if (s.tieredSeeds.length === 0) {
         return { activeTieredSeedPick: null, seedPlacementBanner: null };
       }
+      const sym = (typeof localStorage !== "undefined" ? localStorage.getItem("gann_active_symbol") : null) || "NIFTY 50";
+      SeedDiskBridge.saveSeedsForSymbol(sym, []);
       return {
         undoStack: captureUndoSnapshot(s, "Clear All Seeds"),
         redoStack: [],
@@ -1351,6 +1372,17 @@ export const useGridState = create<GridState>((set, get) => ({
       activeLineTool: pick ? "NONE" : s.activeLineTool,
     })),
   setSeedPlacementBanner: (banner) => set({ seedPlacementBanner: banner }),
+  hydrateTieredSeedsFromDisk: (symbol) =>
+    set((s) => {
+      if (s.tieredSeeds.length > 0) return s; // Never overwrite active session seeds
+      const diskSeeds = SeedDiskBridge.getSeedsForSymbol(symbol);
+      if (diskSeeds.length === 0) return s;
+      const anchors = deriveLegacyAnchorsFromTieredSeeds(diskSeeds);
+      return {
+        tieredSeeds: diskSeeds,
+        ...anchors,
+      };
+    }),
 
   // Legacy seed actions kept as no-op stubs (all seed mutations go through 3-Tier Manual Seeds)
   setLowestSeed: () => {},
