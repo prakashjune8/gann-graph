@@ -233,6 +233,49 @@ class VaultJsApi:
             print(f"[DESKTOP-APP] Failed to save menu labels to {path}: {e}", flush=True)
             return {"success": False, "path": path, "message": str(e)}
 
+    def _get_custom_timeframes_path(self):
+        vault_root = r"D:\GannMarketVault"
+        if os.path.isdir(vault_root):
+            target_dir = vault_root
+        else:
+            local_app = os.environ.get("LOCALAPPDATA") or os.path.expanduser("~")
+            target_dir = os.path.join(local_app, "GannDraftingDesk")
+            os.makedirs(target_dir, exist_ok=True)
+        return os.path.join(target_dir, "custom_timeframes.json")
+
+    def load_custom_timeframes(self):
+        path = self._get_custom_timeframes_path()
+        try:
+            if not os.path.exists(path):
+                return {"success": True, "customIntervals": [], "hiddenPresets": [], "path": path}
+            with open(path, "r", encoding="utf-8") as f:
+                data = json.load(f)
+            if isinstance(data, dict):
+                custom = [str(x).strip() for x in (data.get("customIntervals") or []) if isinstance(x, str) and x.strip()]
+                hidden = [str(x).strip() for x in (data.get("hiddenPresets") or []) if isinstance(x, str) and x.strip()]
+                return {"success": True, "customIntervals": custom, "hiddenPresets": hidden, "path": path}
+            return {"success": True, "customIntervals": [], "hiddenPresets": [], "path": path}
+        except Exception as e:
+            print(f"[DESKTOP-APP] Failed to load custom timeframes from {path}: {e}", flush=True)
+            return {"success": False, "customIntervals": [], "hiddenPresets": [], "path": path, "message": str(e)}
+
+    def save_custom_timeframes(self, payload=None):
+        path = self._get_custom_timeframes_path()
+        try:
+            custom = []
+            hidden = []
+            if isinstance(payload, dict):
+                custom = [str(x).strip() for x in (payload.get("customIntervals") or []) if isinstance(x, str) and x.strip()]
+                hidden = [str(x).strip() for x in (payload.get("hiddenPresets") or []) if isinstance(x, str) and x.strip()]
+            tmp_path = f"{path}.{threading.get_ident()}.tmp"
+            with open(tmp_path, "w", encoding="utf-8") as f:
+                json.dump({"customIntervals": custom, "hiddenPresets": hidden}, f, indent=2, ensure_ascii=False)
+            os.replace(tmp_path, path)
+            return {"success": True, "customCount": len(custom), "hiddenCount": len(hidden), "path": path}
+        except Exception as e:
+            print(f"[DESKTOP-APP] Failed to save custom timeframes to {path}: {e}", flush=True)
+            return {"success": False, "path": path, "message": str(e)}
+
     def _get_tiered_seeds_path(self):
         vault_root = r"D:\GannMarketVault"
         if os.path.isdir(vault_root):

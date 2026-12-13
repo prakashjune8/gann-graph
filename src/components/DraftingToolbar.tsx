@@ -5,6 +5,11 @@ import { useActiveModuleTools } from "../ModuleRegistry";
 import { GridBridge } from "../core-bridge/GridBridge";
 import { DataDisplayCoordinator } from "../modules/data-display/DataDisplayCoordinator";
 import { DisplayTimeframe } from "../modules/data-display/DisplayTypes";
+import {
+  TimeframeRegistry,
+  useIntradayIntervals,
+  formatIntervalDisplayLabel,
+} from "../modules/data-display/TimeframeRegistry";
 import { ScalingPopover } from "./ScalingPopover";
 import {
   IMPORTANT_DATE_COLORS,
@@ -119,6 +124,12 @@ export const DraftingToolbar: React.FC<DraftingToolbarProps> = ({
   const [customPermN, setCustomPermN] = useState("");
   const [customOverlayMult, setCustomOverlayMult] = useState("");
   const [customTfInput, setCustomTfInput] = useState("");
+  const [customTfError, setCustomTfError] = useState<string | null>(null);
+  const {
+    intervals: intradayIntervals,
+    hasHiddenPresets: hasHiddenIntradayPresets,
+    isCustomInterval,
+  } = useIntradayIntervals();
   type DropdownMenuKey = "NONE" | "TIMEFRAME" | "TOOLS" | "LINES" | "OVERLAYS" | "SHEETS" | "TIME_CYCLES" | "SCALING";
   const isSeedModalOpen = activeToolbarPanel === "SEEDS";
   const openMenu: DropdownMenuKey =
@@ -394,7 +405,7 @@ export const DraftingToolbar: React.FC<DraftingToolbarProps> = ({
               accentColor: "#1B5E20",
               activeBg: "#E8F5E9",
             })}
-            title={`Active Timeframe: ${getLabel(`timeframe.${coordinatorState.activeTimeframe}`, coordinatorState.activeTimeframe === "60m" ? "1H" : coordinatorState.activeTimeframe)} — Click to switch (1M, 1W, 1D, 1H, 15m, 10m, 8m, 6m, 5m, 4m, 2m, 1m, Custom) (Right-click to rename)`}
+            title={`Active Timeframe: ${getLabel(`timeframe.${coordinatorState.activeTimeframe}`, formatIntervalDisplayLabel(coordinatorState.activeTimeframe))} — Click to switch, add, or delete intervals (Right-click to rename)`}
           >
             {!barLayout.isCompactViewport && (
               <span style={{ opacity: 0.78 }}>{getLabel("frontline.TIMEFRAME", "TF")}</span>
@@ -402,7 +413,7 @@ export const DraftingToolbar: React.FC<DraftingToolbarProps> = ({
             <span>
               {getLabel(
                 `timeframe.${coordinatorState.activeTimeframe}`,
-                coordinatorState.activeTimeframe === "60m" ? "1H" : coordinatorState.activeTimeframe
+                formatIntervalDisplayLabel(coordinatorState.activeTimeframe)
               )}
             </span>
             <span style={{ fontSize: "8px", opacity: 0.75 }}>▾</span>
@@ -411,7 +422,7 @@ export const DraftingToolbar: React.FC<DraftingToolbarProps> = ({
           {openMenu === "TIMEFRAME" && (
             <div
               style={{
-                ...MenuBarUISupport.getPopoverStyle({ width: "212px" }),
+                ...MenuBarUISupport.getPopoverStyle({ width: "228px" }),
                 gap: "5px",
                 padding: "7px",
               }}
@@ -466,114 +477,213 @@ export const DraftingToolbar: React.FC<DraftingToolbarProps> = ({
                 })}
               </div>
 
-              {/* Intraday Timeframes (INTRADAY Lane — NSE 09:15 IST Aligned) */}
-              <div style={{ fontSize: "8px", fontWeight: "bold", color: "#546E7A", letterSpacing: "0.3px", marginTop: "2px" }}>
-                INTRADAY (STANDARD &amp; GANN)
-              </div>
-              <div style={{ display: "grid", gridTemplateColumns: "repeat(3, 1fr)", gap: "4px" }}>
-                {(["60m", "15m", "10m", "8m", "6m", "5m", "4m", "2m", "1m"] as DisplayTimeframe[]).map((tf) => {
-                  const isActive = coordinatorState.activeTimeframe === tf;
-                  const tfKey = `timeframe.${tf}`;
-                  const defaultText = tf === "60m" ? "1H" : tf;
-                  return (
-                    <button
-                      key={tf}
-                      onClick={() => {
-                        DataDisplayCoordinator.setTimeframe(tf);
-                        MenuBarController.closeAll();
-                      }}
-                      onContextMenu={onRenameContext(tfKey, defaultText, `Timeframe Option: ${defaultText}`)}
-                      title={`Switch to ${tf === "60m" ? "1H (60m)" : tf} (Right-click to rename)`}
-                      style={{
-                        ...buttonStyle,
-                        justifyContent: "center",
-                        width: "100%",
-                        padding: "4px 4px",
-                        fontSize: "9.5px",
-                        backgroundColor: isActive ? "#1B5E20" : "#FFFFFF",
-                        color: isActive ? "#FFFFFF" : "#1E2A24",
-                        borderColor: isActive ? "#0D3311" : "rgba(74, 120, 102, 0.30)",
-                        fontWeight: isActive ? "bold" : "normal",
-                      }}
-                    >
-                      {getLabel(tfKey, defaultText)}
-                    </button>
-                  );
-                })}
-              </div>
-
-              {/* Custom Intraday Minutes / Hours Input */}
+              {/* Intraday Timeframes (User-Editable: Add / Delete / Reset) */}
               <div
                 style={{
                   display: "flex",
                   alignItems: "center",
-                  gap: "4px",
+                  justifyContent: "space-between",
+                  marginTop: "2px",
+                }}
+              >
+                <span style={{ fontSize: "8px", fontWeight: "bold", color: "#546E7A", letterSpacing: "0.3px" }}>
+                  INTRADAY (CLICK × TO DELETE)
+                </span>
+                {hasHiddenIntradayPresets && (
+                  <button
+                    onClick={() => {
+                      TimeframeRegistry.resetDefaultPresets();
+                      setCustomTfError(null);
+                    }}
+                    style={{
+                      background: "none",
+                      border: "none",
+                      padding: "0 2px",
+                      fontSize: "8px",
+                      fontWeight: "bold",
+                      fontFamily: "'Courier New', Courier, monospace",
+                      color: "#1B5E20",
+                      cursor: "pointer",
+                      textDecoration: "underline",
+                    }}
+                    title="Restore deleted default intraday intervals"
+                  >
+                    ↺ Reset
+                  </button>
+                )}
+              </div>
+
+              {intradayIntervals.length > 0 ? (
+                <div
+                  style={{
+                    display: "grid",
+                    gridTemplateColumns: "repeat(3, 1fr)",
+                    gap: "4px",
+                    maxHeight: "152px",
+                    overflowY: "auto",
+                  }}
+                >
+                  {intradayIntervals.map((tf) => {
+                    const isActive = coordinatorState.activeTimeframe === tf;
+                    const isCustom = isCustomInterval(tf);
+                    const tfKey = `timeframe.${tf}`;
+                    const defaultText = formatIntervalDisplayLabel(tf);
+                    return (
+                      <div
+                        key={tf}
+                        style={{
+                          display: "flex",
+                          alignItems: "stretch",
+                          borderRadius: "4px",
+                          overflow: "hidden",
+                          border: isActive
+                            ? "1px solid #0D3311"
+                            : isCustom
+                            ? "1px solid rgba(15, 118, 110, 0.45)"
+                            : "1px solid rgba(74, 120, 102, 0.30)",
+                          backgroundColor: isActive ? "#1B5E20" : isCustom ? "#F0FDFA" : "#FFFFFF",
+                        }}
+                      >
+                        <button
+                          onClick={() => {
+                            DataDisplayCoordinator.setTimeframe(tf);
+                            setCustomTfError(null);
+                            MenuBarController.closeAll();
+                          }}
+                          onContextMenu={onRenameContext(tfKey, defaultText, `Timeframe Option: ${defaultText}`)}
+                          title={`Switch to ${defaultText} (${tf}) (Right-click to rename)`}
+                          style={{
+                            flex: 1,
+                            minWidth: 0,
+                            border: "none",
+                            background: "transparent",
+                            padding: "4px 2px 4px 4px",
+                            fontSize: "9.5px",
+                            fontFamily: "'Courier New', Courier, monospace",
+                            color: isActive ? "#FFFFFF" : isCustom ? "#0F766E" : "#1E2A24",
+                            fontWeight: isActive || isCustom ? "bold" : "normal",
+                            cursor: "pointer",
+                            textAlign: "center",
+                            overflow: "hidden",
+                            textOverflow: "ellipsis",
+                            whiteSpace: "nowrap",
+                          }}
+                        >
+                          {getLabel(tfKey, defaultText)}
+                        </button>
+                        <button
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            TimeframeRegistry.deleteInterval(tf);
+                            setCustomTfError(null);
+                            if (coordinatorState.activeTimeframe === tf) {
+                              DataDisplayCoordinator.setTimeframe("1D");
+                            }
+                          }}
+                          title={`Delete ${defaultText} interval`}
+                          style={{
+                            border: "none",
+                            borderLeft: isActive
+                              ? "1px solid rgba(255,255,255,0.25)"
+                              : "1px solid rgba(74, 120, 102, 0.18)",
+                            background: "transparent",
+                            padding: "0 4px",
+                            fontSize: "9px",
+                            fontWeight: "bold",
+                            color: isActive ? "rgba(255,255,255,0.85)" : "#94A3B8",
+                            cursor: "pointer",
+                            lineHeight: 1,
+                          }}
+                        >
+                          ×
+                        </button>
+                      </div>
+                    );
+                  })}
+                </div>
+              ) : (
+                <div style={{ fontSize: "8.5px", color: "#64748B", padding: "4px 2px", textAlign: "center" }}>
+                  No intraday intervals. Add one below or click ↺ Reset.
+                </div>
+              )}
+
+              {/* Add Custom Intraday Interval (Persistent) */}
+              <div
+                style={{
+                  display: "flex",
+                  flexDirection: "column",
+                  gap: "3px",
                   borderTop: "1px solid rgba(74, 120, 102, 0.22)",
                   paddingTop: "5px",
                   marginTop: "2px",
                 }}
               >
-                <input
-                  type="text"
-                  value={customTfInput}
-                  onChange={(e) => setCustomTfInput(e.target.value)}
-                  onKeyDown={(e) => {
-                    if (e.key === "Enter") {
-                      const raw = customTfInput.trim();
-                      const m = raw.match(/^(\d+)\s*(m|h)?$/i);
-                      if (m) {
-                        const val = parseInt(m[1], 10);
-                        const unit = (m[2] || "m").toLowerCase();
-                        const totalMin = unit === "h" ? val * 60 : val;
-                        if (totalMin >= 1 && totalMin < 1440) {
-                          DataDisplayCoordinator.setTimeframe(`${totalMin}m` as DisplayTimeframe);
+                <div style={{ display: "flex", alignItems: "center", gap: "4px" }}>
+                  <input
+                    type="text"
+                    value={customTfInput}
+                    onChange={(e) => {
+                      setCustomTfInput(e.target.value);
+                      if (customTfError) setCustomTfError(null);
+                    }}
+                    onKeyDown={(e) => {
+                      if (e.key === "Enter") {
+                        const res = TimeframeRegistry.addInterval(customTfInput);
+                        if (res.ok && res.timeframe) {
                           setCustomTfInput("");
-                          MenuBarController.closeAll();
+                          setCustomTfError(null);
+                          DataDisplayCoordinator.setTimeframe(res.timeframe);
+                        } else {
+                          setCustomTfError(res.error || "Invalid interval");
                         }
                       }
-                    }
-                  }}
-                  placeholder="Custom (e.g. 3m, 12m, 30m)"
-                  style={{
-                    flex: 1,
-                    minWidth: 0,
-                    padding: "3px 5px",
-                    fontSize: "9px",
-                    fontFamily: "'Courier New', Courier, monospace",
-                    border: "1px solid rgba(74, 120, 102, 0.40)",
-                    borderRadius: "3px",
-                    backgroundColor: "#FFFFFF",
-                    color: "#1E2A24",
-                  }}
-                />
-                <button
-                  onClick={() => {
-                    const raw = customTfInput.trim();
-                    const m = raw.match(/^(\d+)\s*(m|h)?$/i);
-                    if (m) {
-                      const val = parseInt(m[1], 10);
-                      const unit = (m[2] || "m").toLowerCase();
-                      const totalMin = unit === "h" ? val * 60 : val;
-                      if (totalMin >= 1 && totalMin < 1440) {
-                        DataDisplayCoordinator.setTimeframe(`${totalMin}m` as DisplayTimeframe);
+                    }}
+                    placeholder="Add e.g. 3m, 12m, 30m, 2H"
+                    style={{
+                      flex: 1,
+                      minWidth: 0,
+                      padding: "3px 5px",
+                      fontSize: "9px",
+                      fontFamily: "'Courier New', Courier, monospace",
+                      border: customTfError
+                        ? "1px solid #DC2626"
+                        : "1px solid rgba(74, 120, 102, 0.40)",
+                      borderRadius: "3px",
+                      backgroundColor: "#FFFFFF",
+                      color: "#1E2A24",
+                    }}
+                  />
+                  <button
+                    onClick={() => {
+                      const res = TimeframeRegistry.addInterval(customTfInput);
+                      if (res.ok && res.timeframe) {
                         setCustomTfInput("");
-                        MenuBarController.closeAll();
+                        setCustomTfError(null);
+                        DataDisplayCoordinator.setTimeframe(res.timeframe);
+                      } else {
+                        setCustomTfError(res.error || "Invalid interval");
                       }
-                    }
-                  }}
-                  style={{
-                    ...buttonStyle,
-                    padding: "3px 7px",
-                    fontSize: "9px",
-                    fontWeight: "bold",
-                    backgroundColor: "#1B5E20",
-                    borderColor: "#0D3311",
-                    color: "#FFFFFF",
-                  }}
-                  title="Apply custom intraday minute interval (1m to 1439m)"
-                >
-                  Set
-                </button>
+                    }}
+                    style={{
+                      ...buttonStyle,
+                      padding: "3px 7px",
+                      fontSize: "9px",
+                      fontWeight: "bold",
+                      backgroundColor: "#1B5E20",
+                      borderColor: "#0D3311",
+                      color: "#FFFFFF",
+                      whiteSpace: "nowrap",
+                    }}
+                    title="Add and save custom intraday interval (1m–1439m or 1H–23H)"
+                  >
+                    + Add
+                  </button>
+                </div>
+                {customTfError && (
+                  <div style={{ fontSize: "8px", color: "#DC2626", lineHeight: 1.25 }}>
+                    {customTfError}
+                  </div>
+                )}
               </div>
             </div>
           )}
