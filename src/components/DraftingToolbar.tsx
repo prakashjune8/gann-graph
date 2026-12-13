@@ -163,6 +163,14 @@ export const DraftingToolbar: React.FC<DraftingToolbarProps> = ({
   const [isMoreMenuOpen, setIsMoreMenuOpen] = useState(false);
   const [isRenameManagerOpen, setIsRenameManagerOpen] = useState(false);
   const [quickRenameTarget, setQuickRenameTarget] = useState<QuickRenameTarget | null>(null);
+  const [, setOverlayVersion] = useState(0);
+
+  // Re-render toolbar immediately whenever any modular overlay (3-Day Swings, Genesis Nodes, Octave Levels) toggles ON/OFF
+  useEffect(() => {
+    return GridBridge.onOverlayChange(() => {
+      setOverlayVersion((v) => v + 1);
+    });
+  }, []);
 
   const { getLabel, getDefaultLabel, hasCustomLabel, customCount: customLabelCount } = useMenuLabels();
 
@@ -1067,6 +1075,8 @@ export const DraftingToolbar: React.FC<DraftingToolbarProps> = ({
                 title="Right-click to rename"
                 style={{
                   ...buttonStyle,
+                  display: "flex",
+                  alignItems: "center",
                   width: "100%",
                   justifyContent: "space-between",
                   padding: "5px 8px",
@@ -1086,6 +1096,8 @@ export const DraftingToolbar: React.FC<DraftingToolbarProps> = ({
                 title="Right-click to rename"
                 style={{
                   ...buttonStyle,
+                  display: "flex",
+                  alignItems: "center",
                   width: "100%",
                   justifyContent: "space-between",
                   padding: "5px 8px",
@@ -1105,6 +1117,8 @@ export const DraftingToolbar: React.FC<DraftingToolbarProps> = ({
                 title="Right-click to rename"
                 style={{
                   ...buttonStyle,
+                  display: "flex",
+                  alignItems: "center",
                   width: "100%",
                   justifyContent: "space-between",
                   padding: "5px 8px",
@@ -1125,10 +1139,15 @@ export const DraftingToolbar: React.FC<DraftingToolbarProps> = ({
                 return (
                   <button
                     key={`${tool.moduleId}-${tool.id}`}
-                    onClick={() => tool.onClick(GridBridge)}
+                    onClick={() => {
+                      tool.onClick(GridBridge);
+                      setOverlayVersion((v) => v + 1);
+                    }}
                     onContextMenu={onRenameContext(ovKey, tool.label, `Overlay: ${tool.label}`)}
                     style={{
                       ...buttonStyle,
+                      display: "flex",
+                      alignItems: "center",
                       width: "100%",
                       justifyContent: "space-between",
                       padding: "5px 8px",
@@ -1159,6 +1178,7 @@ export const DraftingToolbar: React.FC<DraftingToolbarProps> = ({
                         tool.onClick(GridBridge);
                       }
                     }
+                    setOverlayVersion((v) => v + 1);
                   }}
                   title="Delete / clear all active Gann & chart overlays at once"
                   style={{
@@ -1259,6 +1279,8 @@ export const DraftingToolbar: React.FC<DraftingToolbarProps> = ({
                 onClick={toggleAxisTransparency}
                 style={{
                   ...buttonStyle,
+                  display: "flex",
+                  alignItems: "center",
                   width: "100%",
                   justifyContent: "space-between",
                   padding: "4px 8px",

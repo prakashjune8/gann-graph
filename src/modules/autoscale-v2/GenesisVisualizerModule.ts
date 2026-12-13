@@ -241,12 +241,12 @@ export const GenesisVisualizerModule: GannModule = {
       },
     },
   ],
-  initialize: (bridge: IGridBridge) => {
-    isGenesisActive = true;
+  initialize: () => {
+    isGenesisActive = false;
     if (unregisterOverlayFn) {
       unregisterOverlayFn();
+      unregisterOverlayFn = null;
     }
-    unregisterOverlayFn = registerGenesisOverlay(bridge);
   },
   destroy: () => {
     isGenesisActive = false;

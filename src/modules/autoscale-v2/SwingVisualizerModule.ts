@@ -108,12 +108,12 @@ export const SwingVisualizerModule: GannModule = {
       },
     },
   ],
-  initialize: (bridge: IGridBridge) => {
-    isVisualizerActive = true;
+  initialize: () => {
+    isVisualizerActive = false;
     if (unregisterOverlayFn) {
       unregisterOverlayFn();
+      unregisterOverlayFn = null;
     }
-    unregisterOverlayFn = registerSwingOverlay(bridge);
   },
   destroy: () => {
     isVisualizerActive = false;
