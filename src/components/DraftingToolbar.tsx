@@ -38,6 +38,63 @@ import {
 } from "../modules/menu-bar";
 import { SeedPopover } from "../modules/manual-seeds";
 
+const LineDrawingsPopoverList: React.FC<{ selectedLineId: string | null }> = ({ selectedLineId }) => {
+  const lineDrawings = useGridState((s) => s.lineDrawings);
+  if (lineDrawings.length === 0) return null;
+  return (
+    <div
+      style={{
+        maxHeight: "96px",
+        overflowY: "auto",
+        display: "flex",
+        flexDirection: "column",
+        gap: "2px",
+      }}
+    >
+      {lineDrawings.map((ln, idx) => {
+        const isSel = ln.id === selectedLineId;
+        const icon = ln.type === "HORIZONTAL" ? "─" : ln.type === "VERTICAL" ? "│" : "╱";
+        const name = ln.type === "HORIZONTAL" ? "Horizontal" : ln.type === "VERTICAL" ? "Vertical" : "Trendline";
+        return (
+          <div
+            key={ln.id}
+            style={{
+              display: "flex",
+              alignItems: "center",
+              justifyContent: "space-between",
+              padding: "2px 5px",
+              borderRadius: "3px",
+              fontSize: "8.5px",
+              backgroundColor: isSel ? "#EEF2FF" : "#FFFFFF",
+              border: `1px solid ${isSel ? ln.color : "rgba(15, 118, 110, 0.22)"}`,
+            }}
+          >
+            <span style={{ color: "#1E2A24", fontWeight: isSel ? "bold" : "normal" }}>
+              <span style={{ color: ln.color, fontWeight: "bold", marginRight: "4px" }}>{icon}</span>
+              {name} #{idx + 1}
+            </span>
+            <button
+              onClick={() => useGridState.getState().deleteLineDrawing(ln.id)}
+              title={`Delete ${name} #${idx + 1} (undoable with Ctrl+Z)`}
+              style={{
+                border: "none",
+                background: "transparent",
+                color: "#DC2626",
+                cursor: "pointer",
+                fontWeight: "bold",
+                fontSize: "9.5px",
+                padding: "0 4px",
+              }}
+            >
+              ✕
+            </button>
+          </div>
+        );
+      })}
+    </div>
+  );
+};
+
 interface DraftingToolbarProps {
   showGannRay: boolean;
   setShowGannRay: (val: boolean) => void;
@@ -113,7 +170,7 @@ export const DraftingToolbar: React.FC<DraftingToolbarProps> = ({
   const master360Circle = useGridState((s) => s.master360Circle);
   const toggleMaster360Circle = useGridState((s) => s.toggleMaster360Circle);
   const updateMaster360Circle = useGridState((s) => s.updateMaster360Circle);
-  const lineDrawings = useGridState((s) => s.lineDrawings);
+  const lineDrawingsCount = useGridState((s) => s.lineDrawings.length);
   const activeLineTool = useGridState((s) => s.activeLineTool);
   const selectedLineId = useGridState((s) => s.selectedLineId);
 
@@ -827,11 +884,12 @@ export const DraftingToolbar: React.FC<DraftingToolbarProps> = ({
         <div style={{ position: "relative" }}>
           <button
             onClick={() => {
+              setIsMoreMenuOpen(false);
               MenuBarController.toggleFrontline("LINES");
             }}
             onContextMenu={onRenameContext("frontline.LINES", "Lines", "Frontline Lines Menu")}
             style={MenuBarUISupport.getFrontlinePillStyle({
-              active: openMenu === "LINES" || lineDrawings.length > 0,
+              active: openMenu === "LINES" || lineDrawingsCount > 0,
               armed: activeLineTool !== "NONE",
               accentColor: "#0F766E",
               activeBg: "#CCFBF1",
@@ -840,9 +898,9 @@ export const DraftingToolbar: React.FC<DraftingToolbarProps> = ({
           >
             <span>╱</span>
             {!barLayout.isCompactViewport && <span>{getLabel("frontline.LINES", "Lines")}</span>}
-            {lineDrawings.length > 0 && (
+            {lineDrawingsCount > 0 && (
               <span style={MenuBarUISupport.getBadgeStyle("#0F766E", "#FFFFFF")}>
-                {lineDrawings.length}
+                {lineDrawingsCount}
               </span>
             )}
             {activeLineTool !== "NONE" ? " ●" : ""}
@@ -886,8 +944,8 @@ export const DraftingToolbar: React.FC<DraftingToolbarProps> = ({
                 <span style={{ fontSize: "8.5px", fontWeight: "normal", color: "#546E7A" }}>
                   {activeLineTool !== "NONE"
                     ? "ARMED"
-                    : lineDrawings.length > 0
-                    ? `${lineDrawings.length} drawn`
+                    : lineDrawingsCount > 0
+                    ? `${lineDrawingsCount} drawn`
                     : "OFF"}
                 </span>
               </div>
@@ -950,7 +1008,7 @@ export const DraftingToolbar: React.FC<DraftingToolbarProps> = ({
                 <span style={{ fontSize: "9px" }}>{showCrosshair ? "✓ ON" : "OFF"}</span>
               </button>
 
-              {(selectedLineId || lineDrawings.length > 0) && (
+              {(selectedLineId || lineDrawingsCount > 0) && (
                 <div
                   style={{
                     display: "flex",
@@ -960,58 +1018,7 @@ export const DraftingToolbar: React.FC<DraftingToolbarProps> = ({
                     borderTop: "1px solid rgba(15, 118, 110, 0.20)",
                   }}
                 >
-                  {lineDrawings.length > 0 && (
-                    <div
-                      style={{
-                        maxHeight: "96px",
-                        overflowY: "auto",
-                        display: "flex",
-                        flexDirection: "column",
-                        gap: "2px",
-                      }}
-                    >
-                      {lineDrawings.map((ln, idx) => {
-                        const isSel = ln.id === selectedLineId;
-                        const icon = ln.type === "HORIZONTAL" ? "─" : ln.type === "VERTICAL" ? "│" : "╱";
-                        const name = ln.type === "HORIZONTAL" ? "Horizontal" : ln.type === "VERTICAL" ? "Vertical" : "Trendline";
-                        return (
-                          <div
-                            key={ln.id}
-                            style={{
-                              display: "flex",
-                              alignItems: "center",
-                              justifyContent: "space-between",
-                              padding: "2px 5px",
-                              borderRadius: "3px",
-                              fontSize: "8.5px",
-                              backgroundColor: isSel ? "#EEF2FF" : "#FFFFFF",
-                              border: `1px solid ${isSel ? ln.color : "rgba(15, 118, 110, 0.22)"}`,
-                            }}
-                          >
-                            <span style={{ color: "#1E2A24", fontWeight: isSel ? "bold" : "normal" }}>
-                              <span style={{ color: ln.color, fontWeight: "bold", marginRight: "4px" }}>{icon}</span>
-                              {name} #{idx + 1}
-                            </span>
-                            <button
-                              onClick={() => useGridState.getState().deleteLineDrawing(ln.id)}
-                              title={`Delete ${name} #${idx + 1} (undoable with Ctrl+Z)`}
-                              style={{
-                                border: "none",
-                                background: "transparent",
-                                color: "#DC2626",
-                                cursor: "pointer",
-                                fontWeight: "bold",
-                                fontSize: "9.5px",
-                                padding: "0 4px",
-                              }}
-                            >
-                              ✕
-                            </button>
-                          </div>
-                        );
-                      })}
-                    </div>
-                  )}
+                  {lineDrawingsCount > 0 && <LineDrawingsPopoverList selectedLineId={selectedLineId} />}
                   <div style={{ display: "flex", gap: "4px" }}>
                     {selectedLineId && (
                       <button
@@ -1032,7 +1039,7 @@ export const DraftingToolbar: React.FC<DraftingToolbarProps> = ({
                         🗑 Delete Selected
                       </button>
                     )}
-                    {lineDrawings.length > 0 && (
+                    {lineDrawingsCount > 0 && (
                       <button
                         onClick={() => MenuBarController.clearAllLines()}
                         title="Delete all independent lines (undoable with Ctrl+Z)"
@@ -1047,7 +1054,7 @@ export const DraftingToolbar: React.FC<DraftingToolbarProps> = ({
                           color: "#991B1B",
                         }}
                       >
-                        Delete All ({lineDrawings.length})
+                        Delete All ({lineDrawingsCount})
                       </button>
                     )}
                   </div>

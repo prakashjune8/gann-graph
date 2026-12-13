@@ -1,0 +1,203 @@
+import { IndependentLineDrawing, sanitizeLineDrawingsList } from "./LineToolsEngine";
+import { isPermittedIndianInstrument } from "../../utils/indianInstrumentFilter";
+
+const LOCAL_LINES_BY_SYMBOL_KEY = "gann_line_drawings_by_symbol_v1";
+
+type HydrationCallback = (bySymbol: Record<string, IndependentLineDrawing[]>) => void;
+
+/**
+ * Permanent Disk + localStorage Mirror for Independent Line Drawings.
+ * - Gates all desktop disk writes until hydration completes (zero pre-hydration multi-symbol clobber).
+ * - Coalesces/serializes concurrent writes so PyWebView worker threads never race.
+ * - Persists to D:\GannMarketVault\line_drawings.json (or %LOCALAPPDATA%\GannDraftingDesk) via desktop_app.py.
+ * - Enforces strict Indian market & bullion exclusion.
+ */
+class LineDiskBridgeClass {
+  private bySymbol: Record<string, IndependentLineDrawing[]> = {};
+  private hasHydratedFromDesktop = false;
+  private isHydrating = false;
+  private dirtySymbols = new Set<string>();
+  private hydrationListeners = new Set<HydrationCallback>();
+  private writeInFlight = false;
+  private pendingWrite = false;
+  private fallbackTimers: ReturnType<typeof setTimeout>[] = [];
+  private readyHandler: (() => void) | null = null;
+
+  constructor() {
+    this.loadFromLocalStorage();
+    this.setupDesktopHydration();
+  }
+
+  private normalizeSymbol(symbol: string): string {
+    return (symbol || "").trim().toUpperCase();
+  }
+
+  private loadFromLocalStorage(): void {
+    if (typeof window === "undefined" || typeof window.localStorage === "undefined") return;
+    try {
+      const raw = window.localStorage.getItem(LOCAL_LINES_BY_SYMBOL_KEY);
+      if (!raw) return;
+      const parsed = JSON.parse(raw);
+      if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
+        for (const [sym, list] of Object.entries(parsed)) {
+          if (!isPermittedIndianInstrument(sym)) continue;
+          const clean = sanitizeLineDrawingsList(list);
+          if (clean.length > 0) {
+            this.bySymbol[this.normalizeSymbol(sym)] = clean;
+          }
+        }
+      }
+    } catch {
+      // Ignore corrupt storage
+    }
+  }
+
+  private writeLocalStorage(): void {
+    if (typeof window === "undefined" || typeof window.localStorage === "undefined") return;
+    try {
+      window.localStorage.setItem(LOCAL_LINES_BY_SYMBOL_KEY, JSON.stringify(this.bySymbol));
+    } catch {
+      // Ignore quota errors
+    }
+  }
+
+  private cleanupHydrationHooks(): void {
+    if (typeof window !== "undefined" && this.readyHandler) {
+      window.removeEventListener("pywebviewready", this.readyHandler);
+      this.readyHandler = null;
+    }
+    for (const t of this.fallbackTimers) {
+      clearTimeout(t);
+    }
+    this.fallbackTimers = [];
+  }
+
+  private flushDesktopDiskSerialized(): void {
+    if (!this.hasHydratedFromDesktop || typeof window === "undefined") return;
+    const saver = (window as any)?.pywebview?.api?.save_line_drawings;
+    if (typeof saver !== "function") return;
+
+    if (this.writeInFlight) {
+      this.pendingWrite = true;
+      return;
+    }
+
+    this.writeInFlight = true;
+    this.pendingWrite = false;
+
+    const payload = { bySymbol: { ...this.bySymbol } };
+    void saver(payload)
+      .catch(() => {
+        // Non-fatal in browser/dev mode
+      })
+      .finally(() => {
+        this.writeInFlight = false;
+        if (this.pendingWrite) {
+          this.flushDesktopDiskSerialized();
+        }
+      });
+  }
+
+  private async hydrateFromDesktopDisk(): Promise<void> {
+    if (this.hasHydratedFromDesktop || this.isHydrating || typeof window === "undefined") return;
+    const loader = (window as any)?.pywebview?.api?.load_line_drawings;
+    if (typeof loader !== "function") return;
+
+    this.isHydrating = true;
+    try {
+      const res = await loader();
+      if (res && res.success && res.bySymbol && typeof res.bySymbol === "object") {
+        const merged: Record<string, IndependentLineDrawing[]> = {};
+        for (const [sym, list] of Object.entries(res.bySymbol)) {
+          if (!isPermittedIndianInstrument(sym)) continue;
+          const clean = sanitizeLineDrawingsList(list);
+          if (clean.length > 0) {
+            merged[this.normalizeSymbol(sym)] = clean;
+          }
+        }
+        // Preserve any local mutations made before hydration settled
+        for (const dirtySym of this.dirtySymbols) {
+          if (this.bySymbol[dirtySym] && this.bySymbol[dirtySym].length > 0) {
+            merged[dirtySym] = this.bySymbol[dirtySym];
+          } else {
+            delete merged[dirtySym];
+          }
+        }
+        this.bySymbol = merged;
+        this.writeLocalStorage();
+      }
+      this.hasHydratedFromDesktop = true;
+      this.cleanupHydrationHooks();
+      if (this.dirtySymbols.size > 0) {
+        this.dirtySymbols.clear();
+        this.flushDesktopDiskSerialized();
+      }
+      for (const cb of this.hydrationListeners) {
+        try {
+          cb({ ...this.bySymbol });
+        } catch {
+          // Ignore callback errors
+        }
+      }
+    } catch {
+      // Non-fatal
+    } finally {
+      this.isHydrating = false;
+    }
+  }
+
+  private setupDesktopHydration(): void {
+    if (typeof window === "undefined") return;
+    const tryHydrate = () => {
+      void this.hydrateFromDesktopDisk();
+    };
+    if ((window as any)?.pywebview?.api?.load_line_drawings) {
+      tryHydrate();
+    } else {
+      this.readyHandler = tryHydrate;
+      window.addEventListener("pywebviewready", tryHydrate, { once: true });
+      this.fallbackTimers.push(setTimeout(tryHydrate, 400));
+      this.fallbackTimers.push(setTimeout(tryHydrate, 1500));
+    }
+  }
+
+  public hasHydrated(): boolean {
+    return this.hasHydratedFromDesktop;
+  }
+
+  public onHydrated(cb: HydrationCallback): () => void {
+    this.hydrationListeners.add(cb);
+    if (this.hasHydratedFromDesktop) {
+      cb({ ...this.bySymbol });
+    }
+    return () => {
+      this.hydrationListeners.delete(cb);
+    };
+  }
+
+  public getLinesForSymbol(symbol: string): IndependentLineDrawing[] {
+    const key = this.normalizeSymbol(symbol);
+    if (!key || !isPermittedIndianInstrument(key)) return [];
+    const list = this.bySymbol[key];
+    return list ? list.map((l) => ({ ...l })) : [];
+  }
+
+  public saveLinesForSymbol(symbol: string, lines: readonly IndependentLineDrawing[]): void {
+    const key = this.normalizeSymbol(symbol);
+    if (!key || !isPermittedIndianInstrument(key)) return;
+    const clean = sanitizeLineDrawingsList(lines);
+    if (clean.length > 0) {
+      this.bySymbol[key] = clean;
+    } else {
+      delete this.bySymbol[key];
+    }
+    this.writeLocalStorage();
+    if (!this.hasHydratedFromDesktop) {
+      this.dirtySymbols.add(key);
+    } else {
+      this.flushDesktopDiskSerialized();
+    }
+  }
+}
+
+export const LineDiskBridge = new LineDiskBridgeClass();

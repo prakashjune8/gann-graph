@@ -558,6 +558,9 @@ class DataDisplayCoordinatorEngine {
         updated.screenWidth || window.innerWidth,
         updated.screenHeight || window.innerHeight
       );
+    } else {
+      // Target vault query failed: reset cleanly so outgoing-candle-synced workspace never lingers
+      gridStore.resetWorkspaceToPureBarGraph();
     }
     return res;
   }

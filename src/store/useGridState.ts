@@ -11,6 +11,7 @@ import {
   formatAngleLabel,
   getAngleColor,
   parseRatioSpec,
+  resolveAngleDisplayCol,
 } from "../modules/custom-angles";
 import {
   XAxisTimeMode,
@@ -40,8 +41,12 @@ import {
 import {
   IndependentLineDrawing,
   ActiveLineDrawTool,
+  LineDiskBridge,
   getDefaultLineColor,
   getLineToolLabel,
+  isValidLineToolType,
+  safeNonNeg,
+  sanitizeLineDrawingsList,
 } from "../modules/line-tools";
 import {
   TieredSeed,
@@ -708,6 +713,8 @@ export const useGridState = create<GridState>((set, get) => ({
       activeLineTool: tool,
       selectedLineId: tool !== "NONE" ? null : s.selectedLineId,
       hoveredLineId: tool !== "NONE" ? null : s.hoveredLineId,
+      selectedAngleId: tool !== "NONE" ? null : s.selectedAngleId,
+      hoveredAngleId: tool !== "NONE" ? null : s.hoveredAngleId,
       // Disarm competing pick/draw tools and close dropdown shelf when arming a line tool
       isAngleDrawMode: tool !== "NONE" ? false : s.isAngleDrawMode,
       activeTieredSeedPick: tool !== "NONE" ? null : s.activeTieredSeedPick,
@@ -719,28 +726,33 @@ export const useGridState = create<GridState>((set, get) => ({
     })),
   addLineDrawing: (line) =>
     set((s) => {
+      if (!isValidLineToolType(line.type)) return s;
       const id = `line-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
-      const clampedStartCol = Math.max(0, Number.isFinite(line.startCol) ? line.startCol : 0);
-      const clampedStartPrice = Math.max(0, Number.isFinite(line.startPrice) ? line.startPrice : 0);
-      const clampedEndCol = Math.max(0, Number.isFinite(line.endCol) ? line.endCol : clampedStartCol);
-      const clampedEndPrice = Math.max(0, Number.isFinite(line.endPrice) ? line.endPrice : clampedStartPrice);
+      const clampedStartCol = safeNonNeg(line.startCol, 0);
+      const clampedStartPrice = safeNonNeg(line.startPrice, 0);
+      const clampedEndCol = safeNonNeg(line.endCol, clampedStartCol);
+      const clampedEndPrice = safeNonNeg(line.endPrice, clampedStartPrice);
+      const rawLw =
+        typeof line.lineWidth === "number" && Number.isFinite(line.lineWidth) ? line.lineWidth : 1.75;
       const nextLine: IndependentLineDrawing = {
         id,
         type: line.type,
         startCol: clampedStartCol,
-        startPrice: Math.round(clampedStartPrice * 100) / 100,
-        startDate: line.startDate,
+        startPrice: Math.round(clampedStartPrice * 10000) / 10000,
+        startDate: typeof line.startDate === "string" && line.startDate.trim() ? line.startDate.trim() : undefined,
         endCol: clampedEndCol,
-        endPrice: Math.round(clampedEndPrice * 100) / 100,
-        endDate: line.endDate,
-        color: line.color || getDefaultLineColor(line.type),
-        lineWidth: line.lineWidth || 1.75,
+        endPrice: Math.round(clampedEndPrice * 10000) / 10000,
+        endDate: typeof line.endDate === "string" && line.endDate.trim() ? line.endDate.trim() : undefined,
+        color: typeof line.color === "string" && line.color.trim() ? line.color.trim() : getDefaultLineColor(line.type),
+        lineWidth: Math.max(0.5, Math.min(8, rawLw)),
         createdAt: Date.now(),
       };
+      const nextLines = [...s.lineDrawings, nextLine];
+      LineDiskBridge.saveLinesForSymbol(s.activeSymbol, nextLines);
       return {
         undoStack: captureUndoSnapshot(s, `Draw ${getLineToolLabel(line.type)}`),
         redoStack: [],
-        lineDrawings: [...s.lineDrawings, nextLine],
+        lineDrawings: nextLines,
         selectedLineId: id,
         // Keep activeLineTool armed for continuous drawing until user switches tools, toggles off, presses Esc, or runs Undo/Redo
         activeLineTool: s.activeLineTool,
@@ -751,29 +763,25 @@ export const useGridState = create<GridState>((set, get) => ({
       lineDrawings: s.lineDrawings.map((l) => {
         if (l.id !== id) return l;
         const startCol =
-          partial.startCol !== undefined
-            ? Math.max(0, Number.isFinite(partial.startCol) ? partial.startCol : l.startCol)
-            : l.startCol;
+          partial.startCol !== undefined ? safeNonNeg(partial.startCol, l.startCol) : l.startCol;
         const startPrice =
           partial.startPrice !== undefined
-            ? Math.max(0, Math.round((Number.isFinite(partial.startPrice) ? partial.startPrice : l.startPrice) * 100) / 100)
+            ? Math.round(safeNonNeg(partial.startPrice, l.startPrice) * 10000) / 10000
             : l.startPrice;
         const endCol =
-          partial.endCol !== undefined
-            ? Math.max(0, Number.isFinite(partial.endCol) ? partial.endCol : l.endCol)
-            : l.endCol;
+          partial.endCol !== undefined ? safeNonNeg(partial.endCol, l.endCol) : l.endCol;
         const endPrice =
           partial.endPrice !== undefined
-            ? Math.max(0, Math.round((Number.isFinite(partial.endPrice) ? partial.endPrice : l.endPrice) * 100) / 100)
+            ? Math.round(safeNonNeg(partial.endPrice, l.endPrice) * 10000) / 10000
             : l.endPrice;
         return {
           ...l,
           startCol,
           startPrice,
-          startDate: partial.startDate !== undefined ? partial.startDate : l.startDate,
+          startDate: "startDate" in partial ? partial.startDate : l.startDate,
           endCol,
           endPrice,
-          endDate: partial.endDate !== undefined ? partial.endDate : l.endDate,
+          endDate: "endDate" in partial ? partial.endDate : l.endDate,
         };
       }),
     })),
@@ -785,9 +793,12 @@ export const useGridState = create<GridState>((set, get) => ({
         Math.abs(afterLine.startCol - beforeLine.startCol) > 1e-4 ||
         Math.abs(afterLine.startPrice - beforeLine.startPrice) > 1e-4 ||
         Math.abs(afterLine.endCol - beforeLine.endCol) > 1e-4 ||
-        Math.abs(afterLine.endPrice - beforeLine.endPrice) > 1e-4;
+        Math.abs(afterLine.endPrice - beforeLine.endPrice) > 1e-4 ||
+        afterLine.startDate !== beforeLine.startDate ||
+        afterLine.endDate !== beforeLine.endDate;
       if (!moved) return s;
-      // Record a single atomic Undo snapshot containing the pre-drag line state
+      // Record a single atomic Undo snapshot containing the pre-drag line state & persist to disk
+      LineDiskBridge.saveLinesForSymbol(s.activeSymbol, s.lineDrawings);
       const preDragState: GridState = {
         ...s,
         lineDrawings: s.lineDrawings.map((l) => (l.id === id ? { ...beforeLine } : l)),
@@ -801,10 +812,12 @@ export const useGridState = create<GridState>((set, get) => ({
     set((s) => {
       const target = s.lineDrawings.find((l) => l.id === id);
       if (!target) return s;
+      const nextLines = s.lineDrawings.filter((l) => l.id !== id);
+      LineDiskBridge.saveLinesForSymbol(s.activeSymbol, nextLines);
       return {
         undoStack: captureUndoSnapshot(s, `Delete ${getLineToolLabel(target.type)}`),
         redoStack: [],
-        lineDrawings: s.lineDrawings.filter((l) => l.id !== id),
+        lineDrawings: nextLines,
         selectedLineId: s.selectedLineId === id ? null : s.selectedLineId,
         hoveredLineId: s.hoveredLineId === id ? null : s.hoveredLineId,
       };
@@ -812,6 +825,7 @@ export const useGridState = create<GridState>((set, get) => ({
   clearAllLineDrawings: () =>
     set((s) => {
       if (s.lineDrawings.length === 0) return s;
+      LineDiskBridge.saveLinesForSymbol(s.activeSymbol, []);
       return {
         undoStack: captureUndoSnapshot(s, "Clear All Line Drawings"),
         redoStack: [],
@@ -847,6 +861,7 @@ export const useGridState = create<GridState>((set, get) => ({
     const redoSnap = buildDraftingSnapshot(state, prev.label);
     const nextRedo = [...state.redoStack, redoSnap];
     const restoredSeeds = prev.tieredSeeds || [];
+    const restoredLines = prev.lineDrawings || [];
     set({
       undoStack: stack.slice(0, -1),
       redoStack: nextRedo.length > 40 ? nextRedo.slice(nextRedo.length - 40) : nextRedo,
@@ -855,7 +870,7 @@ export const useGridState = create<GridState>((set, get) => ({
       customSeeds: prev.customSeeds,
       customAngles: prev.customAngles,
       customPinnedDates: prev.customPinnedDates,
-      lineDrawings: prev.lineDrawings || [],
+      lineDrawings: restoredLines,
       tieredSeeds: restoredSeeds,
       activeSeedTool: "NONE",
       activeCustomSeedPick: null,
@@ -873,6 +888,9 @@ export const useGridState = create<GridState>((set, get) => ({
     if (restoredSeeds !== state.tieredSeeds) {
       SeedDiskBridge.saveSeedsForSymbol(state.activeSymbol, restoredSeeds);
     }
+    if (restoredLines !== state.lineDrawings) {
+      LineDiskBridge.saveLinesForSymbol(state.activeSymbol, restoredLines);
+    }
     return prev.label;
   },
   redoLastChange: () => {
@@ -883,6 +901,7 @@ export const useGridState = create<GridState>((set, get) => ({
     const undoSnap = buildDraftingSnapshot(state, nextState.label);
     const nextUndo = [...state.undoStack, undoSnap];
     const restoredSeeds = nextState.tieredSeeds || [];
+    const restoredLines = nextState.lineDrawings || [];
     set({
       redoStack: stack.slice(0, -1),
       undoStack: nextUndo.length > 40 ? nextUndo.slice(nextUndo.length - 40) : nextUndo,
@@ -891,7 +910,7 @@ export const useGridState = create<GridState>((set, get) => ({
       customSeeds: nextState.customSeeds,
       customAngles: nextState.customAngles,
       customPinnedDates: nextState.customPinnedDates,
-      lineDrawings: nextState.lineDrawings || [],
+      lineDrawings: restoredLines,
       tieredSeeds: restoredSeeds,
       activeSeedTool: "NONE",
       activeCustomSeedPick: null,
@@ -908,6 +927,9 @@ export const useGridState = create<GridState>((set, get) => ({
     });
     if (restoredSeeds !== state.tieredSeeds) {
       SeedDiskBridge.saveSeedsForSymbol(state.activeSymbol, restoredSeeds);
+    }
+    if (restoredLines !== state.lineDrawings) {
+      LineDiskBridge.saveLinesForSymbol(state.activeSymbol, restoredLines);
     }
     return nextState.label;
   },
@@ -1060,6 +1082,8 @@ export const useGridState = create<GridState>((set, get) => ({
       activeSeedTool: active ? "NONE" : s.activeSeedTool,
       activeTieredSeedPick: active ? null : s.activeTieredSeedPick,
       activeLineTool: active ? "NONE" : s.activeLineTool,
+      isCustomDatePickMode: active ? false : s.isCustomDatePickMode,
+      activeCustomSeedPick: active ? null : s.activeCustomSeedPick,
       hoveredAngleId: active ? null : s.hoveredAngleId,
     })),
   setSelectedAngleKey: (ratioKey) => {
@@ -1691,21 +1715,20 @@ export const useGridState = create<GridState>((set, get) => ({
       seedPlacementBanner: null,
       customAngles: snap.customAngles || [],
       customPinnedDates: snap.customPinnedDates || [],
-      lineDrawings: (snap.lineDrawings || []).map((l) => {
+      lineDrawings: sanitizeLineDrawingsList(snap.lineDrawings).map((l) => {
+        const activeTf = snap.timeframe || get().timePerUnit || "1D";
         const resyncCol = (dateStr: string | undefined, fallbackCol: number): number => {
           if (dateStr && candles.length > 0) {
-            const prefix = dateStr.slice(0, 10);
-            const exact = candles.find((c) => c.timestamp.startsWith(prefix));
-            if (exact) return Math.max(0, exact.gridCol);
+            return safeNonNeg(resolveAngleDisplayCol(dateStr, fallbackCol, candles, activeTf));
           }
-          return Math.max(0, Number.isFinite(fallbackCol) ? fallbackCol : 0);
+          return safeNonNeg(fallbackCol, 0);
         };
         return {
           ...l,
           startCol: resyncCol(l.startDate, l.startCol),
           endCol: resyncCol(l.endDate, l.endCol),
-          startPrice: Math.max(0, Number.isFinite(l.startPrice) ? l.startPrice : 0),
-          endPrice: Math.max(0, Number.isFinite(l.endPrice) ? l.endPrice : 0),
+          startPrice: safeNonNeg(l.startPrice, 0),
+          endPrice: safeNonNeg(l.endPrice, 0),
         };
       }),
       activeLineTool: "NONE",
@@ -2207,3 +2230,26 @@ export const useGridState = create<GridState>((set, get) => ({
     };
   },
 }));
+
+// Hydrate permanent desktop disk line drawings for the active symbol once PyWebView bridge settles
+LineDiskBridge.onHydrated(() => {
+  const s = useGridState.getState();
+  if (s.lineDrawings.length > 0) return;
+  const sym = (s.activeSymbol || "NIFTY 50").trim().toUpperCase();
+  const diskLines = LineDiskBridge.getLinesForSymbol(sym);
+  if (diskLines.length === 0) return;
+  const activeTf = s.timePerUnit || "1D";
+  const candles = s.candles;
+  const hydrated = diskLines.map((l) => ({
+    ...l,
+    startCol:
+      l.startDate && candles.length > 0
+        ? safeNonNeg(resolveAngleDisplayCol(l.startDate, l.startCol, candles, activeTf))
+        : safeNonNeg(l.startCol, 0),
+    endCol:
+      l.endDate && candles.length > 0
+        ? safeNonNeg(resolveAngleDisplayCol(l.endDate, l.endCol, candles, activeTf))
+        : safeNonNeg(l.endCol, 0),
+  }));
+  useGridState.setState({ lineDrawings: hydrated });
+});

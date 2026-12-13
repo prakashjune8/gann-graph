@@ -39,7 +39,15 @@ export interface PendingLinePreview {
   hasStartPoint: boolean;
 }
 
-export function getDefaultLineColor(type: LineToolType): string {
+export function safeNonNeg(val: unknown, fallback = 0): number {
+  return typeof val === "number" && Number.isFinite(val) && val >= 0 ? val : fallback;
+}
+
+export function isValidLineToolType(val: unknown): val is LineToolType {
+  return val === "TRENDLINE" || val === "HORIZONTAL" || val === "VERTICAL";
+}
+
+export function getDefaultLineColor(type: LineToolType | string): string {
   switch (type) {
     case "TRENDLINE":
       return "#0F766E"; // Deep Architectural Teal
@@ -47,10 +55,12 @@ export function getDefaultLineColor(type: LineToolType): string {
       return "#1D4ED8"; // Blueprint Cobalt Blue
     case "VERTICAL":
       return "#B45309"; // Warm Drafting Ochre-Amber
+    default:
+      return "#0F766E";
   }
 }
 
-export function getLineToolLabel(type: LineToolType): string {
+export function getLineToolLabel(type: LineToolType | string): string {
   switch (type) {
     case "TRENDLINE":
       return "Standard Trendline";
@@ -58,7 +68,78 @@ export function getLineToolLabel(type: LineToolType): string {
       return "Horizontal Line";
     case "VERTICAL":
       return "Vertical Line";
+    default:
+      return "Line Drawing";
   }
+}
+
+/**
+ * Strictly validates and sanitizes a single raw line drawing object from localStorage,
+ * disk JSON, or runtime input so malformed data can never crash startup or corrupt canvas strokes.
+ */
+export function sanitizeLineDrawing(raw: unknown, fallbackIndex = 0): IndependentLineDrawing | null {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return null;
+  const r = raw as Record<string, unknown>;
+  if (!isValidLineToolType(r.type)) return null;
+
+  const startCol = safeNonNeg(r.startCol, NaN);
+  const startPrice = safeNonNeg(r.startPrice, NaN);
+  if (!Number.isFinite(startCol) || !Number.isFinite(startPrice)) return null;
+
+  const endCol = safeNonNeg(r.endCol, startCol);
+  const endPrice = safeNonNeg(r.endPrice, startPrice);
+  const rawLw = typeof r.lineWidth === "number" && Number.isFinite(r.lineWidth) ? r.lineWidth : 1.75;
+  const lineWidth = Math.max(0.5, Math.min(8, rawLw));
+
+  const id =
+    typeof r.id === "string" && r.id.trim().length > 0
+      ? r.id.trim()
+      : `line-${Date.now()}-${fallbackIndex}-${Math.random().toString(36).slice(2, 6)}`;
+  const color =
+    typeof r.color === "string" && r.color.trim().length > 0
+      ? r.color.trim()
+      : getDefaultLineColor(r.type);
+  const startDate =
+    typeof r.startDate === "string" && r.startDate.trim().length > 0 ? r.startDate.trim() : undefined;
+  const endDate =
+    typeof r.endDate === "string" && r.endDate.trim().length > 0 ? r.endDate.trim() : undefined;
+  const createdAt =
+    typeof r.createdAt === "number" && Number.isFinite(r.createdAt) ? r.createdAt : Date.now();
+
+  return {
+    id,
+    type: r.type,
+    startCol,
+    startPrice: Math.round(startPrice * 10000) / 10000,
+    startDate,
+    endCol,
+    endPrice: Math.round(endPrice * 10000) / 10000,
+    endDate,
+    color,
+    lineWidth,
+    createdAt,
+  };
+}
+
+/**
+ * Sanitizes an arbitrary persisted array of line drawings, deduplicating IDs and
+ * rejecting null/malformed entries cleanly without throwing.
+ */
+export function sanitizeLineDrawingsList(rawList: unknown): IndependentLineDrawing[] {
+  if (!Array.isArray(rawList)) return [];
+  const seenIds = new Set<string>();
+  const out: IndependentLineDrawing[] = [];
+  for (let i = 0; i < rawList.length; i++) {
+    const clean = sanitizeLineDrawing(rawList[i], i);
+    if (!clean) continue;
+    let id = clean.id;
+    if (seenIds.has(id)) {
+      id = `${id}-${i}`;
+    }
+    seenIds.add(id);
+    out.push(id === clean.id ? clean : { ...clean, id });
+  }
+  return out;
 }
 
 /**
@@ -134,25 +215,39 @@ export function hitTestIndependentLines(params: {
 
   const resolveCol = (dateStr: string | undefined, fallbackCol: number): number =>
     candles && candles.length > 0 && dateStr
-      ? resolveAngleDisplayCol(dateStr, fallbackCol, candles, currentTimeframe)
-      : Math.max(0, fallbackCol);
+      ? safeNonNeg(resolveAngleDisplayCol(dateStr, safeNonNeg(fallbackCol), candles, currentTimeframe))
+      : safeNonNeg(fallbackCol);
 
   const handleTolerance = Math.max(11, tolerancePx + 2);
 
-  // Pass 1: Prioritize Trendline START/END endpoint handles so extending/shortening is always easy
+  // Pass 1: Prioritize Trendline START/END endpoint handles (nearest visible endpoint within Q1 clip rect)
+  let bestHandleHit: LineHitResult | null = null;
+  let bestHandleDist = handleTolerance;
   for (let i = lines.length - 1; i >= 0; i--) {
     const line = lines[i];
     if (line.type !== "TRENDLINE") continue;
     const sCol = resolveCol(line.startDate, line.startCol);
     const eCol = resolveCol(line.endDate, line.endCol);
-    const p1 = worldToScreen(sCol * baseUnit, priceToWorldY(Math.max(0, line.startPrice)));
-    const p2 = worldToScreen(eCol * baseUnit, priceToWorldY(Math.max(0, line.endPrice)));
-    const d1 = Math.hypot(screenX - p1.x, screenY - p1.y);
-    const d2 = Math.hypot(screenX - p2.x, screenY - p2.y);
-    if (d1 <= handleTolerance || d2 <= handleTolerance) {
-      return { line, part: d1 <= d2 ? "START" : "END" };
+    const p1 = worldToScreen(sCol * baseUnit, priceToWorldY(safeNonNeg(line.startPrice)));
+    const p2 = worldToScreen(eCol * baseUnit, priceToWorldY(safeNonNeg(line.endPrice)));
+    const p1Vis = p1.x >= q1Left - 2 && p1.x <= q1Right + 2 && p1.y >= q1Top - 2 && p1.y <= q1Bottom + 2;
+    const p2Vis = p2.x >= q1Left - 2 && p2.x <= q1Right + 2 && p2.y >= q1Top - 2 && p2.y <= q1Bottom + 2;
+    if (p1Vis) {
+      const d1 = Math.hypot(screenX - p1.x, screenY - p1.y);
+      if (d1 <= bestHandleDist) {
+        bestHandleDist = d1;
+        bestHandleHit = { line, part: "START" };
+      }
+    }
+    if (p2Vis) {
+      const d2 = Math.hypot(screenX - p2.x, screenY - p2.y);
+      if (d2 <= bestHandleDist) {
+        bestHandleDist = d2;
+        bestHandleHit = { line, part: "END" };
+      }
     }
   }
+  if (bestHandleHit) return bestHandleHit;
 
   // Pass 2: Line bodies (Horizontal, Vertical, Trendline segment)
   let bestHit: LineHitResult | null = null;
@@ -228,8 +323,8 @@ export function renderIndependentLineDrawings(params: {
 
   const resolveCol = (dateStr: string | undefined, fallbackCol: number): number =>
     candles && candles.length > 0 && dateStr
-      ? resolveAngleDisplayCol(dateStr, fallbackCol, candles, currentTimeframe)
-      : Math.max(0, fallbackCol);
+      ? safeNonNeg(resolveAngleDisplayCol(dateStr, safeNonNeg(fallbackCol), candles, currentTimeframe))
+      : safeNonNeg(fallbackCol);
 
   const q1ClipRight = q1ClipLeft + q1ClipWidth;
   const q1ClipBottom = q1ClipTop + q1ClipHeight;
@@ -321,8 +416,23 @@ export function renderIndependentLineDrawings(params: {
       }
     } else {
       // Standard finite 2-point Trendline segment (no Ray, no Extended Line)
-      const p1 = worldToScreen(sCol * baseUnit, priceToWorldY(Math.max(0, line.startPrice)));
-      const p2 = worldToScreen(eCol * baseUnit, priceToWorldY(Math.max(0, line.endPrice)));
+      const p1 = worldToScreen(sCol * baseUnit, priceToWorldY(safeNonNeg(line.startPrice)));
+      const p2 = worldToScreen(eCol * baseUnit, priceToWorldY(safeNonNeg(line.endPrice)));
+
+      // Off-screen AABB frustum culling (skip completely invisible segments)
+      const segMinX = Math.min(p1.x, p2.x);
+      const segMaxX = Math.max(p1.x, p2.x);
+      const segMinY = Math.min(p1.y, p2.y);
+      const segMaxY = Math.max(p1.y, p2.y);
+      if (
+        segMaxX < q1ClipLeft - 10 ||
+        segMinX > q1ClipRight + 10 ||
+        segMaxY < q1ClipTop - 10 ||
+        segMinY > q1ClipBottom + 10
+      ) {
+        ctx.restore();
+        continue;
+      }
 
       if (isSelected) {
         ctx.strokeStyle = "rgba(15, 118, 110, 0.22)";

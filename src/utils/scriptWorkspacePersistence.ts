@@ -7,7 +7,11 @@ import {
 } from "../modules/time-cycles";
 import { TransparentOverlayConfig } from "../modules/transparent-overlay";
 import { Master360CircleConfig } from "../modules/master-360-circle";
-import { IndependentLineDrawing } from "../modules/line-tools";
+import {
+  IndependentLineDrawing,
+  LineDiskBridge,
+  sanitizeLineDrawingsList,
+} from "../modules/line-tools";
 import {
   TieredSeed,
   SeedDiskBridge,
@@ -106,7 +110,9 @@ export function saveScriptWorkspace(symbol: string, snap: ScriptWorkspaceSnapsho
 
   const all = readAllWorkspaces();
   const cleanTiered = sanitizeTieredSeedsList(snap.tieredSeeds);
+  const cleanLines = sanitizeLineDrawingsList(snap.lineDrawings);
   SeedDiskBridge.saveSeedsForSymbol(key, cleanTiered);
+  LineDiskBridge.saveLinesForSymbol(key, cleanLines);
   const isLocked =
     Boolean(snap.customScaleLocked) || snap.scaleLockMode === "CUSTOM" || snap.autoFitY === false;
   const sanitizedSnap: ScriptWorkspaceSnapshot = {
@@ -118,6 +124,7 @@ export function saveScriptWorkspace(symbol: string, snap: ScriptWorkspaceSnapsho
     customScaleLocked: isLocked,
     scaleLockMode: isLocked ? "CUSTOM" : "AUTO_FIT",
     tieredSeeds: cleanTiered,
+    lineDrawings: cleanLines,
     lowestSeed: snap.lowestSeed,
     highestSeed: snap.highestSeed,
     customSeeds: snap.customSeeds || [],
@@ -138,13 +145,19 @@ export function loadScriptWorkspace(symbol: string): ScriptWorkspaceSnapshot | n
   const all = readAllWorkspaces();
   const snap = all[key];
   const diskSeeds = SeedDiskBridge.getSeedsForSymbol(key);
-  if (!snap && diskSeeds.length === 0) return null;
+  const diskLines = LineDiskBridge.getLinesForSymbol(key);
+  if (!snap && diskSeeds.length === 0 && diskLines.length === 0) return null;
 
   const cleanTiered = SeedDiskBridge.hasHydrated()
     ? diskSeeds
     : diskSeeds.length > 0
     ? diskSeeds
     : sanitizeTieredSeedsList(snap?.tieredSeeds);
+  const cleanLines = LineDiskBridge.hasHydrated()
+    ? diskLines
+    : diskLines.length > 0
+    ? diskLines
+    : sanitizeLineDrawingsList(snap?.lineDrawings);
   const derivedAnchors = deriveLegacyAnchorsFromTieredSeeds(cleanTiered);
   const rawLockMode = (snap as { scaleLockMode?: string } | null)?.scaleLockMode;
   const isLocked =
@@ -203,6 +216,7 @@ export function loadScriptWorkspace(symbol: string): ScriptWorkspaceSnapshot | n
     customScaleLocked: migratedCustomScaleLocked,
     scaleLockMode: migratedScaleLockMode,
     tieredSeeds: cleanTiered,
+    lineDrawings: cleanLines,
     lowestSeed: derivedAnchors.lowestSeed,
     highestSeed: derivedAnchors.highestSeed,
     customSeeds: derivedAnchors.customSeeds,
@@ -219,6 +233,7 @@ export function clearScriptWorkspace(symbol: string): void {
   const key = normalizeSymbol(symbol);
   if (!key) return;
   SeedDiskBridge.saveSeedsForSymbol(key, []);
+  LineDiskBridge.saveLinesForSymbol(key, []);
   const all = readAllWorkspaces();
   if (key in all) {
     delete all[key];

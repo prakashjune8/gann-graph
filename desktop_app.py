@@ -72,6 +72,7 @@ class VaultJsApi:
     def __init__(self):
         self._window = None
         self._seeds_lock = threading.Lock()
+        self._lines_lock = threading.Lock()
 
     def set_window(self, window):
         self._window = window
@@ -275,6 +276,113 @@ class VaultJsApi:
         except Exception as e:
             print(f"[DESKTOP-APP] Failed to save custom timeframes to {path}: {e}", flush=True)
             return {"success": False, "path": path, "message": str(e)}
+
+    def _get_line_drawings_path(self):
+        vault_root = r"D:\GannMarketVault"
+        if os.path.isdir(vault_root):
+            target_dir = vault_root
+        else:
+            local_app = os.environ.get("LOCALAPPDATA") or os.path.expanduser("~")
+            target_dir = os.path.join(local_app, "GannDraftingDesk")
+            os.makedirs(target_dir, exist_ok=True)
+        return os.path.join(target_dir, "line_drawings.json")
+
+    def _sanitize_line_drawings_map(self, raw_map):
+        clean_map = {}
+        if not isinstance(raw_map, dict):
+            return clean_map
+        valid_types = {"TRENDLINE", "HORIZONTAL", "VERTICAL"}
+        for sym, items in raw_map.items():
+            if not self._is_allowed_indian_symbol(sym) or not isinstance(items, list):
+                continue
+            sym_key = sym.strip().upper()
+            clean_list = []
+            seen_ids = set()
+            for idx, item in enumerate(items):
+                if not isinstance(item, dict):
+                    continue
+                ltype = item.get("type")
+                if ltype not in valid_types:
+                    continue
+                try:
+                    sc = float(item.get("startCol", 0))
+                    sp = float(item.get("startPrice", 0))
+                    ec = float(item.get("endCol", sc))
+                    ep = float(item.get("endPrice", sp))
+                    lw = float(item.get("lineWidth", 1.75))
+                except (TypeError, ValueError):
+                    continue
+                if not (math.isfinite(sc) and math.isfinite(sp) and math.isfinite(ec) and math.isfinite(ep)):
+                    continue
+                lw = 1.75 if not math.isfinite(lw) else max(0.5, min(8.0, lw))
+                raw_id = item.get("id")
+                lid = raw_id.strip() if isinstance(raw_id, str) and raw_id.strip() else f"line-{int(time.time() * 1000)}-{idx}"
+                if lid in seen_ids:
+                    lid = f"{lid}-{idx}"
+                seen_ids.add(lid)
+                s_date = item.get("startDate")
+                e_date = item.get("endDate")
+                color = item.get("color")
+                created_at = item.get("createdAt")
+                entry = {
+                    "id": lid,
+                    "type": ltype,
+                    "startCol": max(0.0, sc),
+                    "startPrice": max(0.0, round(sp, 4)),
+                    "endCol": max(0.0, ec),
+                    "endPrice": max(0.0, round(ep, 4)),
+                    "color": color.strip() if isinstance(color, str) and color.strip() else "#0F766E",
+                    "lineWidth": lw,
+                    "createdAt": int(created_at) if isinstance(created_at, (int, float)) and math.isfinite(created_at) else int(time.time() * 1000),
+                }
+                if isinstance(s_date, str) and s_date.strip():
+                    entry["startDate"] = s_date.strip()
+                if isinstance(e_date, str) and e_date.strip():
+                    entry["endDate"] = e_date.strip()
+                clean_list.append(entry)
+            if clean_list:
+                clean_map[sym_key] = clean_list
+        return clean_map
+
+    def load_line_drawings(self):
+        path = self._get_line_drawings_path()
+        with self._lines_lock:
+            try:
+                if not os.path.exists(path):
+                    return {"success": True, "bySymbol": {}, "path": path}
+                with open(path, "r", encoding="utf-8") as f:
+                    data = json.load(f)
+                if isinstance(data, dict):
+                    by_sym = self._sanitize_line_drawings_map(data.get("bySymbol"))
+                    return {"success": True, "bySymbol": by_sym, "path": path}
+                return {"success": True, "bySymbol": {}, "path": path}
+            except json.JSONDecodeError as e:
+                quarantine = f"{path}.corrupt.{int(time.time())}"
+                try:
+                    os.replace(path, quarantine)
+                    print(f"[DESKTOP-APP] Quarantined corrupt line_drawings.json -> {quarantine}: {e}", flush=True)
+                except Exception:
+                    pass
+                return {"success": True, "bySymbol": {}, "path": path, "recovered": True}
+            except Exception as e:
+                print(f"[DESKTOP-APP] Failed to load line drawings from {path}: {e}", flush=True)
+                return {"success": False, "bySymbol": {}, "path": path, "message": str(e)}
+
+    def save_line_drawings(self, payload=None):
+        path = self._get_line_drawings_path()
+        with self._lines_lock:
+            try:
+                by_sym = {}
+                if isinstance(payload, dict):
+                    by_sym = self._sanitize_line_drawings_map(payload.get("bySymbol"))
+                tmp_path = f"{path}.{threading.get_ident()}.tmp"
+                with open(tmp_path, "w", encoding="utf-8") as f:
+                    json.dump({"bySymbol": by_sym}, f, indent=2, ensure_ascii=False, allow_nan=False)
+                os.replace(tmp_path, path)
+                return {"success": True, "symbols": len(by_sym), "path": path}
+            except Exception as e:
+                print(f"[DESKTOP-APP] Failed to save line drawings to {path}: {e}", flush=True)
+                return {"success": False, "path": path, "message": str(e)}
 
     def _get_tiered_seeds_path(self):
         vault_root = r"D:\GannMarketVault"

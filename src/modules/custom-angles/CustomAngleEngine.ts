@@ -1,4 +1,5 @@
 import { CandleData } from "../../types/gann";
+import { getTimeframeMinutes } from "../../utils/indianInstrumentFilter";
 
 export type SteepAngleKey = "8*1" | "7*1" | "6*1" | "5*1" | "4*1" | "3*1" | "2*1";
 export type BalanceAngleKey = "1*1";
@@ -149,7 +150,10 @@ export function resolveAngleDisplayCol(
   if (hit !== undefined) return hit;
 
   const isMonthly = tf === "1M" || tf === "1 Month" || tf.toUpperCase() === "MONTHLY";
+  const isWeekly = tf === "1W" || tf === "1 Week" || tf.toUpperCase() === "WEEKLY";
   const isDaily = tf === "1D" || tf === "1 Day" || tf.toUpperCase() === "DAILY";
+  const tfMinutes = getTimeframeMinutes(tf) ?? 1440;
+  const isIntraday = tfMinutes < 1440;
   const datePart = trimmed.slice(0, 10);
   const ymPart = trimmed.slice(0, 7);
 
@@ -196,14 +200,34 @@ export function resolveAngleDisplayCol(
     }
     if (bestIdx >= 0) {
       const matchedDate = (candles[bestIdx].timestamp || "").slice(0, 10);
-      // For intraday timestamps, ensure we only match within the same session/day if intraday chart
-      if (!hasTime || matchedDate === datePart || isMonthly || tf === "1W" || tf === "1 Week" || isDaily) {
+      const isFutureBeyondLast =
+        bestIdx === candles.length - 1 &&
+        Number.isFinite(msArr[bestIdx]) &&
+        targetMs > msArr[bestIdx];
+
+      if (isFutureBeyondLast) {
+        // Extrapolate cleanly into future projection space beyond the latest candle (P0-5)
+        if (isIntraday) {
+          const diffCols = (targetMs - msArr[bestIdx]) / (Math.max(1, tfMinutes) * 60_000);
+          resolved = Math.max(0, candles[bestIdx].gridCol + diffCols);
+        } else {
+          const daysPerCol = isMonthly ? 30.4375 : isWeekly ? 7 : 1.0;
+          const diffDays = (targetMs - msArr[bestIdx]) / 86400000;
+          resolved = Math.max(0, candles[bestIdx].gridCol + diffDays / daysPerCol);
+        }
+      } else if (isDaily && Number.isFinite(msArr[bestIdx]) && targetMs > msArr[bestIdx]) {
+        // Preserve 1D natural calendar weekend/holiday gap columns without snapping backward (P1-4)
+        const diffDays = (targetMs - msArr[bestIdx]) / 86400000;
+        resolved = Math.max(0, candles[bestIdx].gridCol + diffDays);
+      } else if (!hasTime || matchedDate === datePart || isMonthly || isWeekly || isDaily) {
         resolved = Math.max(0, candles[bestIdx].gridCol);
       }
     } else if (candles.length > 0 && Number.isFinite(msArr[0]) && targetMs < msArr[0]) {
-      // Only clamp to first bar when viewing HTF date-only anchors; avoid teleporting off-range intraday angles
-      const isHtfView = isMonthly || isDaily || tf === "1W" || tf === "1 Week";
-      if (isHtfView && !hasTime) {
+      if (isDaily && !hasTime) {
+        // Preserve pre-first-candle 1D column positions in Quadrant I (P1-4)
+        const diffDays = (msArr[0] - targetMs) / 86400000;
+        resolved = Math.max(0, candles[0].gridCol - diffDays);
+      } else if ((isMonthly || isWeekly) && !hasTime) {
         resolved = Math.max(0, candles[0].gridCol);
       }
     }
