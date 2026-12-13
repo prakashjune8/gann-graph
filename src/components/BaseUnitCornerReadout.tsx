@@ -86,12 +86,7 @@ export const BaseUnitCornerReadout: React.FC = () => {
   let badgeColor = "#1B5E20";
   let badgeBorder = "rgba(46, 125, 50, 0.65)";
 
-  if (scaleLockMode === "VIBRATION_LOCKED") {
-    badgeText = "⚡ SutraScale";
-    badgeBg = isTransparent ? "rgba(224, 242, 241, 0.42)" : "#E0F2F1";
-    badgeColor = "#004D40";
-    badgeBorder = "rgba(0, 121, 107, 0.65)";
-  } else if (scaleLockMode === "CUSTOM" || !autoFitY) {
+  if (scaleLockMode === "CUSTOM" || !autoFitY) {
     badgeText = "🔒 Custom";
     badgeBg = isTransparent ? "rgba(255, 248, 225, 0.48)" : "#FFF8E1";
     badgeColor = "#92400E";
@@ -322,9 +317,7 @@ export const BaseUnitCornerReadout: React.FC = () => {
             }}
             title={`Scale Mode: ${badgeText}`}
           >
-            {scaleLockMode === "VIBRATION_LOCKED"
-              ? "⚡Vib"
-              : scaleLockMode === "CUSTOM"
+            {scaleLockMode === "CUSTOM"
               ? "🔒"
               : autoFitY
               ? "✓Fit"

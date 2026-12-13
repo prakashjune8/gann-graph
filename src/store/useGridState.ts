@@ -213,7 +213,6 @@ export type ActiveToolbarPanel =
   | "SHEETS"
   | "TIME_CYCLES"
   | "SCALING"
-  | "SUTRASCALE"
   | "ANGLES";
 
 export interface GridState {
@@ -279,25 +278,12 @@ export interface GridState {
   // Auto-Fit Y Mode: automatically scales and centers visible candles vertically during horizontal navigation
   autoFitY: boolean;
 
-  // Custom Scale & Vibration Lock State
+  // Custom Scale Lock State
   customScaleLocked: boolean;
-  scaleLockMode: "AUTO_FIT" | "CUSTOM" | "VIBRATION_LOCKED";
+  scaleLockMode: "AUTO_FIT" | "CUSTOM";
   isBaseUnitCardTransparent: boolean;
   toggleBaseUnitCardTransparent: () => void;
   setBaseUnitCardTransparent: (transparent: boolean) => void;
-  vibrationRay: {
-    originCol: number;
-    originPrice: number;
-    originDate?: string;
-    scale: number;
-    type: "BULL" | "BEAR";
-    active: boolean;
-    touchCount?: number;
-    breachCount?: number;
-    score?: number;
-    touches?: { col: number; price: number; date: string }[];
-    breaches?: { col: number; price: number; date: string }[];
-  } | null;
 
   // Vault Live Sync Status Badge
   vaultSyncBadge: {
@@ -395,8 +381,6 @@ export interface GridState {
   clearAllCustomAngles: () => void;
   setVaultSyncBadge: (badge: { visible: boolean; text: string; timestamp: number }) => void;
   setCustomScale: (scale: number) => void;
-  setVibrationRay: (ray: GridState["vibrationRay"]) => void;
-  clearVibrationRay: () => void;
   toggleAutoFitY: () => void;
   setAutoFitY: (enabled: boolean) => void;
   panHorizontal: (deltaX: number) => void;
@@ -586,7 +570,6 @@ export const useGridState = create<GridState>((set, get) => ({
     }
     set({ isBaseUnitCardTransparent: transparent });
   },
-  vibrationRay: null,
 
   vaultSyncBadge: { visible: false, text: "", timestamp: 0 },
   setVaultSyncBadge: (badge) => set({ vaultSyncBadge: badge }),
@@ -1189,18 +1172,6 @@ export const useGridState = create<GridState>((set, get) => ({
       customScaleLocked: true,
       scaleLockMode: "CUSTOM",
     });
-  },
-
-  setVibrationRay: (ray) => {
-    set({
-      vibrationRay: ray,
-      customScaleLocked: true,
-      scaleLockMode: "VIBRATION_LOCKED",
-    });
-  },
-
-  clearVibrationRay: () => {
-    set({ vibrationRay: null });
   },
 
   toggleAutoFitY: () => {

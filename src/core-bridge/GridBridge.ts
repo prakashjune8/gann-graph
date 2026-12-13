@@ -98,7 +98,6 @@ export interface IGridBridge {
   addSwingPoint(point: SwingPoint): void;
   calibratePriceScale(input: CandleData[] | number, maintainCenterPrice?: number): void;
   setCustomScale(scale: number): void;
-  setVibrationRay(ray: any): void;
   fitViewportToActiveCandles(overridePanX?: number): void;
   clearAllData(): void;
   loadSampleDataset(): void;
@@ -333,10 +332,6 @@ class CoreGridBridge implements IGridBridge {
 
   setCustomScale(scale: number): void {
     useGridState.getState().setCustomScale(scale);
-  }
-
-  setVibrationRay(ray: any): void {
-    useGridState.getState().setVibrationRay(ray);
   }
 
   clearAllData(): void {

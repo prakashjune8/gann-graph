@@ -59,7 +59,7 @@ export const LINE_TOOL_MENU_ITEMS: readonly LineToolMenuItem[] = [
   },
 ];
 
-export type ToolsSubShelfId = "DRAWING_ANCHOR" | "SUTRASCALE" | "ANALYSIS";
+export type ToolsSubShelfId = "DRAWING_ANCHOR" | "ANALYSIS";
 
 export interface FrontlineShelfSpec {
   id: FrontlineShelfId;
@@ -93,7 +93,7 @@ export const FRONTLINE_SHELF_SPECS: FrontlineShelfSpec[] = [
     id: "TOOLS",
     icon: "🛠",
     label: "Tools",
-    title: "Tools Draw-Down Shelf: (a) Drawing & Anchor, (b) SutraScale, (c) Analysis Tools",
+    title: "Tools Draw-Down Shelf: (a) Drawing & Anchor, (b) Analysis Tools",
     accentColor: "#1B5E20",
     activeBg: "#E8F5E9",
   },
@@ -149,7 +149,7 @@ export const FRONTLINE_SHELF_SPECS: FrontlineShelfSpec[] = [
 
 /**
  * Tier 2 (Draw-Down Sub-Shelves under Tools):
- * (a) Drawing & Anchor Tools, (b) SutraScale, (c) Analysis Tools.
+ * (a) Drawing & Anchor Tools, (b) Analysis Tools.
  */
 export const TOOLS_SUBSHELF_SPECS: ToolsSubShelfSpec[] = [
   {
@@ -157,12 +157,6 @@ export const TOOLS_SUBSHELF_SPECS: ToolsSubShelfSpec[] = [
     icon: "✏️",
     label: "Drawing & Anchor",
     desc: "Custom Gann Angles (8*1–1*8)",
-  },
-  {
-    id: "SUTRASCALE",
-    icon: "⚡",
-    label: "SutraScale",
-    desc: "SutraScale Vibration Verifier & Scale Calibration (Indian Markets, Bullion Excluded)",
   },
   {
     id: "ANALYSIS",

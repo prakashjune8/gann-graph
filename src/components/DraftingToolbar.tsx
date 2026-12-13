@@ -5,9 +5,7 @@ import { useActiveModuleTools } from "../ModuleRegistry";
 import { GridBridge } from "../core-bridge/GridBridge";
 import { DataDisplayCoordinator } from "../modules/data-display/DataDisplayCoordinator";
 import { DisplayTimeframe } from "../modules/data-display/DisplayTypes";
-import { SutraScaleModal } from "../modules/sutrascale-vibration/SutraScaleModal";
-import { registerSutraScaleModalTrigger } from "../modules/sutrascale-vibration/SutraScaleVibrationModule";
-import { GANN_HARMONIC_CATEGORIES } from "../modules/sutrascale-vibration/SutraScaleEngine";
+import { GANN_HARMONIC_CATEGORIES } from "../utils/gannScalePresets";
 import {
   IMPORTANT_DATE_COLORS,
   ImportantDateCategory,
@@ -87,7 +85,6 @@ export const DraftingToolbar: React.FC<DraftingToolbarProps> = ({
   const vaultSyncBadge = useGridState((s) => s.vaultSyncBadge);
   const pricePerUnit = useGridState((s) => s.pricePerUnit);
   const customScaleLocked = useGridState((s) => s.customScaleLocked);
-  const scaleLockMode = useGridState((s) => s.scaleLockMode);
   const setCustomScale = useGridState((s) => s.setCustomScale);
   const fitViewportToActiveCandles = useGridState((s) => s.fitViewportToActiveCandles);
   const isBaseUnitCardTransparent = useGridState((s) => s.isBaseUnitCardTransparent);
@@ -131,7 +128,6 @@ export const DraftingToolbar: React.FC<DraftingToolbarProps> = ({
   const [customOverlayMult, setCustomOverlayMult] = useState("");
   type DropdownMenuKey = "NONE" | "TIMEFRAME" | "TOOLS" | "LINES" | "OVERLAYS" | "SHEETS" | "TIME_CYCLES" | "SCALING";
   const isSeedModalOpen = activeToolbarPanel === "SEEDS";
-  const isSutraScaleModalOpen = activeToolbarPanel === "SUTRASCALE";
   const openMenu: DropdownMenuKey =
     activeToolbarPanel === "TIMEFRAME" ||
     activeToolbarPanel === "TOOLS" ||
@@ -183,11 +179,6 @@ export const DraftingToolbar: React.FC<DraftingToolbarProps> = ({
     const resolved = typeof next === "function" ? next(isSeedModalOpen) : next;
     setIsMoreMenuOpen(false);
     MenuBarController.openPanel(resolved ? "SEEDS" : "NONE");
-  };
-  const setIsSutraScaleModalOpen = (next: boolean | ((prev: boolean) => boolean)) => {
-    const resolved = typeof next === "function" ? next(isSutraScaleModalOpen) : next;
-    setIsMoreMenuOpen(false);
-    MenuBarController.openPanel(resolved ? "SUTRASCALE" : "NONE");
   };
   const menuContainerRef = useRef<HTMLDivElement | null>(null);
   const toolbarRef = useRef<HTMLDivElement | null>(null);
@@ -253,7 +244,6 @@ export const DraftingToolbar: React.FC<DraftingToolbarProps> = ({
     "toggle-gann-octaves",
   ]);
   const HIDDEN_DUPLICATE_TOOL_IDS = new Set([
-    "trigger-sutrascale-verifier",
     "tool-toggle-timeframe",
   ]);
   const overlayModuleTools = moduleTools.filter((t) => OVERLAY_TOOL_IDS.has(t.id));
@@ -284,10 +274,6 @@ export const DraftingToolbar: React.FC<DraftingToolbarProps> = ({
     const t = setTimeout(() => hydrateTieredSeedsFromDisk(sym), 120);
     return () => clearTimeout(t);
   }, [coordinatorState.activeSymbol, setActiveSymbolInStore, hydrateTieredSeedsFromDisk]);
-
-  useEffect(() => {
-    return registerSutraScaleModalTrigger(() => setIsSutraScaleModalOpen(true));
-  }, []);
 
   const [isVaultLoading, setIsVaultLoading] = useState(false);
 
@@ -493,7 +479,7 @@ export const DraftingToolbar: React.FC<DraftingToolbarProps> = ({
               active: openMenu === "TOOLS" || isAnglePanelOpen,
               armed: isAngleDrawMode,
             })}
-            title="Tools Shelf: Gann Angles (8*1–1*8), SutraScale Verifier & Analysis Tools (Right-click to rename)"
+            title="Tools Shelf: Gann Angles (8*1–1*8) & Analysis Tools (Right-click to rename)"
           >
             🛠 {getLabel("frontline.TOOLS", "Tools")}
             {customAnglesCount > 0 ? ` (${customAnglesCount})` : ""}
@@ -555,51 +541,7 @@ export const DraftingToolbar: React.FC<DraftingToolbarProps> = ({
                 </button>
               </div>
 
-              {/* Sub-Shelf (b): SutraScale */}
-              <div
-                style={{
-                  display: "flex",
-                  flexDirection: "column",
-                  gap: "5px",
-                  borderTop: "1px solid rgba(74, 120, 102, 0.22)",
-                  paddingTop: "6px",
-                }}
-              >
-                <div
-                  onContextMenu={onRenameContext("tools.sub.SUTRASCALE", "(b) SutraScale", "Tools Sub-Shelf (b) Header")}
-                  title="Right-click to rename"
-                  style={{ fontSize: "8.5px", fontWeight: "bold", color: "#00695C", letterSpacing: "0.4px", textTransform: "uppercase" }}
-                >
-                  {getLabel("tools.sub.SUTRASCALE", "(b) SutraScale")}
-                </div>
-                <button
-                  onClick={() => MenuBarController.openPanel("SUTRASCALE")}
-                  onContextMenu={onRenameContext("tools.SUTRASCALE_VERIFIER", "SutraScale Verifier", "SutraScale Verifier Tool")}
-                  title="Right-click to rename"
-                  style={{
-                    ...buttonStyle,
-                    display: "flex",
-                    alignItems: "center",
-                    width: "100%",
-                    justifyContent: "space-between",
-                    padding: "6px 8px",
-                    backgroundColor: scaleLockMode === "VIBRATION_LOCKED" ? "#E0F2F1" : "#E8F5E9",
-                    borderColor: scaleLockMode === "VIBRATION_LOCKED" ? "#00796B" : "#2E7D32",
-                    color: scaleLockMode === "VIBRATION_LOCKED" ? "#004D40" : "#1B5E20",
-                    fontWeight: "bold",
-                  }}
-                >
-                  <span>⚡ {getLabel("tools.SUTRASCALE_VERIFIER", "SutraScale Verifier")}</span>
-                  <span style={{ fontSize: "9.5px" }}>
-                    {scaleLockMode === "VIBRATION_LOCKED" ? "LOCKED" : "Open"}
-                  </span>
-                </button>
-                <div style={{ fontSize: "8.5px", color: "#546E7A", lineHeight: 1.35, padding: "2px 2px" }}>
-                  Active Scale: <strong>₹{Number(pricePerUnit.toFixed(4))}/sq</strong> ({scaleLockMode}). Indian markets only (gold/silver/bullion excluded).
-                </div>
-              </div>
-
-              {/* Sub-Shelf (c): Analysis Tools */}
+              {/* Sub-Shelf (b): Analysis Tools */}
               <div
                 style={{
                   display: "flex",
@@ -2821,19 +2763,9 @@ export const DraftingToolbar: React.FC<DraftingToolbarProps> = ({
             }}
             onContextMenu={onRenameContext("frontline.SCALING", "Scale", "Frontline Scaling Menu")}
             style={MenuBarUISupport.getFrontlinePillStyle({
-              active: openMenu === "SCALING" || customScaleLocked || scaleLockMode === "VIBRATION_LOCKED",
-              accentColor:
-                scaleLockMode === "VIBRATION_LOCKED"
-                  ? "#00695C"
-                  : customScaleLocked
-                  ? "#B45309"
-                  : "#1B5E20",
-              activeBg:
-                scaleLockMode === "VIBRATION_LOCKED"
-                  ? "#E0F2F1"
-                  : customScaleLocked
-                  ? "#FEF3C7"
-                  : "#E8F5E9",
+              active: openMenu === "SCALING" || customScaleLocked,
+              accentColor: customScaleLocked ? "#B45309" : "#1B5E20",
+              activeBg: customScaleLocked ? "#FEF3C7" : "#E8F5E9",
             })}
             title="Scaling Menu: Custom ₹/sq Lock, Gann Harmonic Presets, Auto-Fit Y, Zoom (+/-/1:1) & Origin Reset (Right-click to rename)"
           >
@@ -2888,25 +2820,11 @@ export const DraftingToolbar: React.FC<DraftingToolbarProps> = ({
                     fontSize: "8.5px",
                     padding: "1px 5px",
                     borderRadius: "3px",
-                    backgroundColor:
-                      scaleLockMode === "VIBRATION_LOCKED"
-                        ? "#E0F2F1"
-                        : customScaleLocked
-                        ? "#FFF8E1"
-                        : "#E8F5E9",
-                    color:
-                      scaleLockMode === "VIBRATION_LOCKED"
-                        ? "#004D40"
-                        : customScaleLocked
-                        ? "#B78103"
-                        : "#1B5E20",
+                    backgroundColor: customScaleLocked ? "#FFF8E1" : "#E8F5E9",
+                    color: customScaleLocked ? "#B78103" : "#1B5E20",
                   }}
                 >
-                  {scaleLockMode === "VIBRATION_LOCKED"
-                    ? "VIBRATION LOCKED"
-                    : customScaleLocked
-                    ? "CUSTOM LOCKED"
-                    : "AUTO-FIT"}
+                  {customScaleLocked ? "CUSTOM LOCKED" : "AUTO-FIT"}
                 </span>
               </div>
 
@@ -3436,13 +3354,6 @@ export const DraftingToolbar: React.FC<DraftingToolbarProps> = ({
       </div>
       </>
       )}
-
-      {/* SutraScale Algorithmic Vibration Verification Modal */}
-      <SutraScaleModal
-        isOpen={isSutraScaleModalOpen}
-        onClose={() => setIsSutraScaleModalOpen(false)}
-        onOpenSeedModal={() => setIsSeedModalOpen(true)}
-      />
 
       {/* Quick Rename Dialog (Right-Click any frontline menu or shelf component) */}
       <QuickRenameDialog

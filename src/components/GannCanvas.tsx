@@ -134,7 +134,6 @@ export const GannCanvas: React.FC<GannCanvasProps> = ({
   const activeSeedTool = useGridState((s) => s.activeSeedTool);
   const lowestSeed = useGridState((s) => s.lowestSeed);
   const highestSeed = useGridState((s) => s.highestSeed);
-  const vibrationRay = useGridState((s) => s.vibrationRay);
   const timePerUnit = useGridState((s) => s.timePerUnit);
   const setActiveSeedTool = useGridState((s) => s.setActiveSeedTool);
   const setVaultSyncBadge = useGridState((s) => s.setVaultSyncBadge);
@@ -486,9 +485,9 @@ export const GannCanvas: React.FC<GannCanvasProps> = ({
       ctx.restore();
     }
 
-    // 4. SutraScale Vibration 1x1 Ray Projected from Manual Seed Anchor
+    // 4. Manual Seed 1x1 (45°) Ray Projected from Manual Seed Anchor
     const activeSeed = lowestSeed || highestSeed;
-    if (activeSeed && (showGannRay45 || vibrationRay?.active)) {
+    if (activeSeed && showGannRay45) {
       const isBullSeed = !!lowestSeed;
       const seedWorldX = activeSeed.gridCol * baseUnit;
       const seedWorldY = priceToWorldY(activeSeed.price);
@@ -571,7 +570,6 @@ export const GannCanvas: React.FC<GannCanvasProps> = ({
     showGannRay45,
     lowestSeed,
     highestSeed,
-    vibrationRay,
     priceToWorldY,
     safePricePerUnit,
     worldToScreen,

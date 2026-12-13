@@ -39,7 +39,7 @@ export interface ScriptWorkspaceSnapshot {
   pricePerUnit: number;
   autoFitY: boolean;
   customScaleLocked: boolean;
-  scaleLockMode: "AUTO_FIT" | "CUSTOM" | "VIBRATION_LOCKED";
+  scaleLockMode: "AUTO_FIT" | "CUSTOM";
 }
 
 function normalizeSymbol(symbol: string): string {
@@ -128,6 +128,12 @@ export function loadScriptWorkspace(symbol: string): ScriptWorkspaceSnapshot | n
     ? diskSeeds
     : sanitizeTieredSeedsList(snap?.tieredSeeds);
   const derivedAnchors = deriveLegacyAnchorsFromTieredSeeds(cleanTiered);
+  const rawLockMode = (snap as { scaleLockMode?: string } | null)?.scaleLockMode;
+  const migratedScaleLockMode: "AUTO_FIT" | "CUSTOM" =
+    rawLockMode === "VIBRATION_LOCKED" || rawLockMode === "CUSTOM" ? "CUSTOM" : "AUTO_FIT";
+  const migratedCustomScaleLocked =
+    rawLockMode === "VIBRATION_LOCKED" ? true : Boolean(snap?.customScaleLocked);
+
   const sanitized: ScriptWorkspaceSnapshot = {
     ...(snap || {
       symbol: key,
@@ -169,6 +175,8 @@ export function loadScriptWorkspace(symbol: string): ScriptWorkspaceSnapshot | n
       customScaleLocked: false,
       scaleLockMode: "AUTO_FIT",
     }),
+    customScaleLocked: migratedCustomScaleLocked,
+    scaleLockMode: migratedScaleLockMode,
     tieredSeeds: cleanTiered,
     lowestSeed: derivedAnchors.lowestSeed,
     highestSeed: derivedAnchors.highestSeed,

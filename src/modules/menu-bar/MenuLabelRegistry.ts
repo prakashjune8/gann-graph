@@ -53,9 +53,7 @@ export const MENU_LABEL_DEFINITIONS: readonly MenuLabelDefinition[] = [
   // Tools Shelf Components
   { key: "tools.sub.DRAWING_ANCHOR", group: "TOOLS", defaultLabel: "(a) Drawing & Anchor Tools", description: "Tools sub-shelf (a) header" },
   { key: "tools.GANN_ANGLES", group: "TOOLS", defaultLabel: "Gann Angles (8*1 – 1*8)", description: "Custom Gann Angles button" },
-  { key: "tools.sub.SUTRASCALE", group: "TOOLS", defaultLabel: "(b) SutraScale", description: "Tools sub-shelf (b) header" },
-  { key: "tools.SUTRASCALE_VERIFIER", group: "TOOLS", defaultLabel: "SutraScale Verifier", description: "SutraScale verifier button" },
-  { key: "tools.sub.ANALYSIS", group: "TOOLS", defaultLabel: "(c) Analysis Tools", description: "Tools sub-shelf (c) header" },
+  { key: "tools.sub.ANALYSIS", group: "TOOLS", defaultLabel: "(b) Analysis Tools", description: "Tools sub-shelf (b) header" },
 
   // Lines Shelf Components
   { key: "lines.HEADER", group: "LINES", defaultLabel: "LINE TOOLS", description: "Lines shelf title header" },
