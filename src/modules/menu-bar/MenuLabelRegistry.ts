@@ -68,6 +68,7 @@ export const MENU_LABEL_DEFINITIONS: readonly MenuLabelDefinition[] = [
   { key: "seeds.HEADER", group: "SEEDS", defaultLabel: "MANUAL SEEDS (TIME + PRICE)", description: "Seeds panel title header" },
   { key: "seeds.LOWEST", group: "SEEDS", defaultLabel: "LOWEST SEED (BULL ANCHOR)", description: "Lowest seed section title" },
   { key: "seeds.HIGHEST", group: "SEEDS", defaultLabel: "HIGHEST SEED (BEAR ANCHOR)", description: "Highest seed section title" },
+  { key: "seeds.CUSTOM_HEADER", group: "SEEDS", defaultLabel: "+ SECONDARY SEEDS (HH / LL / CUSTOM)", description: "Secondary seeds section title" },
 
   // Overlays Shelf Components
   { key: "overlays.sec.CHART_MODE", group: "OVERLAYS", defaultLabel: "CHART DISPLAY MODE", description: "Chart Display Mode section header" },

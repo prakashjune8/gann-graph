@@ -8,6 +8,7 @@ import {
 import { TransparentOverlayConfig } from "../modules/transparent-overlay";
 import { Master360CircleConfig } from "../modules/master-360-circle";
 import { IndependentLineDrawing } from "../modules/line-tools";
+import { sanitizeCustomSeedsList, sanitizeManualSeed } from "../modules/manual-seeds";
 
 const STORAGE_KEY = "gann_script_workspaces_v1";
 const BULLION_BLOCKLIST_RE =
@@ -88,8 +89,16 @@ export function saveScriptWorkspace(symbol: string, snap: ScriptWorkspaceSnapsho
   if (!key || BULLION_BLOCKLIST_RE.test(key)) return;
 
   const all = readAllWorkspaces();
-  if (hasMeaningfulScriptWork(snap)) {
-    all[key] = { ...snap, symbol: key, savedAt: Date.now() };
+  const sanitizedSnap: ScriptWorkspaceSnapshot = {
+    ...snap,
+    symbol: key,
+    savedAt: Date.now(),
+    lowestSeed: sanitizeManualSeed(snap.lowestSeed),
+    highestSeed: sanitizeManualSeed(snap.highestSeed),
+    customSeeds: sanitizeCustomSeedsList(snap.customSeeds),
+  };
+  if (hasMeaningfulScriptWork(sanitizedSnap)) {
+    all[key] = sanitizedSnap;
   } else {
     // Untouched script: never store an empty snapshot so it stays a pristine pure bar graph
     delete all[key];
@@ -103,8 +112,15 @@ export function loadScriptWorkspace(symbol: string): ScriptWorkspaceSnapshot | n
 
   const all = readAllWorkspaces();
   const snap = all[key];
-  if (!snap || !hasMeaningfulScriptWork(snap)) return null;
-  return snap;
+  if (!snap) return null;
+  const sanitized: ScriptWorkspaceSnapshot = {
+    ...snap,
+    lowestSeed: sanitizeManualSeed(snap.lowestSeed),
+    highestSeed: sanitizeManualSeed(snap.highestSeed),
+    customSeeds: sanitizeCustomSeedsList(snap.customSeeds),
+  };
+  if (!hasMeaningfulScriptWork(sanitized)) return null;
+  return sanitized;
 }
 
 /**

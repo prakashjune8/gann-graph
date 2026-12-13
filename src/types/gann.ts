@@ -54,6 +54,7 @@ export interface CustomSeedPoint extends ManualSeedPoint {
   type: CustomSeedType;
   label: string;
   locked: boolean;
+  snapMode?: CustomSeedSnapMode;
 }
 
 export interface ActiveCustomSeedPick {

@@ -37,6 +37,12 @@ import {
   IndependentLineDrawing,
   LineHitPart,
 } from "../modules/line-tools";
+import {
+  renderManualSeedMarkers,
+  resolveChartClickSeedPoint,
+  findNearestCandleByCol,
+  isHTFDrilldownStep,
+} from "../modules/manual-seeds";
 
 // Classic drafting room color palette for Keuffel & Esser 8x8 engineering vellum
 const DRAFTING_THEME: GridTheme = {
@@ -1205,91 +1211,24 @@ export const GannCanvas: React.FC<GannCanvasProps> = ({
       });
     }
 
-    // 5a3. Additional Custom Seed Point Highlighters (Higher High / Lower Low / Custom)
-    // Distinct Diamond + Outer Ring + Compact Date/₹ Badge, clipped cleanly inside Quadrant I
-    if (customSeeds.length > 0) {
-      ctx.save();
-      const topRulerClip = showTopAxis ? 30 : 0;
-      const q1ClipLeft = Math.max(mainLeft, Math.round(pan.x));
-      const q1ClipBottom = Math.min(mainBottom, Math.round(pan.y));
-      const q1ClipW = Math.max(0, mainRight - q1ClipLeft);
-      const q1ClipH = Math.max(0, q1ClipBottom - topRulerClip);
-
-      if (q1ClipW > 0 && q1ClipH > 0) {
-        ctx.beginPath();
-        ctx.rect(q1ClipLeft, topRulerClip, q1ClipW, q1ClipH);
-        ctx.clip();
-
-        for (const cs of customSeeds) {
-          const sx = Math.round(pan.x + cs.gridCol * scaledBase) + 0.5;
-          const sy = worldToScreen(cs.gridCol * baseUnit, priceToWorldY(cs.price)).y;
-          if (sx < q1ClipLeft - 4 || sx > mainRight + 4 || sy < topRulerClip - 4 || sy > q1ClipBottom + 4) {
-            continue;
-          }
-
-          const seedColor =
-            cs.type === "HIGHER_HIGH"
-              ? "#C2410C"
-              : cs.type === "LOWER_LOW"
-              ? "#4338CA"
-              : "#0F766E";
-
-          // Outer halo ring (solid when locked, dashed when unlocked)
-          ctx.save();
-          ctx.strokeStyle = seedColor;
-          ctx.lineWidth = 1.4;
-          ctx.setLineDash(cs.locked ? [] : [3, 2]);
-          ctx.beginPath();
-          ctx.arc(sx, sy, 8, 0, Math.PI * 2);
-          ctx.stroke();
-
-          // Inner crisp diamond marker
-          ctx.setLineDash([]);
-          ctx.fillStyle = "#FFFFFF";
-          ctx.strokeStyle = seedColor;
-          ctx.lineWidth = 1.8;
-          ctx.beginPath();
-          ctx.moveTo(sx, sy - 4.8);
-          ctx.lineTo(sx + 4.8, sy);
-          ctx.lineTo(sx, sy + 4.8);
-          ctx.lineTo(sx - 4.8, sy);
-          ctx.closePath();
-          ctx.fill();
-          ctx.stroke();
-
-          // Compact badge pill (above for HH, below for LL, kept clear of 32px bottom ruler & corner HUDs)
-          const shortDt = cs.date ? formatCompactDayMonth(cs.date) : `T+${cs.gridCol}`;
-          const lockIcon = cs.locked ? "🔒" : "🔓";
-          const badgeText = `${lockIcon}${cs.label} · ${shortDt} · ₹${cs.price.toLocaleString("en-IN", { maximumFractionDigits: 1 })}`;
-          ctx.font = "bold 8.5px 'Courier New', Courier, monospace";
-          const tw = ctx.measureText(badgeText).width + 10;
-          const th = 14;
-          let bx = sx - tw / 2;
-          if (bx < q1ClipLeft + 4) bx = q1ClipLeft + 4;
-          if (bx + tw > mainRight - 4) bx = Math.max(q1ClipLeft + 4, mainRight - tw - 4);
-
-          const preferAbove = cs.type === "HIGHER_HIGH";
-          let by = preferAbove ? sy - 24 : sy + 11;
-          if (by < topRulerClip + 4) by = sy + 11;
-          if (by + th > q1ClipBottom - 6) by = Math.max(topRulerClip + 4, sy - 24);
-
-          ctx.fillStyle = "rgba(250, 249, 245, 0.94)";
-          ctx.strokeStyle = seedColor;
-          ctx.lineWidth = 1.15;
-          ctx.beginPath();
-          if (ctx.roundRect) ctx.roundRect(bx, by, tw, th, 4);
-          else ctx.rect(bx, by, tw, th);
-          ctx.fill();
-          ctx.stroke();
-
-          ctx.fillStyle = seedColor;
-          ctx.textAlign = "center";
-          ctx.textBaseline = "middle";
-          ctx.fillText(badgeText, bx + tw / 2, by + th / 2 + 0.5);
-          ctx.restore();
-        }
-      }
-      ctx.restore();
+    // 5a3. Fresh Manual Seeds Renderer (Primary LL/HH + Secondary Custom Seeds — strictly Quadrant I)
+    if (lowestSeed || highestSeed || customSeeds.length > 0) {
+      renderManualSeedMarkers({
+        ctx,
+        lowestSeed,
+        highestSeed,
+        customSeeds,
+        panX: pan.x,
+        panY: pan.y,
+        baseUnit,
+        scaledBase,
+        mainLeft,
+        mainRight,
+        mainBottom,
+        showTopAxis,
+        worldToScreen,
+        priceToWorldY,
+      });
     }
 
     // 5b. Individual Custom Gann Angles (Full 15 Angles: 8*1..2*1, 1*1, 1*2..1*8 + Custom P*T)
@@ -2814,7 +2753,7 @@ export const GannCanvas: React.FC<GannCanvasProps> = ({
       return;
     }
 
-    // 0.4. Additional Custom Seed 1M -> 1W -> 1D Click-to-Pick Capture (zero primary seed disruption)
+    // 0.4. Fresh Secondary / Custom Seed 1M -> 1W -> 1D Click-to-Pick Capture (SeedEngine)
     if (activeCustomSeedPick && e.button === 0) {
       const container = containerRef.current;
       if (!container) return;
@@ -2826,82 +2765,68 @@ export const GannCanvas: React.FC<GannCanvasProps> = ({
       const clickedPrice = Math.max(0, worldToPrice(worldY));
       const clickedCol = Math.max(0, Math.round(worldX / baseUnit));
 
-      const tfNorm = (timePerUnit || "1D").trim();
-      if (tfNorm === "1M" || tfNorm.toUpperCase().includes("MONTH")) {
+      const htfStep = isHTFDrilldownStep(timePerUnit);
+      if (htfStep === "1M") {
         DataDisplayCoordinator.setTimeframe("1W");
         setVaultSyncBadge({
           visible: true,
-          text: `📍 Custom Seed (${activeCustomSeedPick.label}): Drilled 1M → 1W — click a week to drill to 1D`,
+          text: `📍 Secondary Seed (${activeCustomSeedPick.label}): Drilled 1M → 1W — click a week to drill to 1D`,
           timestamp: Date.now(),
         });
         return;
       }
-      if (tfNorm.toUpperCase() === "1W" || tfNorm.toUpperCase().includes("WEEK")) {
-        DataDisplayCoordinator.setTimeframe("1D");
+      if (htfStep === "1W") {
+        const { candle: nearWeek } = findNearestCandleByCol(candles, clickedCol);
+        if (nearWeek) {
+          DataDisplayCoordinator.drillDownTo1D(nearWeek.timestamp, undefined, "NONE");
+        } else {
+          DataDisplayCoordinator.setTimeframe("1D");
+        }
         setVaultSyncBadge({
           visible: true,
-          text: `📍 Custom Seed (${activeCustomSeedPick.label}): Drilled 1W → 1D — click exact 1D bar to lock`,
+          text: `📍 Secondary Seed (${activeCustomSeedPick.label}): Drilled 1W → 1D — click exact 1D bar to lock`,
           timestamp: Date.now(),
         });
         return;
       }
 
-      // O(log N) binary search for nearest 1D candle
-      let nearestCandle: CandleData | null = null;
-      if (candles.length > 0) {
-        let lo = 0;
-        let hi = candles.length - 1;
-        while (lo < hi) {
-          const mid = (lo + hi) >> 1;
-          if (candles[mid].gridCol < clickedCol) lo = mid + 1;
-          else hi = mid;
-        }
-        nearestCandle = candles[lo];
-        if (
-          lo > 0 &&
-          Math.abs(candles[lo - 1].gridCol - clickedCol) < Math.abs(nearestCandle.gridCol - clickedCol)
-        ) {
-          nearestCandle = candles[lo - 1];
-        }
-      }
+      const fallbackDate = resolveDateForGridCol(candles, clickedCol, timePerUnit);
+      const resolved = resolveChartClickSeedPoint({
+        candles,
+        clickedCol,
+        clickedPrice,
+        snapMode: activeCustomSeedPick.snapMode,
+        fallbackDate,
+      });
 
-      const isNear = nearestCandle !== null && Math.abs(nearestCandle.gridCol - clickedCol) <= 4;
-      const rawDate = isNear
-        ? nearestCandle!.timestamp
-        : resolveDateForGridCol(candles, clickedCol, timePerUnit);
-      const parsedMs = parseISODateUTC(rawDate);
-      const isoDate = parsedMs !== null ? formatISODateUTC(parsedMs) : rawDate.slice(0, 10);
-      const finalCol = Math.max(0, isNear ? nearestCandle!.gridCol : clickedCol);
-
-      let finalPrice = Math.round(clickedPrice * 100) / 100;
-      if (activeCustomSeedPick.snapMode === "CANDLE_LOW" && isNear) {
-        finalPrice = Math.max(0, nearestCandle!.low);
-      } else if (activeCustomSeedPick.snapMode === "CANDLE_HIGH" && isNear) {
-        finalPrice = Math.max(0, nearestCandle!.high);
-      }
+      const parsedMs = parseISODateUTC(resolved.date);
+      const isoDate = parsedMs !== null ? formatISODateUTC(parsedMs) : resolved.date;
 
       if (activeCustomSeedPick.seedId) {
         updateCustomSeed(activeCustomSeedPick.seedId, {
           date: isoDate,
-          gridCol: finalCol,
-          price: finalPrice,
+          gridCol: resolved.gridCol,
+          price: resolved.price,
           exactTimeframe: timePerUnit || "1D",
+          snapMode: activeCustomSeedPick.snapMode,
+          locked: true,
         });
       } else {
         addCustomSeed({
           type: activeCustomSeedPick.type,
           label: activeCustomSeedPick.label,
           date: isoDate,
-          gridCol: finalCol,
-          price: finalPrice,
+          gridCol: resolved.gridCol,
+          price: resolved.price,
           exactTimeframe: timePerUnit || "1D",
+          snapMode: activeCustomSeedPick.snapMode,
           locked: true,
         });
       }
 
       setVaultSyncBadge({
         visible: true,
-        text: `📍 Custom Seed Locked: ${activeCustomSeedPick.label} (${isoDate} @ ₹${finalPrice.toLocaleString("en-IN")})`,
+        text: `📍 Secondary Seed Locked: ${activeCustomSeedPick.label} (${isoDate || `Col ${resolved.gridCol}`} @ ₹${resolved.price.toLocaleString("en-IN")})`,
         timestamp: Date.now(),
       });
       setActiveCustomSeedPick(null);
@@ -2970,8 +2895,8 @@ export const GannCanvas: React.FC<GannCanvasProps> = ({
       return;
     }
 
-    // 1. Manual Seed Click-to-Pick Capture
-    if (activeSeedTool !== "NONE") {
+    // 1. Fresh Primary Manual Seed Click-to-Pick Capture (SeedEngine)
+    if (activeSeedTool !== "NONE" && e.button === 0) {
       const container = containerRef.current;
       if (!container) return;
       const rect = container.getBoundingClientRect();
@@ -2980,55 +2905,57 @@ export const GannCanvas: React.FC<GannCanvasProps> = ({
 
       const worldX = (screenX - pan.x) / zoom;
       const worldY = (pan.y - screenY) / zoom;
-      const clickedPrice = worldToPrice(worldY);
-      const clickedCol = Math.round(worldX / baseUnit);
+      const clickedPrice = Math.max(0, worldToPrice(worldY));
+      const clickedCol = Math.max(0, Math.round(worldX / baseUnit));
 
-      // Find nearest candle horizontally
-      let nearestCandle = candles[0];
-      let minColDiff = Infinity;
-      for (const c of candles) {
-        const diff = Math.abs(c.gridCol - clickedCol);
-        if (diff < minColDiff) {
-          minColDiff = diff;
-          nearestCandle = c;
-        }
-      }
+      const { candle: nearestCandle, colDiff } = findNearestCandleByCol(candles, clickedCol);
+      const isNearCandle = nearestCandle !== null && colDiff <= 4;
+      const htfStep = isHTFDrilldownStep(timePerUnit);
 
-      const isNearCandle = nearestCandle && minColDiff <= 4;
-      const isHigherTf = timePerUnit === "1M" || timePerUnit === "1W";
-
-      if (isNearCandle && isHigherTf) {
-        // Exact 1M -> 1W -> 1D drilldown precision!
+      if (isNearCandle && htfStep !== null) {
         if (activeSeedTool === "PICK_LOWEST") {
-          const targetDate = nearestCandle.exactLowestDate || nearestCandle.timestamp;
-          const targetPrice = nearestCandle.exactLowestPrice ?? nearestCandle.low;
+          const targetDate = nearestCandle!.exactLowestDate || nearestCandle!.timestamp;
+          const targetPrice = nearestCandle!.exactLowestPrice ?? nearestCandle!.low;
           DataDisplayCoordinator.drillDownTo1D(targetDate, targetPrice, "PICK_LOWEST");
         } else if (activeSeedTool === "PICK_HIGHEST") {
-          const targetDate = nearestCandle.exactHighestDate || nearestCandle.timestamp;
-          const targetPrice = nearestCandle.exactHighestPrice ?? nearestCandle.high;
+          const targetDate = nearestCandle!.exactHighestDate || nearestCandle!.timestamp;
+          const targetPrice = nearestCandle!.exactHighestPrice ?? nearestCandle!.high;
           DataDisplayCoordinator.drillDownTo1D(targetDate, targetPrice, "PICK_HIGHEST");
         }
         setHoveredSeedCandle(null);
         return;
       }
 
-      const date = isNearCandle ? nearestCandle.timestamp : "";
-      const gridCol = Math.max(0, isNearCandle ? nearestCandle.gridCol : clickedCol);
+      const snapMode = activeSeedTool === "PICK_LOWEST" ? "CANDLE_LOW" : "CANDLE_HIGH";
+      const resolved = resolveChartClickSeedPoint({
+        candles,
+        clickedCol,
+        clickedPrice,
+        snapMode,
+      });
 
       if (activeSeedTool === "PICK_LOWEST") {
-        const price = isNearCandle ? nearestCandle.low : Math.round(clickedPrice * 100) / 100;
-        setLowestSeed({ date, gridCol, price: Math.max(0, price), exactTimeframe: timePerUnit || "1D" });
+        setLowestSeed({
+          date: resolved.date,
+          gridCol: resolved.gridCol,
+          price: resolved.price,
+          exactTimeframe: timePerUnit || "1D",
+        });
         setVaultSyncBadge({
           visible: true,
-          text: `🌱 Lowest Seed Locked: ${date || `Col ${gridCol}`} @ ₹${price.toFixed(2)}`,
+          text: `🌱 Lowest Seed Locked: ${resolved.date || `Col ${resolved.gridCol}`} @ ₹${resolved.price.toLocaleString("en-IN")}`,
           timestamp: Date.now(),
         });
       } else if (activeSeedTool === "PICK_HIGHEST") {
-        const price = isNearCandle ? nearestCandle.high : Math.round(clickedPrice * 100) / 100;
-        setHighestSeed({ date, gridCol, price: Math.max(0, price), exactTimeframe: timePerUnit || "1D" });
+        setHighestSeed({
+          date: resolved.date,
+          gridCol: resolved.gridCol,
+          price: resolved.price,
+          exactTimeframe: timePerUnit || "1D",
+        });
         setVaultSyncBadge({
           visible: true,
-          text: `🍁 Highest Seed Locked: ${date || `Col ${gridCol}`} @ ₹${price.toFixed(2)}`,
+          text: `🍁 Highest Seed Locked: ${resolved.date || `Col ${resolved.gridCol}`} @ ₹${resolved.price.toLocaleString("en-IN")}`,
           timestamp: Date.now(),
         });
       }

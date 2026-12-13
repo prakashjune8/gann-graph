@@ -43,6 +43,11 @@ import {
   getDefaultLineColor,
   getLineToolLabel,
 } from "../modules/line-tools";
+import {
+  areManualSeedsEqual,
+  sanitizeCustomSeed,
+  sanitizeManualSeed,
+} from "../modules/manual-seeds";
 
 // Hysteresis Cache Reset: Purge any persisted grid-state-storage from localStorage on reload
 if (typeof window !== "undefined") {
@@ -1181,66 +1186,78 @@ export const useGridState = create<GridState>((set, get) => ({
   },
 
   setLowestSeed: (seed) =>
-    set((s) => ({
-      undoStack: captureUndoSnapshot(s, "Lowest Seed (LL)"),
-      redoStack: [],
-      lowestSeed: seed,
-    })),
+    set((s) => {
+      const next = sanitizeManualSeed(seed);
+      if (areManualSeedsEqual(s.lowestSeed, next)) return s;
+      return {
+        undoStack: captureUndoSnapshot(s, next ? "Set Lowest Seed (LL)" : "Clear Lowest Seed (LL)"),
+        redoStack: [],
+        lowestSeed: next,
+      };
+    }),
   setHighestSeed: (seed) =>
-    set((s) => ({
-      undoStack: captureUndoSnapshot(s, "Highest Seed (HH)"),
-      redoStack: [],
-      highestSeed: seed,
-    })),
+    set((s) => {
+      const next = sanitizeManualSeed(seed);
+      if (areManualSeedsEqual(s.highestSeed, next)) return s;
+      return {
+        undoStack: captureUndoSnapshot(s, next ? "Set Highest Seed (HH)" : "Clear Highest Seed (HH)"),
+        redoStack: [],
+        highestSeed: next,
+      };
+    }),
   setActiveSeedTool: (tool) =>
     set((s) => ({
       activeSeedTool: tool,
+      activeCustomSeedPick: tool !== "NONE" ? null : s.activeCustomSeedPick,
+      isCustomDatePickMode: tool !== "NONE" ? false : s.isCustomDatePickMode,
       isAngleDrawMode: tool !== "NONE" ? false : s.isAngleDrawMode,
       activeLineTool: tool !== "NONE" ? "NONE" : s.activeLineTool,
     })),
   clearManualSeeds: () =>
-    set((s) => ({
-      undoStack: captureUndoSnapshot(s, "Clear All Seeds"),
-      redoStack: [],
-      lowestSeed: null,
-      highestSeed: null,
-      customSeeds: [],
-      activeSeedTool: "NONE",
-      activeCustomSeedPick: null,
-    })),
+    set((s) => {
+      if (!s.lowestSeed && !s.highestSeed && s.customSeeds.length === 0) {
+        return {
+          activeSeedTool: "NONE",
+          activeCustomSeedPick: null,
+        };
+      }
+      return {
+        undoStack: captureUndoSnapshot(s, "Clear All Seeds"),
+        redoStack: [],
+        lowestSeed: null,
+        highestSeed: null,
+        customSeeds: [],
+        activeSeedTool: "NONE",
+        activeCustomSeedPick: null,
+      };
+    }),
   addCustomSeed: (seed) =>
-    set((s) => ({
-      undoStack: captureUndoSnapshot(s, `Add Secondary Seed (${seed.label || seed.type})`),
-      redoStack: [],
-      customSeeds: [
-        ...s.customSeeds,
-        {
-          ...seed,
-          id: `cseed-${Date.now()}-${Math.random().toString(36).slice(2, 5)}`,
-          gridCol: Math.max(0, Math.round(seed.gridCol)),
-          price: Math.max(0, seed.price),
-          label:
-            seed.label.trim() ||
-            (seed.type === "HIGHER_HIGH" ? "HH" : seed.type === "LOWER_LOW" ? "LL" : "Seed"),
-        },
-      ],
-    })),
+    set((s) => {
+      const clean = sanitizeCustomSeed(seed);
+      return {
+        undoStack: captureUndoSnapshot(s, `Add Secondary Seed (${clean.label})`),
+        redoStack: [],
+        customSeeds: [...s.customSeeds, clean],
+      };
+    }),
   updateCustomSeed: (id, partial) =>
-    set((s) => ({
-      undoStack: captureUndoSnapshot(s, "Update Secondary Seed"),
-      redoStack: [],
-      customSeeds: s.customSeeds.map((cs) =>
-        cs.id === id
-          ? {
-              ...cs,
-              ...partial,
-              gridCol:
-                partial.gridCol !== undefined ? Math.max(0, Math.round(partial.gridCol)) : cs.gridCol,
-              price: partial.price !== undefined ? Math.max(0, partial.price) : cs.price,
-            }
-          : cs
-      ),
-    })),
+    set((s) => {
+      const target = s.customSeeds.find((cs) => cs.id === id);
+      if (!target) return s;
+      return {
+        undoStack: captureUndoSnapshot(s, `Update Secondary Seed (${target.label})`),
+        redoStack: [],
+        customSeeds: s.customSeeds.map((cs) =>
+          cs.id === id
+            ? sanitizeCustomSeed({
+                ...cs,
+                ...partial,
+                id: cs.id,
+              })
+            : cs
+        ),
+      };
+    }),
   toggleCustomSeedLock: (id) =>
     set((s) => ({
       customSeeds: s.customSeeds.map((cs) =>
@@ -1248,11 +1265,15 @@ export const useGridState = create<GridState>((set, get) => ({
       ),
     })),
   removeCustomSeed: (id) =>
-    set((s) => ({
-      undoStack: captureUndoSnapshot(s, "Remove Secondary Seed"),
-      redoStack: [],
-      customSeeds: s.customSeeds.filter((cs) => cs.id !== id),
-    })),
+    set((s) => {
+      const target = s.customSeeds.find((cs) => cs.id === id);
+      if (!target) return s;
+      return {
+        undoStack: captureUndoSnapshot(s, `Remove Secondary Seed (${target.label})`),
+        redoStack: [],
+        customSeeds: s.customSeeds.filter((cs) => cs.id !== id),
+      };
+    }),
   setActiveCustomSeedPick: (pick) =>
     set((s) => ({
       activeCustomSeedPick: pick,
