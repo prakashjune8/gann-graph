@@ -43,11 +43,6 @@ import {
   getDefaultLineColor,
   getLineToolLabel,
 } from "../modules/line-tools";
-import {
-  areManualSeedsEqual,
-  sanitizeCustomSeed,
-  sanitizeManualSeed,
-} from "../modules/manual-seeds";
 
 // Hysteresis Cache Reset: Purge any persisted grid-state-storage from localStorage on reload
 if (typeof window !== "undefined") {
@@ -1185,103 +1180,16 @@ export const useGridState = create<GridState>((set, get) => ({
     }
   },
 
-  setLowestSeed: (seed) =>
-    set((s) => {
-      const next = sanitizeManualSeed(seed);
-      if (areManualSeedsEqual(s.lowestSeed, next)) return s;
-      return {
-        undoStack: captureUndoSnapshot(s, next ? "Set Lowest Seed (LL)" : "Clear Lowest Seed (LL)"),
-        redoStack: [],
-        lowestSeed: next,
-      };
-    }),
-  setHighestSeed: (seed) =>
-    set((s) => {
-      const next = sanitizeManualSeed(seed);
-      if (areManualSeedsEqual(s.highestSeed, next)) return s;
-      return {
-        undoStack: captureUndoSnapshot(s, next ? "Set Highest Seed (HH)" : "Clear Highest Seed (HH)"),
-        redoStack: [],
-        highestSeed: next,
-      };
-    }),
-  setActiveSeedTool: (tool) =>
-    set((s) => ({
-      activeSeedTool: tool,
-      activeCustomSeedPick: tool !== "NONE" ? null : s.activeCustomSeedPick,
-      isCustomDatePickMode: tool !== "NONE" ? false : s.isCustomDatePickMode,
-      isAngleDrawMode: tool !== "NONE" ? false : s.isAngleDrawMode,
-      activeLineTool: tool !== "NONE" ? "NONE" : s.activeLineTool,
-    })),
-  clearManualSeeds: () =>
-    set((s) => {
-      if (!s.lowestSeed && !s.highestSeed && s.customSeeds.length === 0) {
-        return {
-          activeSeedTool: "NONE",
-          activeCustomSeedPick: null,
-        };
-      }
-      return {
-        undoStack: captureUndoSnapshot(s, "Clear All Seeds"),
-        redoStack: [],
-        lowestSeed: null,
-        highestSeed: null,
-        customSeeds: [],
-        activeSeedTool: "NONE",
-        activeCustomSeedPick: null,
-      };
-    }),
-  addCustomSeed: (seed) =>
-    set((s) => {
-      const clean = sanitizeCustomSeed(seed);
-      return {
-        undoStack: captureUndoSnapshot(s, `Add Secondary Seed (${clean.label})`),
-        redoStack: [],
-        customSeeds: [...s.customSeeds, clean],
-      };
-    }),
-  updateCustomSeed: (id, partial) =>
-    set((s) => {
-      const target = s.customSeeds.find((cs) => cs.id === id);
-      if (!target) return s;
-      return {
-        undoStack: captureUndoSnapshot(s, `Update Secondary Seed (${target.label})`),
-        redoStack: [],
-        customSeeds: s.customSeeds.map((cs) =>
-          cs.id === id
-            ? sanitizeCustomSeed({
-                ...cs,
-                ...partial,
-                id: cs.id,
-              })
-            : cs
-        ),
-      };
-    }),
-  toggleCustomSeedLock: (id) =>
-    set((s) => ({
-      customSeeds: s.customSeeds.map((cs) =>
-        cs.id === id ? { ...cs, locked: !cs.locked } : cs
-      ),
-    })),
-  removeCustomSeed: (id) =>
-    set((s) => {
-      const target = s.customSeeds.find((cs) => cs.id === id);
-      if (!target) return s;
-      return {
-        undoStack: captureUndoSnapshot(s, `Remove Secondary Seed (${target.label})`),
-        redoStack: [],
-        customSeeds: s.customSeeds.filter((cs) => cs.id !== id),
-      };
-    }),
-  setActiveCustomSeedPick: (pick) =>
-    set((s) => ({
-      activeCustomSeedPick: pick,
-      activeSeedTool: pick ? "NONE" : s.activeSeedTool,
-      isCustomDatePickMode: pick ? false : s.isCustomDatePickMode,
-      isAngleDrawMode: pick ? false : s.isAngleDrawMode,
-      activeLineTool: pick ? "NONE" : s.activeLineTool,
-    })),
+  // Seed actions — inert clean-slate stubs (no seed module active; awaiting fresh specification)
+  setLowestSeed: () => {},
+  setHighestSeed: () => {},
+  setActiveSeedTool: () => {},
+  clearManualSeeds: () => {},
+  addCustomSeed: () => {},
+  updateCustomSeed: () => {},
+  toggleCustomSeedLock: () => {},
+  removeCustomSeed: () => {},
+  setActiveCustomSeedPick: () => {},
 
   setPan: (pan) => {
     const { screenWidth, screenHeight, showLeftAxis, showBottomAxis } = get();

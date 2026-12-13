@@ -37,12 +37,6 @@ import {
   IndependentLineDrawing,
   LineHitPart,
 } from "../modules/line-tools";
-import {
-  renderManualSeedMarkers,
-  resolveChartClickSeedPoint,
-  findNearestCandleByCol,
-  isHTFDrilldownStep,
-} from "../modules/manual-seeds";
 
 // Classic drafting room color palette for Keuffel & Esser 8x8 engineering vellum
 const DRAFTING_THEME: GridTheme = {
@@ -130,8 +124,6 @@ export const GannCanvas: React.FC<GannCanvasProps> = ({
   const highestSeed = useGridState((s) => s.highestSeed);
   const vibrationRay = useGridState((s) => s.vibrationRay);
   const timePerUnit = useGridState((s) => s.timePerUnit);
-  const setLowestSeed = useGridState((s) => s.setLowestSeed);
-  const setHighestSeed = useGridState((s) => s.setHighestSeed);
   const setActiveSeedTool = useGridState((s) => s.setActiveSeedTool);
   const setVaultSyncBadge = useGridState((s) => s.setVaultSyncBadge);
   const customAngles = useGridState((s) => s.customAngles);
@@ -158,8 +150,6 @@ export const GannCanvas: React.FC<GannCanvasProps> = ({
   const addCustomPinnedDate = useGridState((s) => s.addCustomPinnedDate);
   const customSeeds = useGridState((s) => s.customSeeds);
   const activeCustomSeedPick = useGridState((s) => s.activeCustomSeedPick);
-  const addCustomSeed = useGridState((s) => s.addCustomSeed);
-  const updateCustomSeed = useGridState((s) => s.updateCustomSeed);
   const setActiveCustomSeedPick = useGridState((s) => s.setActiveCustomSeedPick);
   const undoLastChange = useGridState((s) => s.undoLastChange);
   const redoLastChange = useGridState((s) => s.redoLastChange);
@@ -1211,25 +1201,7 @@ export const GannCanvas: React.FC<GannCanvasProps> = ({
       });
     }
 
-    // 5a3. Fresh Manual Seeds Renderer (Primary LL/HH + Secondary Custom Seeds — strictly Quadrant I)
-    if (lowestSeed || highestSeed || customSeeds.length > 0) {
-      renderManualSeedMarkers({
-        ctx,
-        lowestSeed,
-        highestSeed,
-        customSeeds,
-        panX: pan.x,
-        panY: pan.y,
-        baseUnit,
-        scaledBase,
-        mainLeft,
-        mainRight,
-        mainBottom,
-        showTopAxis,
-        worldToScreen,
-        priceToWorldY,
-      });
-    }
+    // 5a3. Seeds Layer — clean slate (no seed module active)
 
     // 5b. Individual Custom Gann Angles (Full 15 Angles: 8*1..2*1, 1*1, 1*2..1*8 + Custom P*T)
     if (customAngles.length > 0) {
@@ -2753,85 +2725,7 @@ export const GannCanvas: React.FC<GannCanvasProps> = ({
       return;
     }
 
-    // 0.4. Fresh Secondary / Custom Seed 1M -> 1W -> 1D Click-to-Pick Capture (SeedEngine)
-    if (activeCustomSeedPick && e.button === 0) {
-      const container = containerRef.current;
-      if (!container) return;
-      const rect = container.getBoundingClientRect();
-      const screenX = e.clientX - rect.left;
-      const screenY = e.clientY - rect.top;
-      const worldX = (screenX - pan.x) / zoom;
-      const worldY = (pan.y - screenY) / zoom;
-      const clickedPrice = Math.max(0, worldToPrice(worldY));
-      const clickedCol = Math.max(0, Math.round(worldX / baseUnit));
-
-      const htfStep = isHTFDrilldownStep(timePerUnit);
-      if (htfStep === "1M") {
-        DataDisplayCoordinator.setTimeframe("1W");
-        setVaultSyncBadge({
-          visible: true,
-          text: `📍 Secondary Seed (${activeCustomSeedPick.label}): Drilled 1M → 1W — click a week to drill to 1D`,
-          timestamp: Date.now(),
-        });
-        return;
-      }
-      if (htfStep === "1W") {
-        const { candle: nearWeek } = findNearestCandleByCol(candles, clickedCol);
-        if (nearWeek) {
-          DataDisplayCoordinator.drillDownTo1D(nearWeek.timestamp, undefined, "NONE");
-        } else {
-          DataDisplayCoordinator.setTimeframe("1D");
-        }
-        setVaultSyncBadge({
-          visible: true,
-          text: `📍 Secondary Seed (${activeCustomSeedPick.label}): Drilled 1W → 1D — click exact 1D bar to lock`,
-          timestamp: Date.now(),
-        });
-        return;
-      }
-
-      const fallbackDate = resolveDateForGridCol(candles, clickedCol, timePerUnit);
-      const resolved = resolveChartClickSeedPoint({
-        candles,
-        clickedCol,
-        clickedPrice,
-        snapMode: activeCustomSeedPick.snapMode,
-        fallbackDate,
-      });
-
-      const parsedMs = parseISODateUTC(resolved.date);
-      const isoDate = parsedMs !== null ? formatISODateUTC(parsedMs) : resolved.date;
-
-      if (activeCustomSeedPick.seedId) {
-        updateCustomSeed(activeCustomSeedPick.seedId, {
-          date: isoDate,
-          gridCol: resolved.gridCol,
-          price: resolved.price,
-          exactTimeframe: timePerUnit || "1D",
-          snapMode: activeCustomSeedPick.snapMode,
-          locked: true,
-        });
-      } else {
-        addCustomSeed({
-          type: activeCustomSeedPick.type,
-          label: activeCustomSeedPick.label,
-          date: isoDate,
-          gridCol: resolved.gridCol,
-          price: resolved.price,
-          exactTimeframe: timePerUnit || "1D",
-          snapMode: activeCustomSeedPick.snapMode,
-          locked: true,
-        });
-      }
-
-      setVaultSyncBadge({
-        visible: true,
-        text: `📍 Secondary Seed Locked: ${activeCustomSeedPick.label} (${isoDate || `Col ${resolved.gridCol}`} @ ₹${resolved.price.toLocaleString("en-IN")})`,
-        timestamp: Date.now(),
-      });
-      setActiveCustomSeedPick(null);
-      return;
-    }
+    // 0.4. Secondary Seed Pick — clean slate (no seed module active)
 
     // 0.5. From-Graph Custom Date Pick Mode (1M -> 1W -> 1D drilldown, exact 1D capture; zero seed disruption)
     if (isCustomDatePickMode && e.button === 0) {
@@ -2895,74 +2789,7 @@ export const GannCanvas: React.FC<GannCanvasProps> = ({
       return;
     }
 
-    // 1. Fresh Primary Manual Seed Click-to-Pick Capture (SeedEngine)
-    if (activeSeedTool !== "NONE" && e.button === 0) {
-      const container = containerRef.current;
-      if (!container) return;
-      const rect = container.getBoundingClientRect();
-      const screenX = e.clientX - rect.left;
-      const screenY = e.clientY - rect.top;
-
-      const worldX = (screenX - pan.x) / zoom;
-      const worldY = (pan.y - screenY) / zoom;
-      const clickedPrice = Math.max(0, worldToPrice(worldY));
-      const clickedCol = Math.max(0, Math.round(worldX / baseUnit));
-
-      const { candle: nearestCandle, colDiff } = findNearestCandleByCol(candles, clickedCol);
-      const isNearCandle = nearestCandle !== null && colDiff <= 4;
-      const htfStep = isHTFDrilldownStep(timePerUnit);
-
-      if (isNearCandle && htfStep !== null) {
-        if (activeSeedTool === "PICK_LOWEST") {
-          const targetDate = nearestCandle!.exactLowestDate || nearestCandle!.timestamp;
-          const targetPrice = nearestCandle!.exactLowestPrice ?? nearestCandle!.low;
-          DataDisplayCoordinator.drillDownTo1D(targetDate, targetPrice, "PICK_LOWEST");
-        } else if (activeSeedTool === "PICK_HIGHEST") {
-          const targetDate = nearestCandle!.exactHighestDate || nearestCandle!.timestamp;
-          const targetPrice = nearestCandle!.exactHighestPrice ?? nearestCandle!.high;
-          DataDisplayCoordinator.drillDownTo1D(targetDate, targetPrice, "PICK_HIGHEST");
-        }
-        setHoveredSeedCandle(null);
-        return;
-      }
-
-      const snapMode = activeSeedTool === "PICK_LOWEST" ? "CANDLE_LOW" : "CANDLE_HIGH";
-      const resolved = resolveChartClickSeedPoint({
-        candles,
-        clickedCol,
-        clickedPrice,
-        snapMode,
-      });
-
-      if (activeSeedTool === "PICK_LOWEST") {
-        setLowestSeed({
-          date: resolved.date,
-          gridCol: resolved.gridCol,
-          price: resolved.price,
-          exactTimeframe: timePerUnit || "1D",
-        });
-        setVaultSyncBadge({
-          visible: true,
-          text: `🌱 Lowest Seed Locked: ${resolved.date || `Col ${resolved.gridCol}`} @ ₹${resolved.price.toLocaleString("en-IN")}`,
-          timestamp: Date.now(),
-        });
-      } else if (activeSeedTool === "PICK_HIGHEST") {
-        setHighestSeed({
-          date: resolved.date,
-          gridCol: resolved.gridCol,
-          price: resolved.price,
-          exactTimeframe: timePerUnit || "1D",
-        });
-        setVaultSyncBadge({
-          visible: true,
-          text: `🍁 Highest Seed Locked: ${resolved.date || `Col ${resolved.gridCol}`} @ ₹${resolved.price.toLocaleString("en-IN")}`,
-          timestamp: Date.now(),
-        });
-      }
-      setActiveSeedTool("NONE");
-      setHoveredSeedCandle(null);
-      return;
-    }
+    // 1. Primary Seed Pick — clean slate (no seed module active)
 
     if (e.button === 0 && !isAngleDrawMode && activeLineTool === "NONE" && activeSeedTool === "NONE") {
       const container = containerRef.current;

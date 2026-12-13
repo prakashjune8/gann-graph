@@ -33,7 +33,6 @@ import {
   RenameMenuManagerModal,
   MenuLabelDefinition,
 } from "../modules/menu-bar";
-import { SeedPopover, countActiveSeeds } from "../modules/manual-seeds";
 
 interface DraftingToolbarProps {
   showGannRay: boolean;
@@ -74,9 +73,6 @@ export const DraftingToolbar: React.FC<DraftingToolbarProps> = ({
   const clearAllData = useGridState((s) => s.clearAllData);
   const lowestSeed = useGridState((s) => s.lowestSeed);
   const highestSeed = useGridState((s) => s.highestSeed);
-  const activeSeedTool = useGridState((s) => s.activeSeedTool);
-  const customSeeds = useGridState((s) => s.customSeeds);
-  const activeCustomSeedPick = useGridState((s) => s.activeCustomSeedPick);
   const undoStack = useGridState((s) => s.undoStack);
   const redoStack = useGridState((s) => s.redoStack);
   const candles = useGridState((s) => s.candles);
@@ -268,7 +264,6 @@ export const DraftingToolbar: React.FC<DraftingToolbarProps> = ({
     overlayModuleTools.filter((t) => (t.isActive ? t.isActive(GridBridge) : false)).length;
 
   const activeTimeCyclesCount = Object.values(importantDateToggles).filter(Boolean).length;
-  const lockedSeedCount = countActiveSeeds(lowestSeed, highestSeed, customSeeds);
 
   const [coordinatorState, setCoordinatorState] = useState(DataDisplayCoordinator.getState());
 
@@ -886,7 +881,7 @@ export const DraftingToolbar: React.FC<DraftingToolbarProps> = ({
           )}
         </div>
 
-        {/* Compact Top-Bar Manual Seeds Quick Button (reflects locked primary + custom seeds) */}
+        {/* Compact Top-Bar Seeds Button (clean slate — awaiting fresh specification) */}
         <button
           onClick={() => {
             setOpenMenu("NONE");
@@ -894,20 +889,14 @@ export const DraftingToolbar: React.FC<DraftingToolbarProps> = ({
           }}
           onContextMenu={onRenameContext("frontline.SEEDS", "Seeds", "Frontline Seeds Menu")}
           style={MenuBarUISupport.getFrontlinePillStyle({
-            active: isSeedModalOpen || lockedSeedCount > 0,
-            armed: activeSeedTool !== "NONE" || Boolean(activeCustomSeedPick),
+            active: isSeedModalOpen,
             accentColor: "#1B5E20",
             activeBg: "#E8F5E9",
           })}
-          title="Manual Seeds (Primary Lowest/Highest + Custom Seeds) (Right-click to rename)"
+          title="Seeds Shelf: Clean slate — awaiting fresh specification (Right-click to rename)"
         >
           <span>📍</span>
           {!barLayout.isCompactViewport && <span>{getLabel("frontline.SEEDS", "Seeds")}</span>}
-          {lockedSeedCount > 0 && (
-            <span style={MenuBarUISupport.getBadgeStyle("#1B5E20", "#FFFFFF")}>
-              {lockedSeedCount}
-            </span>
-          )}
         </button>
 
         {/* Fixed-Width Transactional Undo (Ctrl+Z) & Redo (Ctrl+Y / Ctrl+Shift+Z) — zero bar resize */}
@@ -3208,13 +3197,49 @@ export const DraftingToolbar: React.FC<DraftingToolbarProps> = ({
           )}
         </div>
 
-        {/* Fresh Manual Seeds Popover (src/modules/manual-seeds/SeedPopover.tsx) */}
+        {/* Seeds Placeholder Popover (clean slate — no seed module active) */}
         {isSeedModalOpen && (
-          <SeedPopover
-            onClose={() => setIsSeedModalOpen(false)}
-            getLabel={getLabel}
-            onRenameContext={onRenameContext}
-          />
+          <div
+            style={{
+              position: "absolute",
+              top: "100%",
+              left: 0,
+              marginTop: "6px",
+              width: "290px",
+              backgroundColor: "#FAF9F5",
+              border: "1.5px solid #2E7D32",
+              borderRadius: "8px",
+              padding: "12px",
+              boxShadow: "0 8px 24px rgba(15, 30, 22, 0.20)",
+              zIndex: 1000,
+              fontFamily: "'Courier New', Courier, monospace",
+              color: "#1E2A24",
+              display: "flex",
+              flexDirection: "column",
+              gap: "8px",
+            }}
+          >
+            <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
+              <strong style={{ fontSize: "11px", color: "#1B5E20" }}>📍 SEEDS</strong>
+              <button
+                onClick={() => setIsSeedModalOpen(false)}
+                style={{
+                  background: "none",
+                  border: "none",
+                  cursor: "pointer",
+                  fontSize: "13px",
+                  fontWeight: "bold",
+                  color: "#64748B",
+                }}
+                title="Close (Esc)"
+              >
+                ✕
+              </button>
+            </div>
+            <div style={{ fontSize: "10px", color: "#475569", lineHeight: 1.45 }}>
+              No seed module active — awaiting fresh specification.
+            </div>
+          </div>
         )}
       </div>
 

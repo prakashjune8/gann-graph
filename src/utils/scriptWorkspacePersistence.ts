@@ -8,7 +8,6 @@ import {
 import { TransparentOverlayConfig } from "../modules/transparent-overlay";
 import { Master360CircleConfig } from "../modules/master-360-circle";
 import { IndependentLineDrawing } from "../modules/line-tools";
-import { sanitizeCustomSeedsList, sanitizeManualSeed } from "../modules/manual-seeds";
 
 const STORAGE_KEY = "gann_script_workspaces_v1";
 const BULLION_BLOCKLIST_RE =
@@ -42,8 +41,6 @@ function normalizeSymbol(symbol: string): string {
 }
 
 export function hasMeaningfulScriptWork(snap: ScriptWorkspaceSnapshot): boolean {
-  if (snap.lowestSeed || snap.highestSeed) return true;
-  if (snap.customSeeds && snap.customSeeds.length > 0) return true;
   if (snap.customAngles && snap.customAngles.length > 0) return true;
   if (snap.customPinnedDates && snap.customPinnedDates.length > 0) return true;
   if (snap.lineDrawings && snap.lineDrawings.length > 0) return true;
@@ -93,9 +90,9 @@ export function saveScriptWorkspace(symbol: string, snap: ScriptWorkspaceSnapsho
     ...snap,
     symbol: key,
     savedAt: Date.now(),
-    lowestSeed: sanitizeManualSeed(snap.lowestSeed),
-    highestSeed: sanitizeManualSeed(snap.highestSeed),
-    customSeeds: sanitizeCustomSeedsList(snap.customSeeds),
+    lowestSeed: null,
+    highestSeed: null,
+    customSeeds: [],
   };
   if (hasMeaningfulScriptWork(sanitizedSnap)) {
     all[key] = sanitizedSnap;
@@ -115,9 +112,9 @@ export function loadScriptWorkspace(symbol: string): ScriptWorkspaceSnapshot | n
   if (!snap) return null;
   const sanitized: ScriptWorkspaceSnapshot = {
     ...snap,
-    lowestSeed: sanitizeManualSeed(snap.lowestSeed),
-    highestSeed: sanitizeManualSeed(snap.highestSeed),
-    customSeeds: sanitizeCustomSeedsList(snap.customSeeds),
+    lowestSeed: null,
+    highestSeed: null,
+    customSeeds: [],
   };
   if (!hasMeaningfulScriptWork(sanitized)) return null;
   return sanitized;
