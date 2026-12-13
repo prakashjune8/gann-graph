@@ -21,7 +21,7 @@ export {
   formatTrendlineSpan,
   drawClampedCalloutPill,
 } from "./CoordinateReadoutFormatter";
-export type { CalloutClipBounds, MeasurementScaleMode } from "./CoordinateReadoutFormatter";
+export type { CalloutClipBounds, CalloutRect, MeasurementScaleMode } from "./CoordinateReadoutFormatter";
 
 export type {
   LineToolType,

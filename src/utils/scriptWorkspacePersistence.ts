@@ -69,6 +69,7 @@ export function hasMeaningfulScriptWork(snap: ScriptWorkspaceSnapshot): boolean 
   if (snap.customAngles && snap.customAngles.length > 0) return true;
   if (snap.customPinnedDates && snap.customPinnedDates.length > 0) return true;
   if (snap.lineDrawings && snap.lineDrawings.length > 0) return true;
+  if (snap.measurementScaleMode && snap.measurementScaleMode !== "PRICE_TIME") return true;
   if (snap.transparentOverlay?.enabled) return true;
   if (snap.master360Circle?.enabled) return true;
   if (snap.showPatterns || snap.showVolumeBars || snap.showGannRay) return true;
@@ -114,8 +115,10 @@ export function saveScriptWorkspace(symbol: string, snap: ScriptWorkspaceSnapsho
   const all = readAllWorkspaces();
   const cleanTiered = sanitizeTieredSeedsList(snap.tieredSeeds);
   const cleanLines = sanitizeLineDrawingsList(snap.lineDrawings);
+  const cleanScaleMode = sanitizeMeasurementScaleMode(snap.measurementScaleMode);
   SeedDiskBridge.saveSeedsForSymbol(key, cleanTiered);
   LineDiskBridge.saveLinesForSymbol(key, cleanLines);
+  LineDiskBridge.saveMeasurementScaleForSymbol(key, cleanScaleMode);
   const isLocked =
     Boolean(snap.customScaleLocked) || snap.scaleLockMode === "CUSTOM" || snap.autoFitY === false;
   const sanitizedSnap: ScriptWorkspaceSnapshot = {
@@ -150,7 +153,8 @@ export function loadScriptWorkspace(symbol: string): ScriptWorkspaceSnapshot | n
   const snap = all[key];
   const diskSeeds = SeedDiskBridge.getSeedsForSymbol(key);
   const diskLines = LineDiskBridge.getLinesForSymbol(key);
-  if (!snap && diskSeeds.length === 0 && diskLines.length === 0) return null;
+  const diskScaleMode = LineDiskBridge.getMeasurementScaleForSymbol(key);
+  if (!snap && diskSeeds.length === 0 && diskLines.length === 0 && diskScaleMode === "PRICE_TIME") return null;
 
   const cleanTiered = SeedDiskBridge.hasHydrated()
     ? diskSeeds
@@ -162,6 +166,11 @@ export function loadScriptWorkspace(symbol: string): ScriptWorkspaceSnapshot | n
     : diskLines.length > 0
     ? diskLines
     : sanitizeLineDrawingsList(snap?.lineDrawings);
+  const cleanScaleMode = LineDiskBridge.hasHydrated()
+    ? diskScaleMode
+    : diskScaleMode !== "PRICE_TIME"
+    ? diskScaleMode
+    : sanitizeMeasurementScaleMode(snap?.measurementScaleMode);
   const derivedAnchors = deriveLegacyAnchorsFromTieredSeeds(cleanTiered);
   const rawLockMode = (snap as { scaleLockMode?: string } | null)?.scaleLockMode;
   const isLocked =
@@ -221,7 +230,7 @@ export function loadScriptWorkspace(symbol: string): ScriptWorkspaceSnapshot | n
     scaleLockMode: migratedScaleLockMode,
     tieredSeeds: cleanTiered,
     lineDrawings: cleanLines,
-    measurementScaleMode: sanitizeMeasurementScaleMode(snap?.measurementScaleMode),
+    measurementScaleMode: cleanScaleMode,
     lowestSeed: derivedAnchors.lowestSeed,
     highestSeed: derivedAnchors.highestSeed,
     customSeeds: derivedAnchors.customSeeds,
@@ -239,6 +248,7 @@ export function clearScriptWorkspace(symbol: string): void {
   if (!key) return;
   SeedDiskBridge.saveSeedsForSymbol(key, []);
   LineDiskBridge.saveLinesForSymbol(key, []);
+  LineDiskBridge.saveMeasurementScaleForSymbol(key, "PRICE_TIME");
   const all = readAllWorkspaces();
   if (key in all) {
     delete all[key];

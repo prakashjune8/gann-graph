@@ -53,7 +53,6 @@ import {
   getDefaultSeedSymbol,
   getFixedSeedColor,
   getTierDisplayName,
-  formatSeedDateLabel,
 } from "../modules/manual-seeds";
 
 // Classic drafting room color palette for Keuffel & Esser 8x8 engineering vellum
@@ -1257,6 +1256,7 @@ export const GannCanvas: React.FC<GannCanvasProps> = ({
         candles,
         currentTimeframe: timePerUnit || "1D",
         measurementScaleMode,
+        hasOverlayHud: transparentOverlay.enabled || master360Circle.enabled,
         selectedLineId,
         hoveredLineId,
         baseUnit,
@@ -1378,8 +1378,14 @@ export const GannCanvas: React.FC<GannCanvasProps> = ({
           ctx.arc(startScreen.x, startScreen.y, isSelected ? 3 : 2.2, 0, Math.PI * 2);
           ctx.fill();
 
-          // Anchor coordinate pill respecting active Measurement Scale mode when angle is hovered or selected
-          if (isSelected || isHoveredRay) {
+          // Anchor coordinate pill respecting active Measurement Scale mode when angle is hovered or selected (skip if off-screen)
+          if (
+            (isSelected || isHoveredRay) &&
+            startScreen.x >= q1ClipLeft - 8 &&
+            startScreen.x <= mainRight + 8 &&
+            startScreen.y >= topRulerClip - 8 &&
+            startScreen.y <= q1ClipBottom + 8
+          ) {
             const anchorText = formatAnchorCoordinate(
               angle.anchorDate,
               resolvedCol,
@@ -1401,6 +1407,7 @@ export const GannCanvas: React.FC<GannCanvasProps> = ({
                 bottom: q1ClipBottom,
               },
               offsetY: angle.trend === "BUY" ? 18 : -18,
+              hasOverlayHud: transparentOverlay.enabled || master360Circle.enabled,
             });
           }
 
@@ -1986,6 +1993,7 @@ export const GannCanvas: React.FC<GannCanvasProps> = ({
         candles,
         currentTimeframe: timePerUnit || "1D",
         measurementScaleMode,
+        hasOverlayHud: transparentOverlay.enabled || master360Circle.enabled,
         baseUnit,
         q1ClipLeft,
         q1ClipTop: topRulerClip,
@@ -2090,9 +2098,17 @@ export const GannCanvas: React.FC<GannCanvasProps> = ({
         ctx.restore();
       }
 
-      // Compact Coordinate & Latch Preview Badge
+      // Compact Coordinate & Latch Preview Badge (respects active Measurement Scale mode)
       ctx.save();
-      const previewText = `${angleLabel} | ${preview.dateLabel} | \u20B9${preview.price.toLocaleString("en-IN")} | ${preview.latchType}`;
+      const anglePreviewCoord = formatAnchorCoordinate(
+        preview.dateLabel,
+        preview.gridCol,
+        preview.price,
+        candles,
+        timePerUnit || "1D",
+        measurementScaleMode
+      );
+      const previewText = `${angleLabel} | ${anglePreviewCoord} | ${preview.latchType}`;
       ctx.font = "bold 9.5px 'Courier New', Courier, monospace";
       const txtW = ctx.measureText(previewText).width;
       const bW = txtW + 12;
@@ -2147,9 +2163,17 @@ export const GannCanvas: React.FC<GannCanvasProps> = ({
       ctx.arc(sx, sy, 2.2, 0, Math.PI * 2);
       ctx.fill();
 
-      const dtText = sp.date ? formatSeedDateLabel(sp.date) : "Free";
+      const spCol = Math.max(0, Math.round(screenToWorld(sp.screenX, sp.screenY).x / baseUnit));
+      const spCoord = formatAnchorCoordinate(
+        sp.date || undefined,
+        spCol,
+        sp.price,
+        candles,
+        timePerUnit || "1D",
+        measurementScaleMode
+      );
       const snapIcon = sp.isCandleSnap ? "🧲" : "✦";
-      const badgeText = `${snapIcon} ${sp.polarity} · ${dtText} · ₹${sp.price.toLocaleString("en-IN", { maximumFractionDigits: 2 })}`;
+      const badgeText = `${snapIcon} ${sp.polarity} · ${spCoord}`;
       ctx.font = "bold 9.5px 'Courier New', Courier, monospace";
       const txtW = ctx.measureText(badgeText).width;
       const bW = txtW + 12;
@@ -2257,9 +2281,17 @@ export const GannCanvas: React.FC<GannCanvasProps> = ({
           ctx.fill();
           ctx.restore();
 
-          // Local Overlay Cursor Coordinate Readout Pill (stays clear of screen edges)
+          // Local Overlay Cursor Coordinate Readout Pill (respects active Measurement Scale mode)
           ctx.save();
-          const ovBadge = `[${ovBounds.sheetTitle}] x:${localX} y:${localY} | ₹${freePrice.toLocaleString("en-IN", { maximumFractionDigits: 2 })} | ${freeDate}`;
+          const ovCoordText = formatAnchorCoordinate(
+            freeDate,
+            freeCol,
+            freePrice,
+            candles,
+            timePerUnit || "1D",
+            measurementScaleMode
+          );
+          const ovBadge = `[${ovBounds.sheetTitle}] x:${localX} y:${localY} | ${ovCoordText}`;
           ctx.font = "bold 9.5px 'Courier New', Courier, monospace";
           const txtW = ctx.measureText(ovBadge).width;
           const bW = txtW + 12;
@@ -2300,21 +2332,10 @@ export const GannCanvas: React.FC<GannCanvasProps> = ({
       }
     }
 
-    // If crosshair is inactive or cursor is outside, exit cleanly
-    if (!isHovered || !showCrosshair) {
+    // If cursor is outside the chart, exit cleanly
+    if (!isHovered) {
       return;
     }
-
-    const snapScreen = worldToScreen(cursorGrid.col * baseUnit, cursorGrid.row * baseUnit);
-    const cx = Math.round(snapScreen.x);
-    const cy = Math.round(snapScreen.y);
-
-    // Boundary check
-    if (cx < -50 || cx > width + 50 || cy < -50 || cy > height + 50) {
-      return;
-    }
-
-    const snappedPrice = Math.max(0, (basePrice || 0) + cursorGrid.row * safePricePerUnit);
 
     const leftRulerWidth = showLeftAxis ? 84 : 0;
     const rightRulerWidth = showRightAxis ? 88 : 0;
@@ -2325,6 +2346,82 @@ export const GannCanvas: React.FC<GannCanvasProps> = ({
     const mainRight = Math.round(width - rightRulerWidth);
     const mainTop = Math.round(topRulerHeight);
     const mainBottom = Math.round(height - bottomRulerHeight);
+    const hasOverlayHud = transparentOverlay.enabled || master360Circle.enabled;
+
+    // 1d. Hovered 3-Tier Manual Seed Anchor Coordinate Callout (works even when Precision Crosshair is OFF)
+    let hoveredSeedAnchor: {
+      seed: (typeof tieredSeeds)[number];
+      pt: { x: number; y: number };
+      col: number;
+    } | null = null;
+    if (tieredSeeds.length > 0 && !isAngleDrawMode && !isLineDrawActive && !isSeedPickActive) {
+      const activeTf = timePerUnit || "1D";
+      let nearestDist = 14;
+      for (const sd of tieredSeeds) {
+        if (!isSeedVisibleOnTimeframe(sd, activeTf)) continue;
+        const sdCol = resolveSeedDisplayCol(sd, candles, activeTf);
+        const pt = worldToScreen(sdCol * baseUnit, priceToWorldY(Math.max(0, sd.price)));
+        const d = Math.hypot(cursorScreen.x - pt.x, cursorScreen.y - pt.y);
+        if (d <= nearestDist) {
+          nearestDist = d;
+          hoveredSeedAnchor = { seed: sd, pt, col: sdCol };
+        }
+      }
+      if (hoveredSeedAnchor) {
+        const seedQ1Left = Math.max(mainLeft, Math.round(pan.x));
+        const seedQ1Bottom = Math.min(mainBottom, Math.round(pan.y));
+        const sdCoord = formatAnchorCoordinate(
+          hoveredSeedAnchor.seed.date,
+          hoveredSeedAnchor.col,
+          hoveredSeedAnchor.seed.price,
+          candles,
+          activeTf,
+          measurementScaleMode
+        );
+        const sdColor = getFixedSeedColor(hoveredSeedAnchor.seed.polarity);
+        const sdTitle = hoveredSeedAnchor.seed.name ? `${hoveredSeedAnchor.seed.name} · ` : "";
+        const pillRect = drawClampedCalloutPill({
+          ctx,
+          text: `${hoveredSeedAnchor.seed.symbol} ${sdTitle}${sdCoord}`,
+          anchorX: hoveredSeedAnchor.pt.x,
+          anchorY: hoveredSeedAnchor.pt.y,
+          color: sdColor,
+          bounds: {
+            left: seedQ1Left,
+            right: mainRight,
+            top: mainTop,
+            bottom: seedQ1Bottom,
+          },
+          offsetY: hoveredSeedAnchor.seed.polarity === "HIGH" ? -20 : 20,
+          hasOverlayHud,
+        });
+        if (pillRect) {
+          newDirtyRects.push({
+            x: pillRect.x - 3,
+            y: pillRect.y - 3,
+            w: pillRect.w + 6,
+            h: pillRect.h + 6,
+          });
+        }
+      }
+    }
+
+    if (!showCrosshair) {
+      prevDirtyRectsRef.current = newDirtyRects.length > 0 ? newDirtyRects : null;
+      return;
+    }
+
+    const snapScreen = worldToScreen(cursorGrid.col * baseUnit, cursorGrid.row * baseUnit);
+    const cx = Math.round(snapScreen.x);
+    const cy = Math.round(snapScreen.y);
+
+    // Boundary check
+    if (cx < -50 || cx > width + 50 || cy < -50 || cy > height + 50) {
+      prevDirtyRectsRef.current = newDirtyRects.length > 0 ? newDirtyRects : null;
+      return;
+    }
+
+    const snappedPrice = Math.max(0, (basePrice || 0) + cursorGrid.row * safePricePerUnit);
 
     ctx.save();
 
@@ -2368,7 +2465,7 @@ export const GannCanvas: React.FC<GannCanvasProps> = ({
     ctx.stroke();
     newDirtyRects.push({ x: cx - 16, y: cy - 16, w: 32, h: 32 });
 
-    // 4. Snapped Coordinate HUD Floating Badge (Always shows exact T+no, Calendar Date, AND active cycle tag)
+    // 4. Snapped Coordinate HUD Floating Badge (respects Measurement Scale mode; suppressed during active line preview or seed hover to prevent pill collisions)
     const inchX = (cursorGrid.col / subdivisions).toFixed(2);
     const inchY = (cursorGrid.row / subdivisions).toFixed(2);
     const cursorDateStr = resolveDateForGridCol(candles, cursorGrid.col, timePerUnit);
@@ -2383,88 +2480,40 @@ export const GannCanvas: React.FC<GannCanvasProps> = ({
     const confluencePrefix = allCycleTags.length >= 2 ? "⚡CONFLUENCE " : "";
     const cycleSuffix =
       allCycleTags.length > 0 ? ` | ${confluencePrefix}${allCycleTags.join(" · ")}` : "";
-    const badgeText = `T+${cursorGrid.col} (${cursorDateStr}) | (${inchX}", ${inchY}") \u20B9${snappedPrice.toLocaleString("en-IN")}${cycleSuffix}`;
 
-    ctx.font = "bold 9px 'Courier New', Courier, monospace";
-    const txtW = ctx.measureText(badgeText).width;
-    const bW = txtW + 12;
-    const bH = 16;
-    let bX = cx + 8;
-    let bY = cy - 20;
+    const suppressCrosshairHud = Boolean((isLineDrawActive && linePreviewRef.current) || hoveredSeedAnchor);
+    if (!suppressCrosshairHud) {
+      const badgeText =
+        measurementScaleMode === "PRICE"
+          ? `₹${snappedPrice.toLocaleString("en-IN")} | (${inchY}")`
+          : measurementScaleMode === "TIME"
+          ? `T+${cursorGrid.col} (${cursorDateStr}) | (${inchX}")${cycleSuffix}`
+          : `T+${cursorGrid.col} (${cursorDateStr}) | (${inchX}", ${inchY}") \u20B9${snappedPrice.toLocaleString("en-IN")}${cycleSuffix}`;
 
-    if (bX + bW > width - 90) bX = Math.max(leftRulerWidth + 4, cx - bW - 8);
-    if (bY < 35) bY = cy + 18;
+      ctx.font = "bold 9px 'Courier New', Courier, monospace";
+      const txtW = ctx.measureText(badgeText).width;
+      const bW = txtW + 12;
+      const bH = 16;
+      let bX = cx + 8;
+      let bY = cy - 20;
 
-    ctx.fillStyle = activeDateMarker ? "rgba(250, 249, 245, 0.97)" : "rgba(247, 246, 240, 0.94)";
-    ctx.strokeStyle = activeDateMarker ? activeDateMarker.color : "rgba(74, 120, 102, 0.55)";
-    ctx.lineWidth = activeDateMarker ? 1.5 : 1;
-    ctx.beginPath();
-    if (ctx.roundRect) ctx.roundRect(bX, bY - 11, bW, bH, 3);
-    else ctx.rect(bX, bY - 11, bW, bH);
-    ctx.fill();
-    ctx.stroke();
+      if (bX + bW > width - 90) bX = Math.max(leftRulerWidth + 4, cx - bW - 8);
+      if (bY < 35) bY = cy + 18;
 
-    ctx.fillStyle = activeDateMarker ? activeDateMarker.color : "#2C2C2C";
-    ctx.textAlign = "left";
-    ctx.textBaseline = "middle";
-    ctx.fillText(badgeText, bX + 6, bY - 3);
-    newDirtyRects.push({ x: bX - 3, y: bY - 14, w: bW + 6, h: bH + 6 });
+      ctx.fillStyle = activeDateMarker ? "rgba(250, 249, 245, 0.97)" : "rgba(247, 246, 240, 0.94)";
+      ctx.strokeStyle = activeDateMarker ? activeDateMarker.color : "rgba(74, 120, 102, 0.55)";
+      ctx.lineWidth = activeDateMarker ? 1.5 : 1;
+      ctx.beginPath();
+      if (ctx.roundRect) ctx.roundRect(bX, bY - 11, bW, bH, 3);
+      else ctx.rect(bX, bY - 11, bW, bH);
+      ctx.fill();
+      ctx.stroke();
 
-    // 4b. Hovered 3-Tier Manual Seed Anchor Coordinate Callout (clamped inside Q1, never clutters idle seeds)
-    if (tieredSeeds.length > 0 && !isAngleDrawMode && !isLineDrawActive && !isSeedPickActive) {
-      const activeTf = timePerUnit || "1D";
-      const seedQ1Left = Math.max(mainLeft, Math.round(pan.x));
-      const seedQ1Bottom = Math.min(mainBottom, Math.round(pan.y));
-      let nearestSeed: (typeof tieredSeeds)[number] | null = null;
-      let nearestDist = 14;
-      let nearestPt = { x: 0, y: 0 };
-      let nearestCol = 0;
-      for (const sd of tieredSeeds) {
-        if (!isSeedVisibleOnTimeframe(sd, activeTf)) continue;
-        const sdCol = resolveSeedDisplayCol(sd, candles, activeTf);
-        const pt = worldToScreen(sdCol * baseUnit, priceToWorldY(Math.max(0, sd.price)));
-        const d = Math.hypot(cursorScreen.x - pt.x, cursorScreen.y - pt.y);
-        if (d <= nearestDist) {
-          nearestDist = d;
-          nearestSeed = sd;
-          nearestPt = pt;
-          nearestCol = sdCol;
-        }
-      }
-      if (nearestSeed) {
-        const sdCoord = formatAnchorCoordinate(
-          nearestSeed.date,
-          nearestCol,
-          nearestSeed.price,
-          candles,
-          activeTf,
-          measurementScaleMode
-        );
-        const sdColor = getFixedSeedColor(nearestSeed.polarity);
-        const sdTitle = nearestSeed.name ? `${nearestSeed.name} · ` : "";
-        const pillRect = drawClampedCalloutPill({
-          ctx,
-          text: `${nearestSeed.symbol} ${sdTitle}${sdCoord}`,
-          anchorX: nearestPt.x,
-          anchorY: nearestPt.y,
-          color: sdColor,
-          bounds: {
-            left: seedQ1Left,
-            right: mainRight,
-            top: mainTop,
-            bottom: seedQ1Bottom,
-          },
-          offsetY: nearestSeed.polarity === "HIGH" ? -20 : 20,
-        });
-        if (pillRect) {
-          newDirtyRects.push({
-            x: pillRect.x - 3,
-            y: pillRect.y - 3,
-            w: pillRect.w + 6,
-            h: pillRect.h + 6,
-          });
-        }
-      }
+      ctx.fillStyle = activeDateMarker ? activeDateMarker.color : "#2C2C2C";
+      ctx.textAlign = "left";
+      ctx.textBaseline = "middle";
+      ctx.fillText(badgeText, bX + 6, bY - 3);
+      newDirtyRects.push({ x: bX - 3, y: bY - 14, w: bW + 6, h: bH + 6 });
     }
 
     // 5. Live Snapped Indicators on Axis Tracks
@@ -2550,6 +2599,7 @@ export const GannCanvas: React.FC<GannCanvasProps> = ({
     activeLineTool,
     measurementScaleMode,
     activeTieredSeedPick,
+    tieredSeeds,
     selectedAngleKey,
     selectedAngleTrend,
     candles,
@@ -2851,6 +2901,8 @@ export const GannCanvas: React.FC<GannCanvasProps> = ({
           }
           break;
         case "Escape": {
+          // Guard against double-handling when MenuBarController already closed an open shelf on this keypress
+          if (e.defaultPrevented) return;
           // Priority 0: Cancel & revert an active in-progress line drag cleanly without corrupting Undo
           if (draggingLineRef.current) {
             e.preventDefault();
@@ -3939,12 +3991,20 @@ export const GannCanvas: React.FC<GannCanvasProps> = ({
             whiteSpace: "nowrap",
           }}
         >
-          {angleHoverTooltip.angle.label} | {angleHoverTooltip.angle.anchorDate} @ ₹
-          {angleHoverTooltip.angle.anchorPrice.toLocaleString("en-IN")} | Click to select
+          {angleHoverTooltip.angle.label} |{" "}
+          {formatAnchorCoordinate(
+            angleHoverTooltip.angle.anchorDate,
+            angleHoverTooltip.angle.anchorCol,
+            angleHoverTooltip.angle.anchorPrice,
+            candles,
+            timePerUnit || "1D",
+            measurementScaleMode
+          )}{" "}
+          | Click to select
         </div>
       )}
 
-      {/* Floating Independent Line Tool Status Pill (Standard Trendline, Horizontal, Vertical) */}
+      {/* Floating Independent Line Tool Status Pill (Standard Trendline, Ray, Extended, Horizontal, Vertical) */}
       {activeLineTool !== "NONE" && (
         <div
           onMouseDown={(e) => e.stopPropagation()}
@@ -3969,6 +4029,23 @@ export const GannCanvas: React.FC<GannCanvasProps> = ({
           }}
         >
           <strong>✏️ {getLineToolLabel(activeLineTool).toUpperCase()}:</strong>
+          <span
+            style={{
+              padding: "1px 5px",
+              borderRadius: "4px",
+              fontSize: "9px",
+              fontWeight: "bold",
+              backgroundColor: "rgba(15, 118, 110, 0.14)",
+              color: "#0F766E",
+            }}
+            title="Active Measurement Scale Mode (change inside Lines menu)"
+          >
+            {measurementScaleMode === "PRICE"
+              ? "₹ Price"
+              : measurementScaleMode === "TIME"
+              ? "⏱ Time"
+              : "₹+⏱ Both"}
+          </span>
           <span>
             {activeLineTool === "TRENDLINE"
               ? hasPendingLineStart
@@ -4090,8 +4167,16 @@ export const GannCanvas: React.FC<GannCanvasProps> = ({
             ✓ {getTierDisplayName(seedPlacementBanner.tier)} {seedPlacementBanner.polarity} Locked:
           </strong>
           <span>
-            {seedPlacementBanner.date ? formatSeedDateLabel(seedPlacementBanner.date) : "Origin"} @{" "}
-            <strong>₹{seedPlacementBanner.price.toLocaleString("en-IN", { maximumFractionDigits: 2 })}</strong>{" "}
+            <strong>
+              {formatAnchorCoordinate(
+                seedPlacementBanner.date || undefined,
+                0,
+                seedPlacementBanner.price,
+                candles,
+                timePerUnit || "1D",
+                measurementScaleMode
+              )}
+            </strong>{" "}
             ({seedPlacementBanner.inspectTimeframe})
           </span>
           <button
@@ -4223,7 +4308,14 @@ export const GannCanvas: React.FC<GannCanvasProps> = ({
           />
           <strong style={{ color: selectedAngleObj.color }}>{selectedAngleObj.label}</strong>
           <span style={{ color: "#4A5A52", fontSize: "10px" }}>
-            {selectedAngleObj.anchorDate} @ ₹{selectedAngleObj.anchorPrice.toLocaleString("en-IN")}
+            {formatAnchorCoordinate(
+              selectedAngleObj.anchorDate,
+              selectedAngleObj.anchorCol,
+              selectedAngleObj.anchorPrice,
+              candles,
+              timePerUnit || "1D",
+              measurementScaleMode
+            )}
           </span>
           <button
             onClick={() => {
@@ -4325,7 +4417,16 @@ export const GannCanvas: React.FC<GannCanvasProps> = ({
               borderBottom: "1px solid rgba(74, 120, 102, 0.2)",
             }}
           >
-            {angleContextMenu.angle.label} ({angleContextMenu.angle.anchorDate})
+            {angleContextMenu.angle.label} (
+            {formatAnchorCoordinate(
+              angleContextMenu.angle.anchorDate,
+              angleContextMenu.angle.anchorCol,
+              angleContextMenu.angle.anchorPrice,
+              candles,
+              timePerUnit || "1D",
+              measurementScaleMode
+            )}
+            )
           </div>
           <button
             onClick={() => {

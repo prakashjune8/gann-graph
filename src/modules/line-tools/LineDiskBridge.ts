@@ -1,7 +1,9 @@
 import { IndependentLineDrawing, sanitizeLineDrawingsList } from "./LineToolsEngine";
+import { MeasurementScaleMode, sanitizeMeasurementScaleMode } from "./CoordinateReadoutFormatter";
 import { isPermittedIndianInstrument } from "../../utils/indianInstrumentFilter";
 
 const LOCAL_LINES_BY_SYMBOL_KEY = "gann_line_drawings_by_symbol_v1";
+const LOCAL_SCALE_MODE_BY_SYMBOL_KEY = "gann_measurement_scale_by_symbol_v1";
 
 type HydrationCallback = (bySymbol: Record<string, IndependentLineDrawing[]>) => void;
 
@@ -14,9 +16,11 @@ type HydrationCallback = (bySymbol: Record<string, IndependentLineDrawing[]>) =>
  */
 class LineDiskBridgeClass {
   private bySymbol: Record<string, IndependentLineDrawing[]> = {};
+  private measurementScaleBySymbol: Record<string, MeasurementScaleMode> = {};
   private hasHydratedFromDesktop = false;
   private isHydrating = false;
   private dirtySymbols = new Set<string>();
+  private dirtyScaleSymbols = new Set<string>();
   private hydrationListeners = new Set<HydrationCallback>();
   private writeInFlight = false;
   private pendingWrite = false;
@@ -36,14 +40,28 @@ class LineDiskBridgeClass {
     if (typeof window === "undefined" || typeof window.localStorage === "undefined") return;
     try {
       const raw = window.localStorage.getItem(LOCAL_LINES_BY_SYMBOL_KEY);
-      if (!raw) return;
-      const parsed = JSON.parse(raw);
-      if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
-        for (const [sym, list] of Object.entries(parsed)) {
-          if (!isPermittedIndianInstrument(sym)) continue;
-          const clean = sanitizeLineDrawingsList(list);
-          if (clean.length > 0) {
-            this.bySymbol[this.normalizeSymbol(sym)] = clean;
+      if (raw) {
+        const parsed = JSON.parse(raw);
+        if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
+          for (const [sym, list] of Object.entries(parsed)) {
+            if (!isPermittedIndianInstrument(sym)) continue;
+            const clean = sanitizeLineDrawingsList(list);
+            if (clean.length > 0) {
+              this.bySymbol[this.normalizeSymbol(sym)] = clean;
+            }
+          }
+        }
+      }
+      const rawScale = window.localStorage.getItem(LOCAL_SCALE_MODE_BY_SYMBOL_KEY);
+      if (rawScale) {
+        const parsedScale = JSON.parse(rawScale);
+        if (parsedScale && typeof parsedScale === "object" && !Array.isArray(parsedScale)) {
+          for (const [sym, mode] of Object.entries(parsedScale)) {
+            if (!isPermittedIndianInstrument(sym)) continue;
+            const cleanMode = sanitizeMeasurementScaleMode(mode);
+            if (cleanMode !== "PRICE_TIME") {
+              this.measurementScaleBySymbol[this.normalizeSymbol(sym)] = cleanMode;
+            }
           }
         }
       }
@@ -56,6 +74,10 @@ class LineDiskBridgeClass {
     if (typeof window === "undefined" || typeof window.localStorage === "undefined") return;
     try {
       window.localStorage.setItem(LOCAL_LINES_BY_SYMBOL_KEY, JSON.stringify(this.bySymbol));
+      window.localStorage.setItem(
+        LOCAL_SCALE_MODE_BY_SYMBOL_KEY,
+        JSON.stringify(this.measurementScaleBySymbol)
+      );
     } catch {
       // Ignore quota errors
     }
@@ -85,7 +107,10 @@ class LineDiskBridgeClass {
     this.writeInFlight = true;
     this.pendingWrite = false;
 
-    const payload = { bySymbol: { ...this.bySymbol } };
+    const payload = {
+      bySymbol: { ...this.bySymbol },
+      measurementScaleBySymbol: { ...this.measurementScaleBySymbol },
+    };
     void saver(payload)
       .catch(() => {
         // Non-fatal in browser/dev mode
@@ -106,30 +131,52 @@ class LineDiskBridgeClass {
     this.isHydrating = true;
     try {
       const res = await loader();
-      if (res && res.success && res.bySymbol && typeof res.bySymbol === "object") {
-        const merged: Record<string, IndependentLineDrawing[]> = {};
-        for (const [sym, list] of Object.entries(res.bySymbol)) {
-          if (!isPermittedIndianInstrument(sym)) continue;
-          const clean = sanitizeLineDrawingsList(list);
-          if (clean.length > 0) {
-            merged[this.normalizeSymbol(sym)] = clean;
+      if (res && res.success) {
+        if (res.bySymbol && typeof res.bySymbol === "object") {
+          const merged: Record<string, IndependentLineDrawing[]> = {};
+          for (const [sym, list] of Object.entries(res.bySymbol)) {
+            if (!isPermittedIndianInstrument(sym)) continue;
+            const clean = sanitizeLineDrawingsList(list);
+            if (clean.length > 0) {
+              merged[this.normalizeSymbol(sym)] = clean;
+            }
           }
-        }
-        // Preserve any local mutations made before hydration settled
-        for (const dirtySym of this.dirtySymbols) {
-          if (this.bySymbol[dirtySym] && this.bySymbol[dirtySym].length > 0) {
-            merged[dirtySym] = this.bySymbol[dirtySym];
-          } else {
-            delete merged[dirtySym];
+          // Preserve any local mutations made before hydration settled
+          for (const dirtySym of this.dirtySymbols) {
+            if (this.bySymbol[dirtySym] && this.bySymbol[dirtySym].length > 0) {
+              merged[dirtySym] = this.bySymbol[dirtySym];
+            } else {
+              delete merged[dirtySym];
+            }
           }
+          this.bySymbol = merged;
         }
-        this.bySymbol = merged;
+        if (res.measurementScaleBySymbol && typeof res.measurementScaleBySymbol === "object") {
+          const mergedScale: Record<string, MeasurementScaleMode> = {};
+          for (const [sym, mode] of Object.entries(res.measurementScaleBySymbol)) {
+            if (!isPermittedIndianInstrument(sym)) continue;
+            const cleanMode = sanitizeMeasurementScaleMode(mode);
+            if (cleanMode !== "PRICE_TIME") {
+              mergedScale[this.normalizeSymbol(sym)] = cleanMode;
+            }
+          }
+          for (const dirtySym of this.dirtyScaleSymbols) {
+            const localMode = this.measurementScaleBySymbol[dirtySym];
+            if (localMode && localMode !== "PRICE_TIME") {
+              mergedScale[dirtySym] = localMode;
+            } else {
+              delete mergedScale[dirtySym];
+            }
+          }
+          this.measurementScaleBySymbol = mergedScale;
+        }
         this.writeLocalStorage();
       }
       this.hasHydratedFromDesktop = true;
       this.cleanupHydrationHooks();
-      if (this.dirtySymbols.size > 0) {
+      if (this.dirtySymbols.size > 0 || this.dirtyScaleSymbols.size > 0) {
         this.dirtySymbols.clear();
+        this.dirtyScaleSymbols.clear();
         this.flushDesktopDiskSerialized();
       }
       for (const cb of this.hydrationListeners) {
@@ -194,6 +241,29 @@ class LineDiskBridgeClass {
     this.writeLocalStorage();
     if (!this.hasHydratedFromDesktop) {
       this.dirtySymbols.add(key);
+    } else {
+      this.flushDesktopDiskSerialized();
+    }
+  }
+
+  public getMeasurementScaleForSymbol(symbol: string): MeasurementScaleMode {
+    const key = this.normalizeSymbol(symbol);
+    if (!key || !isPermittedIndianInstrument(key)) return "PRICE_TIME";
+    return sanitizeMeasurementScaleMode(this.measurementScaleBySymbol[key]);
+  }
+
+  public saveMeasurementScaleForSymbol(symbol: string, mode: MeasurementScaleMode): void {
+    const key = this.normalizeSymbol(symbol);
+    if (!key || !isPermittedIndianInstrument(key)) return;
+    const clean = sanitizeMeasurementScaleMode(mode);
+    if (clean !== "PRICE_TIME") {
+      this.measurementScaleBySymbol[key] = clean;
+    } else {
+      delete this.measurementScaleBySymbol[key];
+    }
+    this.writeLocalStorage();
+    if (!this.hasHydratedFromDesktop) {
+      this.dirtyScaleSymbols.add(key);
     } else {
       this.flushDesktopDiskSerialized();
     }

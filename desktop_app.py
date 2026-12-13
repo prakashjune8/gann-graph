@@ -344,18 +344,37 @@ class VaultJsApi:
                 clean_map[sym_key] = clean_list
         return clean_map
 
+    def _sanitize_measurement_scale_map(self, raw_map):
+        clean_map = {}
+        if not isinstance(raw_map, dict):
+            return clean_map
+        valid_modes = {"PRICE", "TIME", "PRICE_TIME"}
+        for sym, mode in raw_map.items():
+            if not self._is_allowed_indian_symbol(sym) or not isinstance(mode, str):
+                continue
+            m = mode.strip().upper()
+            if m in valid_modes and m != "PRICE_TIME":
+                clean_map[sym.strip().upper()] = m
+        return clean_map
+
     def load_line_drawings(self):
         path = self._get_line_drawings_path()
         with self._lines_lock:
             try:
                 if not os.path.exists(path):
-                    return {"success": True, "bySymbol": {}, "path": path}
+                    return {"success": True, "bySymbol": {}, "measurementScaleBySymbol": {}, "path": path}
                 with open(path, "r", encoding="utf-8") as f:
                     data = json.load(f)
                 if isinstance(data, dict):
                     by_sym = self._sanitize_line_drawings_map(data.get("bySymbol"))
-                    return {"success": True, "bySymbol": by_sym, "path": path}
-                return {"success": True, "bySymbol": {}, "path": path}
+                    scale_by_sym = self._sanitize_measurement_scale_map(data.get("measurementScaleBySymbol"))
+                    return {
+                        "success": True,
+                        "bySymbol": by_sym,
+                        "measurementScaleBySymbol": scale_by_sym,
+                        "path": path,
+                    }
+                return {"success": True, "bySymbol": {}, "measurementScaleBySymbol": {}, "path": path}
             except json.JSONDecodeError as e:
                 quarantine = f"{path}.corrupt.{int(time.time())}"
                 try:
@@ -363,23 +382,31 @@ class VaultJsApi:
                     print(f"[DESKTOP-APP] Quarantined corrupt line_drawings.json -> {quarantine}: {e}", flush=True)
                 except Exception:
                     pass
-                return {"success": True, "bySymbol": {}, "path": path, "recovered": True}
+                return {"success": True, "bySymbol": {}, "measurementScaleBySymbol": {}, "path": path, "recovered": True}
             except Exception as e:
                 print(f"[DESKTOP-APP] Failed to load line drawings from {path}: {e}", flush=True)
-                return {"success": False, "bySymbol": {}, "path": path, "message": str(e)}
+                return {"success": False, "bySymbol": {}, "measurementScaleBySymbol": {}, "path": path, "message": str(e)}
 
     def save_line_drawings(self, payload=None):
         path = self._get_line_drawings_path()
         with self._lines_lock:
             try:
                 by_sym = {}
+                scale_by_sym = {}
                 if isinstance(payload, dict):
                     by_sym = self._sanitize_line_drawings_map(payload.get("bySymbol"))
+                    scale_by_sym = self._sanitize_measurement_scale_map(payload.get("measurementScaleBySymbol"))
                 tmp_path = f"{path}.{threading.get_ident()}.tmp"
                 with open(tmp_path, "w", encoding="utf-8") as f:
-                    json.dump({"bySymbol": by_sym}, f, indent=2, ensure_ascii=False, allow_nan=False)
+                    json.dump(
+                        {"bySymbol": by_sym, "measurementScaleBySymbol": scale_by_sym},
+                        f,
+                        indent=2,
+                        ensure_ascii=False,
+                        allow_nan=False,
+                    )
                 os.replace(tmp_path, path)
-                return {"success": True, "symbols": len(by_sym), "path": path}
+                return {"success": True, "symbols": len(by_sym), "scaleSymbols": len(scale_by_sym), "path": path}
             except Exception as e:
                 print(f"[DESKTOP-APP] Failed to save line drawings to {path}: {e}", flush=True)
                 return {"success": False, "path": path, "message": str(e)}

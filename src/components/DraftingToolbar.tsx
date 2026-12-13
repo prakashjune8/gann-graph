@@ -38,11 +38,13 @@ import {
 } from "../modules/menu-bar";
 import {
   MeasurementScaleMode,
+  safeNonNeg,
   formatInrPrice,
   formatCoordDateTime,
   formatAnchorCoordinate,
   formatTrendlineSpan,
 } from "../modules/line-tools";
+import { resolveAngleDisplayCol } from "../modules/custom-angles";
 import { SeedPopover } from "../modules/manual-seeds";
 
 const LineDrawingsPopoverList: React.FC<{
@@ -86,15 +88,21 @@ const LineDrawingsPopoverList: React.FC<{
             : ln.type === "EXTENDED"
             ? "Extended"
             : "Trendline";
+        const resolveCol = (dateStr: string | undefined, fallbackCol: number): number =>
+          candles.length > 0 && dateStr
+            ? safeNonNeg(resolveAngleDisplayCol(dateStr, safeNonNeg(fallbackCol), candles, activeTf))
+            : safeNonNeg(fallbackCol);
+        const sCol = resolveCol(ln.startDate, ln.startCol);
+        const eCol = resolveCol(ln.endDate, ln.endCol);
         let coordSummary = "";
         if (ln.type === "HORIZONTAL") {
           coordSummary = formatInrPrice(ln.startPrice);
         } else if (ln.type === "VERTICAL") {
-          coordSummary = formatCoordDateTime(ln.startDate, ln.startCol, candles, activeTf);
+          coordSummary = formatCoordDateTime(ln.startDate, sCol, candles, activeTf);
         } else {
           const sCoord = formatAnchorCoordinate(
             ln.startDate,
-            ln.startCol,
+            sCol,
             ln.startPrice,
             candles,
             activeTf,
@@ -102,16 +110,16 @@ const LineDrawingsPopoverList: React.FC<{
           );
           const eCoord = formatAnchorCoordinate(
             ln.endDate,
-            ln.endCol,
+            eCol,
             ln.endPrice,
             candles,
             activeTf,
             measurementScaleMode
           );
           const span = formatTrendlineSpan(
-            ln.startCol,
+            sCol,
             ln.startPrice,
-            ln.endCol,
+            eCol,
             ln.endPrice,
             activeTf,
             measurementScaleMode
@@ -982,6 +990,25 @@ export const DraftingToolbar: React.FC<DraftingToolbarProps> = ({
           >
             <span>╱</span>
             {!barLayout.isCompactViewport && <span>{getLabel("frontline.LINES", "Lines")}</span>}
+            {measurementScaleMode !== "PRICE_TIME" && (
+              <span
+                style={{
+                  fontSize: "8.5px",
+                  fontWeight: "bold",
+                  color: "#0F766E",
+                  padding: "0 3px",
+                  borderRadius: "3px",
+                  backgroundColor: "rgba(15, 118, 110, 0.14)",
+                }}
+                title={
+                  measurementScaleMode === "PRICE"
+                    ? "Active Measurement Scale: Pure Price (₹)"
+                    : "Active Measurement Scale: Pure Time"
+                }
+              >
+                {measurementScaleMode === "PRICE" ? "₹" : "⏱"}
+              </span>
+            )}
             {lineDrawingsCount > 0 && (
               <span style={MenuBarUISupport.getBadgeStyle("#0F766E", "#FFFFFF")}>
                 {lineDrawingsCount}
@@ -1044,15 +1071,34 @@ export const DraftingToolbar: React.FC<DraftingToolbarProps> = ({
                   borderBottom: "1px solid rgba(15, 118, 110, 0.18)",
                 }}
               >
-                <span style={{ fontSize: "8px", fontWeight: "bold", color: "#546E7A", letterSpacing: "0.3px" }}>
-                  MEASUREMENT SCALE
+                <span
+                  onContextMenu={onRenameContext("lines.MEASUREMENT_SCALE", "MEASUREMENT SCALE", "Measurement Scale Header")}
+                  title="Right-click to rename (1D Horizontal/Vertical lines retain their intrinsic ₹/Time axis)"
+                  style={{ fontSize: "8px", fontWeight: "bold", color: "#546E7A", letterSpacing: "0.3px" }}
+                >
+                  {getLabel("lines.MEASUREMENT_SCALE", "MEASUREMENT SCALE")}
                 </span>
                 <div style={{ display: "grid", gridTemplateColumns: "repeat(3, 1fr)", gap: "3px" }}>
                   {(
                     [
-                      { id: "PRICE", label: "₹ Price", title: "1. Pure Price in Rupee (₹) & Δ₹" },
-                      { id: "TIME", label: "⏱ Time", title: "2. Pure Time (Date/Time & ΔBars)" },
-                      { id: "PRICE_TIME", label: "₹+⏱ Both", title: "3. Combination of Price (₹) and Time" },
+                      {
+                        id: "PRICE",
+                        labelKey: "lines.SCALE_PRICE",
+                        defaultLabel: "₹ Price",
+                        title: "1. Pure Price in Rupee (₹) & Δ₹ (Horizontal/Vertical keep intrinsic axis; right-click to rename)",
+                      },
+                      {
+                        id: "TIME",
+                        labelKey: "lines.SCALE_TIME",
+                        defaultLabel: "⏱ Time",
+                        title: "2. Pure Time (Date/Time & elapsed span; Horizontal/Vertical keep intrinsic axis; right-click to rename)",
+                      },
+                      {
+                        id: "PRICE_TIME",
+                        labelKey: "lines.SCALE_PRICE_TIME",
+                        defaultLabel: "₹+⏱ Both",
+                        title: "3. Combination of Price (₹) and Time with ₹/unit slope (right-click to rename)",
+                      },
                     ] as const
                   ).map((opt) => {
                     const isSelectedMode = measurementScaleMode === opt.id;
@@ -1060,6 +1106,7 @@ export const DraftingToolbar: React.FC<DraftingToolbarProps> = ({
                       <button
                         key={opt.id}
                         onClick={() => setMeasurementScaleMode(opt.id)}
+                        onContextMenu={onRenameContext(opt.labelKey, opt.defaultLabel, `Measurement Mode: ${opt.defaultLabel}`)}
                         title={opt.title}
                         style={{
                           ...buttonStyle,
@@ -1073,7 +1120,7 @@ export const DraftingToolbar: React.FC<DraftingToolbarProps> = ({
                           whiteSpace: "nowrap",
                         }}
                       >
-                        {opt.label}
+                        {getLabel(opt.labelKey, opt.defaultLabel)}
                       </button>
                     );
                   })}

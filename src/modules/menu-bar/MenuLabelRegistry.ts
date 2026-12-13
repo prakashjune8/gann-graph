@@ -63,6 +63,10 @@ export const MENU_LABEL_DEFINITIONS: readonly MenuLabelDefinition[] = [
 
   // Lines Shelf Components
   { key: "lines.HEADER", group: "LINES", defaultLabel: "LINE TOOLS", description: "Lines shelf title header" },
+  { key: "lines.MEASUREMENT_SCALE", group: "LINES", defaultLabel: "MEASUREMENT SCALE", description: "Measurement Scale section header" },
+  { key: "lines.SCALE_PRICE", group: "LINES", defaultLabel: "₹ Price", description: "Pure Price (INR) measurement mode button" },
+  { key: "lines.SCALE_TIME", group: "LINES", defaultLabel: "⏱ Time", description: "Pure Time measurement mode button" },
+  { key: "lines.SCALE_PRICE_TIME", group: "LINES", defaultLabel: "₹+⏱ Both", description: "Price + Time measurement mode button" },
   { key: "lines.TRENDLINE", group: "LINES", defaultLabel: "Standard Trendline", description: "2-point trendline tool" },
   { key: "lines.RAY", group: "LINES", defaultLabel: "Ray", description: "2-point forward ray tool" },
   { key: "lines.EXTENDED", group: "LINES", defaultLabel: "Extended Line", description: "2-point bidirectional extended line tool" },

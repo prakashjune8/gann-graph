@@ -713,7 +713,12 @@ export const useGridState = create<GridState>((set, get) => ({
   selectedLineId: null,
   hoveredLineId: null,
   measurementScaleMode: "PRICE_TIME",
-  setMeasurementScaleMode: (mode) => set({ measurementScaleMode: sanitizeMeasurementScaleMode(mode) }),
+  setMeasurementScaleMode: (mode) =>
+    set((s) => {
+      const clean = sanitizeMeasurementScaleMode(mode);
+      LineDiskBridge.saveMeasurementScaleForSymbol(s.activeSymbol, clean);
+      return { measurementScaleMode: clean };
+    }),
   setActiveLineTool: (tool) =>
     set((s) => ({
       activeLineTool: tool,
@@ -2240,25 +2245,39 @@ export const useGridState = create<GridState>((set, get) => ({
   },
 }));
 
-// Hydrate permanent desktop disk line drawings for the active symbol once PyWebView bridge settles
+// Hydrate permanent desktop disk line drawings & measurement scale mode for the active symbol once PyWebView bridge settles
 LineDiskBridge.onHydrated(() => {
   const s = useGridState.getState();
-  if (s.lineDrawings.length > 0) return;
   const sym = (s.activeSymbol || "NIFTY 50").trim().toUpperCase();
-  const diskLines = LineDiskBridge.getLinesForSymbol(sym);
-  if (diskLines.length === 0) return;
-  const activeTf = s.timePerUnit || "1D";
-  const candles = s.candles;
-  const hydrated = diskLines.map((l) => ({
-    ...l,
-    startCol:
-      l.startDate && candles.length > 0
-        ? safeNonNeg(resolveAngleDisplayCol(l.startDate, l.startCol, candles, activeTf))
-        : safeNonNeg(l.startCol, 0),
-    endCol:
-      l.endDate && candles.length > 0
-        ? safeNonNeg(resolveAngleDisplayCol(l.endDate, l.endCol, candles, activeTf))
-        : safeNonNeg(l.endCol, 0),
-  }));
-  useGridState.setState({ lineDrawings: hydrated });
+  const updates: Partial<GridState> = {};
+
+  if (s.lineDrawings.length === 0) {
+    const diskLines = LineDiskBridge.getLinesForSymbol(sym);
+    if (diskLines.length > 0) {
+      const activeTf = s.timePerUnit || "1D";
+      const candles = s.candles;
+      updates.lineDrawings = diskLines.map((l) => ({
+        ...l,
+        startCol:
+          l.startDate && candles.length > 0
+            ? safeNonNeg(resolveAngleDisplayCol(l.startDate, l.startCol, candles, activeTf))
+            : safeNonNeg(l.startCol, 0),
+        endCol:
+          l.endDate && candles.length > 0
+            ? safeNonNeg(resolveAngleDisplayCol(l.endDate, l.endCol, candles, activeTf))
+            : safeNonNeg(l.endCol, 0),
+      }));
+    }
+  }
+
+  if (s.measurementScaleMode === "PRICE_TIME") {
+    const diskScale = LineDiskBridge.getMeasurementScaleForSymbol(sym);
+    if (diskScale !== "PRICE_TIME") {
+      updates.measurementScaleMode = diskScale;
+    }
+  }
+
+  if (Object.keys(updates).length > 0) {
+    useGridState.setState(updates);
+  }
 });

@@ -1,5 +1,5 @@
 import { CandleData } from "../../types/gann";
-import { getTimeframeMinutes } from "../../utils/indianInstrumentFilter";
+import { getTimeframeMinutes, parseTimeframeSpec } from "../../utils/indianInstrumentFilter";
 import { resolveDateForGridCol } from "../time-cycles";
 
 const MONTH_ABBR = [
@@ -31,6 +31,13 @@ export interface CalloutClipBounds {
   bottom: number;
 }
 
+export interface CalloutRect {
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+}
+
 /**
  * Formats a non-negative INR price cleanly for Indian indices, NIFTY 50 options,
  * and MCX base metals & energy futures (strictly >= 0, never NaN/Infinity).
@@ -45,10 +52,11 @@ export function formatInrPrice(price: number): string {
 }
 
 /**
- * Formats a signed INR price difference (e.g., "+₹412.5" or "-₹85.2").
+ * Formats a signed INR price difference (e.g., "+₹412.5" or "-₹85.2"),
+ * snapping sub-5e-5 noise cleanly to "₹0" so "+₹0"/"-₹0" never appear.
  */
 export function formatSignedInrDelta(delta: number): string {
-  if (!Number.isFinite(delta) || Math.abs(delta) < 1e-6) return "₹0";
+  if (!Number.isFinite(delta) || Math.abs(delta) < 5e-5) return "₹0";
   const sign = delta > 0 ? "+" : "-";
   const abs = Math.abs(delta);
   const maxFrac = abs > 0 && abs < 1 ? 4 : 2;
@@ -58,11 +66,43 @@ export function formatSignedInrDelta(delta: number): string {
   })}`;
 }
 
+function parseDateParts(raw: string): {
+  yyyy: string;
+  mm: string;
+  dd: string;
+  hh?: string;
+  mi?: string;
+} | null {
+  const ymd = raw.match(/^(\d{4})[-/](\d{1,2})[-/](\d{1,2})(?:[T\s](\d{1,2}):(\d{2}))?/);
+  if (ymd) {
+    return {
+      yyyy: ymd[1],
+      mm: String(parseInt(ymd[2], 10)).padStart(2, "0"),
+      dd: String(parseInt(ymd[3], 10)).padStart(2, "0"),
+      hh: ymd[4] !== undefined ? String(parseInt(ymd[4], 10)).padStart(2, "0") : undefined,
+      mi: ymd[5],
+    };
+  }
+  // Indian DD-MM-YYYY / DD/MM/YYYY fallback
+  const dmy = raw.match(/^(\d{1,2})[-/](\d{1,2})[-/](\d{4})(?:[T\s](\d{1,2}):(\d{2}))?/);
+  if (dmy) {
+    return {
+      yyyy: dmy[3],
+      mm: String(parseInt(dmy[2], 10)).padStart(2, "0"),
+      dd: String(parseInt(dmy[1], 10)).padStart(2, "0"),
+      hh: dmy[4] !== undefined ? String(parseInt(dmy[4], 10)).padStart(2, "0") : undefined,
+      mi: dmy[5],
+    };
+  }
+  return null;
+}
+
 /**
  * Formats a resolved date/timestamp string cleanly according to active timeframe:
  * - HTF (1M, 1W, 1D): "DD MMM YYYY" (e.g. "14 Oct 2024")
- * - Intraday (1m..60m/1H/custom): "DD MMM HH:MM" (e.g. "14 Oct 11:30")
- * Falls back seamlessly to resolveDateForGridCol (including future-extrapolated columns).
+ * - Intraday (1m..60m/1H/custom): "DD MMM HH:MM" (e.g. "14 Oct 11:30"),
+ *   preserving valid HTF date-only strings instead of overwriting them with wrong intraday dates,
+ *   and prefixing "~" on future-extrapolated intraday projections beyond the last bar.
  */
 export function formatCoordDateTime(
   dateOrTs: string | undefined,
@@ -75,40 +115,58 @@ export function formatCoordDateTime(
   const safeCol = Number.isFinite(col) && col >= 0 ? col : 0;
 
   let raw = typeof dateOrTs === "string" ? dateOrTs.trim() : "";
-  // On intraday charts, if stored date has no HH:MM, resolve from active candles/col
   const hasTime = /\d{1,2}:\d{2}/.test(raw);
-  if ((!raw || raw.startsWith("T+") || (isIntraday && !hasTime)) && candles && candles.length > 0) {
+  const isFutureIntraday =
+    isIntraday &&
+    candles !== undefined &&
+    candles.length > 0 &&
+    safeCol > candles[candles.length - 1].gridCol + 0.5;
+
+  if ((!raw || raw.startsWith("T+")) && candles && candles.length > 0) {
     raw = resolveDateForGridCol(candles as CandleData[], Math.round(safeCol), currentTimeframe);
+  } else if (isIntraday && raw && !hasTime && candles && candles.length > 0) {
+    // Only enrich a date-only HTF anchor with intraday HH:MM if the resolved candle is on the EXACT same calendar day
+    const origParts = parseDateParts(raw);
+    const resolved = resolveDateForGridCol(candles as CandleData[], Math.round(safeCol), currentTimeframe);
+    const resParts = parseDateParts(resolved);
+    if (
+      origParts &&
+      resParts &&
+      origParts.yyyy === resParts.yyyy &&
+      origParts.mm === resParts.mm &&
+      origParts.dd === resParts.dd &&
+      resParts.hh !== undefined
+    ) {
+      raw = resolved;
+    }
   }
 
   if (!raw || raw.startsWith("T+")) {
     return `T+${Math.round(safeCol)}`;
   }
 
-  const m = raw.match(/^(\d{4})[-/](\d{1,2})[-/](\d{1,2})(?:[T\s](\d{1,2}):(\d{2}))?/);
-  if (!m) {
+  const parts = parseDateParts(raw);
+  if (!parts) {
     return raw.slice(0, isIntraday ? 16 : 10);
   }
 
-  const year = m[1];
-  const monthIdx = parseInt(m[2], 10) - 1;
-  const day = String(parseInt(m[3], 10)).padStart(2, "0");
-  const mon = MONTH_ABBR[monthIdx] || m[2];
+  const monthIdx = parseInt(parts.mm, 10) - 1;
+  const mon = MONTH_ABBR[monthIdx] || parts.mm;
 
-  if (isIntraday && m[4] !== undefined && m[5] !== undefined) {
-    const hh = String(parseInt(m[4], 10)).padStart(2, "0");
-    return `${day} ${mon} ${hh}:${m[5]}`;
+  if (isIntraday && parts.hh !== undefined && parts.mi !== undefined) {
+    const prefix = isFutureIntraday ? "~" : "";
+    return `${prefix}${parts.dd} ${mon} ${parts.hh}:${parts.mi}`;
   }
 
-  return `${day} ${mon} ${year}`;
+  return `${parts.dd} ${mon} ${parts.yyyy}`;
 }
 
 /**
  * Formats an elapsed time/bar span cleanly for Pure Time and Price+Time modes:
  * - Intraday: "12 bars (3h)" or "15 bars (45m)"
- * - Daily: "18 bars (18d)"
- * - Weekly: "8 bars (8w)"
- * - Monthly: "6 bars (6mo)"
+ * - Daily (1D natural calendar columns): "18 cal days" (never mislabels calendar days as trading bars)
+ * - Weekly (1W): "8 wks"
+ * - Monthly (1M): "6 mos"
  */
 export function formatElapsedTimeSpan(
   startCol: number,
@@ -117,29 +175,35 @@ export function formatElapsedTimeSpan(
 ): string {
   const safeSCol = Number.isFinite(startCol) && startCol >= 0 ? startCol : 0;
   const safeECol = Number.isFinite(endCol) && endCol >= 0 ? endCol : 0;
-  const barSpan = Math.round(Math.abs(safeECol - safeSCol));
-  const unitLabel = barSpan === 1 ? "bar" : "bars";
-  const tf = (currentTimeframe || "1D").trim();
-  const tfMin = getTimeframeMinutes(tf) ?? 1440;
+  const rawSpan = Math.abs(safeECol - safeSCol);
+  const rounded = Math.round(rawSpan);
+  const spec = parseTimeframeSpec(currentTimeframe || "1D");
+  const canonical = spec?.canonical || "1D";
+  const tfMin = spec?.minutes ?? 1440;
 
-  if (barSpan === 0) return `0 bars`;
+  if (rawSpan < 1e-4) {
+    return tfMin < 1440 ? "0 bars" : canonical === "1M" ? "0 mos" : canonical === "1W" ? "0 wks" : "0 cal days";
+  }
+
   if (tfMin < 1440) {
-    const totalMin = barSpan * tfMin;
+    const unitLabel = rounded === 1 ? "bar" : "bars";
+    const totalMin = Math.round(rawSpan * tfMin);
     if (totalMin >= 60) {
       const hrs = Math.floor(totalMin / 60);
       const rem = totalMin % 60;
       const dur = rem > 0 ? `${hrs}h ${rem}m` : `${hrs}h`;
-      return `${barSpan} ${unitLabel} (${dur})`;
+      return `${rounded} ${unitLabel} (${dur})`;
     }
-    return `${barSpan} ${unitLabel} (${totalMin}m)`;
+    return `${rounded} ${unitLabel} (${totalMin}m)`;
   }
-  if (tf === "1M" || tf.toUpperCase() === "MONTHLY") {
-    return `${barSpan} ${unitLabel} (${barSpan}mo)`;
+
+  if (canonical === "1M") {
+    return rounded === 1 ? "1 mo" : `${rounded} mos`;
   }
-  if (tf === "1W" || tf.toUpperCase() === "WEEKLY") {
-    return `${barSpan} ${unitLabel} (${barSpan}w)`;
+  if (canonical === "1W") {
+    return rounded === 1 ? "1 wk" : `${rounded} wks`;
   }
-  return `${barSpan} ${unitLabel} (${barSpan}d)`;
+  return rounded === 1 ? "1 cal day" : `${rounded} cal days`;
 }
 
 /**
@@ -168,9 +232,8 @@ export function formatAnchorCoordinate(
 
 /**
  * Formats a compact 2-point span readout according to the active Measurement Scale mode:
- * - PRICE: "Δ +₹412.5"
- * - TIME: "18 bars (18d)" / "12 bars (3h)"
- * - PRICE_TIME: "+₹412.5 · 18 bars (₹22.9/bar)"
+ * - Chronologically normalizes endpoints (left -> right) so right-to-left drawing never inverts Δ₹ sign.
+ * - Uses continuous rawSpan (>= 1e-4) for exact signed slope (₹/day, ₹/wk, ₹/mo, or ₹/bar).
  */
 export function formatTrendlineSpan(
   startCol: number,
@@ -185,8 +248,10 @@ export function formatTrendlineSpan(
   const safeSP = Number.isFinite(startPrice) && startPrice >= 0 ? startPrice : 0;
   const safeEP = Number.isFinite(endPrice) && endPrice >= 0 ? endPrice : 0;
 
-  const dPrice = safeEP - safeSP;
-  const barSpan = Math.round(Math.abs(safeECol - safeSCol));
+  // Normalize left-to-right so bullish/bearish price delta and slope always match chart direction
+  const leftToRight = safeECol >= safeSCol;
+  const dPrice = leftToRight ? safeEP - safeSP : safeSP - safeEP;
+  const rawSpan = Math.abs(safeECol - safeSCol);
 
   if (mode === "PRICE") {
     return `Δ ${formatSignedInrDelta(dPrice)}`;
@@ -195,18 +260,33 @@ export function formatTrendlineSpan(
     return formatElapsedTimeSpan(safeSCol, safeECol, currentTimeframe);
   }
 
-  const unitLabel = barSpan === 1 ? "bar" : "bars";
-  if (barSpan > 0) {
-    const rate = Math.abs(dPrice) / barSpan;
-    const rateStr = formatInrPrice(rate);
-    return `${formatSignedInrDelta(dPrice)} · ${barSpan} ${unitLabel} (${rateStr}/bar)`;
+  const spec = parseTimeframeSpec(currentTimeframe || "1D");
+  const canonical = spec?.canonical || "1D";
+  const tfMin = spec?.minutes ?? 1440;
+  const timePart = formatElapsedTimeSpan(safeSCol, safeECol, currentTimeframe);
+  const rateUnit =
+    tfMin < 1440 ? "bar" : canonical === "1M" ? "mo" : canonical === "1W" ? "wk" : "day";
+
+  if (rawSpan >= 1e-4) {
+    const signedRate = formatSignedInrDelta(dPrice / rawSpan);
+    return `${formatSignedInrDelta(dPrice)} · ${timePart} (${signedRate}/${rateUnit})`;
   }
-  return `${formatSignedInrDelta(dPrice)} · 0 bars`;
+  return `${formatSignedInrDelta(dPrice)} · ${timePart}`;
+}
+
+function rectsOverlap(a: CalloutRect, b: CalloutRect, pad = 2): boolean {
+  return !(
+    a.x + a.w + pad <= b.x ||
+    b.x + b.w + pad <= a.x ||
+    a.y + a.h + pad <= b.y ||
+    b.y + b.h + pad <= a.y
+  );
 }
 
 /**
- * Draws a compact, parchment-backed coordinate callout pill clamped strictly inside Quadrant I
- * and kept clear of top-left / top-right HUD boxes and axis rulers.
+ * Draws a compact, parchment-backed coordinate callout pill clamped strictly inside Quadrant I,
+ * kept clear of the full top toolbar (46px), the 312px top-right BaseUnitCornerReadout card
+ * (and stacked overlay card when active), and any previously placed pills in occupiedRects.
  */
 export function drawClampedCalloutPill(params: {
   ctx: CanvasRenderingContext2D;
@@ -219,7 +299,9 @@ export function drawClampedCalloutPill(params: {
   offsetY?: number;
   align?: "center" | "left" | "right";
   bgAlpha?: number;
-}): { x: number; y: number; w: number; h: number } | null {
+  hasOverlayHud?: boolean;
+  occupiedRects?: CalloutRect[];
+}): CalloutRect | null {
   const {
     ctx,
     text,
@@ -231,6 +313,8 @@ export function drawClampedCalloutPill(params: {
     offsetY = -16,
     align = "center",
     bgAlpha = 0.95,
+    hasOverlayHud = false,
+    occupiedRects,
   } = params;
 
   if (!text || bounds.right - bounds.left < 40 || bounds.bottom - bounds.top < 24) {
@@ -251,19 +335,38 @@ export function drawClampedCalloutPill(params: {
 
   let y = anchorY + offsetY - h / 2;
 
-  // Keep clear of top-left X/Y scale box (~210px wide, 68px tall) and top-right 1/8" corner readout (~156px wide, 54px tall)
-  const topSafeMargin = 6;
   const margin = 5;
-  x = Math.max(bounds.left + margin, Math.min(bounds.right - w - margin, Math.round(x)));
-  y = Math.max(bounds.top + topSafeMargin, Math.min(bounds.bottom - h - margin, Math.round(y)));
+  // Full-width top toolbar band clearance (toolbar sits at top: 34px, height: 34px -> ~44px into Q1)
+  const toolbarClearBottom = bounds.top + 46;
+  // Top-right BaseUnitCornerReadout is 312px wide (+16px margin = 332px) and 48px tall (88px with overlay card)
+  const rightHudLeft = bounds.right - 332;
+  const rightHudBottom = bounds.top + (hasOverlayHud ? 88 : 48);
 
-  // If pill lands in top-left scale box zone or top-right 1/8" readout zone, nudge downward cleanly
-  const inTopLeftHud = x < bounds.left + 215 && y < bounds.top + 66;
-  const inTopRightHud = x + w > bounds.right - 160 && y < bounds.top + 56;
-  if (inTopLeftHud) {
-    y = Math.min(bounds.bottom - h - margin, bounds.top + 70);
-  } else if (inTopRightHud) {
-    y = Math.min(bounds.bottom - h - margin, bounds.top + 60);
+  x = Math.max(bounds.left + margin, Math.min(bounds.right - w - margin, Math.round(x)));
+  y = Math.max(toolbarClearBottom, Math.min(bounds.bottom - h - margin, Math.round(y)));
+
+  if (x + w > rightHudLeft && y < rightHudBottom) {
+    y = Math.min(bounds.bottom - h - margin, rightHudBottom + 4);
+  }
+
+  // Avoid overlapping previously placed callout pills in the same render pass
+  if (occupiedRects && occupiedRects.length > 0) {
+    const candidate: CalloutRect = { x, y, w, h };
+    const step = h + 4;
+    for (let attempt = 0; attempt < 4; attempt++) {
+      const collides = occupiedRects.some((r) => rectsOverlap(candidate, r));
+      if (!collides) break;
+      // Alternate nudging down then up to stay near the anchor while staying in bounds
+      const dir = attempt % 2 === 0 ? 1 : -1;
+      const mult = Math.floor(attempt / 2) + 1;
+      const nextY = y + dir * mult * step;
+      const minY = x + w > rightHudLeft ? rightHudBottom + 4 : toolbarClearBottom;
+      if (nextY >= minY && nextY <= bounds.bottom - h - margin) {
+        candidate.y = nextY;
+      }
+    }
+    y = candidate.y;
+    occupiedRects.push({ x, y, w, h });
   }
 
   ctx.fillStyle = `rgba(250, 249, 245, ${bgAlpha})`;

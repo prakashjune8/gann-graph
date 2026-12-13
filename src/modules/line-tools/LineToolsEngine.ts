@@ -1,6 +1,7 @@
 import { CandleData, Point2D } from "../../types/gann";
 import { resolveAngleDisplayCol } from "../custom-angles";
 import {
+  CalloutRect,
   MeasurementScaleMode,
   formatInrPrice,
   formatCoordDateTime,
@@ -383,6 +384,7 @@ export function renderIndependentLineDrawings(params: {
   candles?: readonly CandleData[];
   currentTimeframe?: string;
   measurementScaleMode?: MeasurementScaleMode;
+  hasOverlayHud?: boolean;
   selectedLineId: string | null;
   hoveredLineId: string | null;
   baseUnit: number;
@@ -399,6 +401,7 @@ export function renderIndependentLineDrawings(params: {
     candles,
     currentTimeframe = "1D",
     measurementScaleMode = "PRICE_TIME",
+    hasOverlayHud = false,
     selectedLineId,
     hoveredLineId,
     baseUnit,
@@ -419,6 +422,7 @@ export function renderIndependentLineDrawings(params: {
 
   const q1ClipRight = q1ClipLeft + q1ClipWidth;
   const q1ClipBottom = q1ClipTop + q1ClipHeight;
+  const occupiedRects: CalloutRect[] = [];
 
   ctx.save();
   ctx.beginPath();
@@ -480,6 +484,8 @@ export function renderIndependentLineDrawings(params: {
           color: strokeColor,
           bounds: { left: q1ClipLeft, right: q1ClipRight, top: q1ClipTop, bottom: q1ClipBottom },
           offsetY: -15,
+          hasOverlayHud,
+          occupiedRects,
         });
       }
     } else if (line.type === "VERTICAL") {
@@ -526,6 +532,8 @@ export function renderIndependentLineDrawings(params: {
           color: strokeColor,
           bounds: { left: q1ClipLeft, right: q1ClipRight, top: q1ClipTop, bottom: q1ClipBottom },
           offsetY: -16,
+          hasOverlayHud,
+          occupiedRects,
         });
       }
     } else {
@@ -581,9 +589,14 @@ export function renderIndependentLineDrawings(params: {
         ctx.stroke();
       }
 
-      // Compact Start/End & span pills ONLY when hovered or selected (respects Measurement Scale mode)
+      // Compact Start/End & span pills ONLY when hovered or selected (skip off-screen anchors, prevent pill collisions)
       if (isSelected || isHovered) {
         const bounds = { left: q1ClipLeft, right: q1ClipRight, top: q1ClipTop, bottom: q1ClipBottom };
+        const inView = (pt: Point2D) =>
+          pt.x >= bounds.left - 8 &&
+          pt.x <= bounds.right + 8 &&
+          pt.y >= bounds.top - 8 &&
+          pt.y <= bounds.bottom + 8;
         const startText = formatAnchorCoordinate(
           line.startDate,
           sCol,
@@ -603,27 +616,36 @@ export function renderIndependentLineDrawings(params: {
         const segLen = Math.hypot(p2.x - p1.x, p2.y - p1.y);
         const p1Above = p1.y <= p2.y;
 
-        drawClampedCalloutPill({
-          ctx,
-          text: startText,
-          anchorX: p1.x,
-          anchorY: p1.y,
-          color: strokeColor,
-          bounds,
-          offsetY: p1Above ? -16 : 16,
-        });
+        if (inView(p1)) {
+          drawClampedCalloutPill({
+            ctx,
+            text: startText,
+            anchorX: p1.x,
+            anchorY: p1.y,
+            color: strokeColor,
+            bounds,
+            offsetY: p1Above ? -16 : 16,
+            hasOverlayHud,
+            occupiedRects,
+          });
+        }
 
-        drawClampedCalloutPill({
-          ctx,
-          text: endText,
-          anchorX: p2.x,
-          anchorY: p2.y,
-          color: strokeColor,
-          bounds,
-          offsetY: p1Above ? 16 : -16,
-        });
+        if (inView(p2)) {
+          drawClampedCalloutPill({
+            ctx,
+            text: endText,
+            anchorX: p2.x,
+            anchorY: p2.y,
+            color: strokeColor,
+            bounds,
+            offsetY: p1Above ? 16 : -16,
+            hasOverlayHud,
+            occupiedRects,
+          });
+        }
 
-        if (segLen >= 58) {
+        const midPt = { x: (clipped.a.x + clipped.b.x) / 2, y: (clipped.a.y + clipped.b.y) / 2 };
+        if (segLen >= 72 || (!inView(p1) && !inView(p2))) {
           const spanText = formatTrendlineSpan(
             sCol,
             line.startPrice,
@@ -635,12 +657,14 @@ export function renderIndependentLineDrawings(params: {
           drawClampedCalloutPill({
             ctx,
             text: spanText,
-            anchorX: (p1.x + p2.x) / 2,
-            anchorY: (p1.y + p2.y) / 2,
+            anchorX: inView(p1) && inView(p2) ? (p1.x + p2.x) / 2 : midPt.x,
+            anchorY: inView(p1) && inView(p2) ? (p1.y + p2.y) / 2 : midPt.y,
             color: strokeColor,
             bounds,
             offsetY: -15,
             bgAlpha: 0.92,
+            hasOverlayHud,
+            occupiedRects,
           });
         }
       }
@@ -662,6 +686,7 @@ export function renderPendingLinePreview(params: {
   candles?: readonly CandleData[];
   currentTimeframe?: string;
   measurementScaleMode?: MeasurementScaleMode;
+  hasOverlayHud?: boolean;
   baseUnit: number;
   q1ClipLeft: number;
   q1ClipTop: number;
@@ -676,6 +701,7 @@ export function renderPendingLinePreview(params: {
     candles,
     currentTimeframe = "1D",
     measurementScaleMode = "PRICE_TIME",
+    hasOverlayHud = false,
     baseUnit,
     q1ClipLeft,
     q1ClipTop,
@@ -690,6 +716,7 @@ export function renderPendingLinePreview(params: {
   const q1ClipRight = q1ClipLeft + q1ClipWidth;
   const q1ClipBottom = q1ClipTop + q1ClipHeight;
   const bounds = { left: q1ClipLeft, right: q1ClipRight, top: q1ClipTop, bottom: q1ClipBottom };
+  const occupiedRects: CalloutRect[] = [];
   const color = getDefaultLineColor(preview.type);
 
   ctx.save();
@@ -725,6 +752,8 @@ export function renderPendingLinePreview(params: {
       color,
       bounds,
       offsetY: -16,
+      hasOverlayHud,
+      occupiedRects,
     });
   } else if (preview.type === "VERTICAL") {
     const xSnap = Math.round(pCursor.x) + 0.5;
@@ -743,6 +772,8 @@ export function renderPendingLinePreview(params: {
       color,
       bounds,
       offsetY: -16,
+      hasOverlayHud,
+      occupiedRects,
     });
   } else if (isTwoPointLineTool(preview.type)) {
     const mode: "TRENDLINE" | "RAY" | "EXTENDED" =
@@ -809,6 +840,8 @@ export function renderPendingLinePreview(params: {
         color,
         bounds,
         offsetY: p1Above ? -16 : 16,
+        hasOverlayHud,
+        occupiedRects,
       });
 
       drawClampedCalloutPill({
@@ -819,9 +852,11 @@ export function renderPendingLinePreview(params: {
         color,
         bounds,
         offsetY: p1Above ? 16 : -16,
+        hasOverlayHud,
+        occupiedRects,
       });
 
-      if (segLen >= 58) {
+      if (segLen >= 72) {
         drawClampedCalloutPill({
           ctx,
           text: formatTrendlineSpan(
@@ -838,6 +873,8 @@ export function renderPendingLinePreview(params: {
           bounds,
           offsetY: -15,
           bgAlpha: 0.92,
+          hasOverlayHud,
+          occupiedRects,
         });
       }
     } else {
@@ -867,6 +904,8 @@ export function renderPendingLinePreview(params: {
         color,
         bounds,
         offsetY: -16,
+        hasOverlayHud,
+        occupiedRects,
       });
     }
   }

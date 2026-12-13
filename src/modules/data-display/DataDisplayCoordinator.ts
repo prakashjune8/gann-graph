@@ -455,6 +455,8 @@ class DataDisplayCoordinatorEngine {
     if (this.state.activeSymbol !== symbol || this.state.activeTimeframe !== timeframe) {
       return res;
     }
+    // Re-read workspace after async vault load so disk-hydrated lines/seeds/measurementScaleMode are never wiped
+    const latestWorkspace = loadScriptWorkspace(symbol) || savedWorkspace;
     const gridStore = useGridState.getState();
     if (!res.success) {
       // Clear any stale state to preserve a clean empty prompt
@@ -467,9 +469,9 @@ class DataDisplayCoordinatorEngine {
       this.state.isLoading = false;
       this.state.statusNotice = "Vault has 0 records. Load series from Master DuckDB Vault.";
       this.notify();
-    } else if (savedWorkspace) {
+    } else if (latestWorkspace) {
       // Resume saved work exactly where the user left off on this script, then re-center at restored scale
-      gridStore.applyScriptWorkspaceSnapshot(savedWorkspace);
+      gridStore.applyScriptWorkspaceSnapshot(latestWorkspace);
       const updated = useGridState.getState();
       updated.jumpToLatest(
         updated.screenWidth || window.innerWidth,
