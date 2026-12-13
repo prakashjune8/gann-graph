@@ -145,11 +145,11 @@ export function extractGlobalAnchors(fullDataset: CandleData[]): GlobalAnchors {
 
   for (let i = 0; i < fullDataset.length; i++) {
     const c = fullDataset[i];
-    if (c.low < minLow) {
+    if (Number.isFinite(c.low) && c.low > 0 && c.low < minLow) {
       minLow = c.low;
       atlCandle = c;
     }
-    if (c.high > maxHigh) {
+    if (Number.isFinite(c.high) && c.high > 0 && c.high > maxHigh) {
       maxHigh = c.high;
       athCandle = c;
     }
@@ -203,48 +203,28 @@ export function validateSeed(
   nodes: (SwingNode | GenesisNode)[],
   tolerance: number = 0.01
 ): SeedValidationResult {
-  const safeSeed = Math.max(0.0001, seedPrice);
+  const safeSeed = Math.max(0.0001, Number.isFinite(seedPrice) && seedPrice > 0 ? seedPrice : 0.0001);
   const baseVibration = safeSeed / 8;
-
-  // Build target 1/8th octave levels
-  // 1. Direct fractional levels: k * (seed / 8) for k = 1..16
-  // 2. Expansion levels: seed + k * (seed / 8) for k = 1..8
-  const octaveLevels: Array<{ name: string; price: number }> = [];
-
-  for (let k = 1; k <= 16; k++) {
-    const fractionName = `${k}/8 Seed (${(k / 8).toFixed(3)})`;
-    octaveLevels.push({ name: fractionName, price: k * baseVibration });
-  }
-
-  for (let k = 1; k <= 8; k++) {
-    const fractionName = `Seed + ${k}/8 (${(1 + k / 8).toFixed(3)})`;
-    octaveLevels.push({ name: fractionName, price: safeSeed + k * baseVibration });
-  }
 
   const matches: SeedValidationMatch[] = [];
   let verifiedCount = 0;
 
   for (const node of nodes) {
-    let closestLevel = octaveLevels[0];
-    let minDiff = Infinity;
-
-    for (const lvl of octaveLevels) {
-      const diff = Math.abs(node.price - lvl.price);
-      if (diff < minDiff) {
-        minDiff = diff;
-        closestLevel = lvl;
-      }
-    }
-
-    const deviationPercent = (minDiff / closestLevel.price) * 100;
-    const isVerified = minDiff / closestLevel.price <= tolerance;
+    if (!Number.isFinite(node.price) || node.price <= 0) continue;
+    // Exact nearest 1/8th octave multiple (supports arbitrarily large multi-year bull expansions > 2x seed)
+    const k = Math.max(1, Math.round(node.price / baseVibration));
+    const closestPrice = k * baseVibration;
+    const fractionName = `${k}/8 Seed (${(k / 8).toFixed(3)})`;
+    const minDiff = Math.abs(node.price - closestPrice);
+    const deviationPercent = (minDiff / closestPrice) * 100;
+    const isVerified = minDiff / closestPrice <= tolerance;
     if (isVerified) verifiedCount++;
 
     matches.push({
       nodeLabel: (node as GenesisNode).label || `${node.type}@Col${node.col}`,
       nodePrice: node.price,
-      closestOctavePrice: Math.round(closestLevel.price * 100) / 100,
-      octaveFractionName: closestLevel.name,
+      closestOctavePrice: Math.round(closestPrice * 100) / 100,
+      octaveFractionName: fractionName,
       deviationPercent: Math.round(deviationPercent * 100) / 100,
       isVerifiedWithinTolerance: isVerified,
     });
@@ -382,18 +362,19 @@ export function extractGenesisNodes(
     } else if (bullNodes.length === 2) {
       bullTier = 2;
       const l2 = bullNodes[1];
-      const safeL2Col = Number.isFinite(l2.col) && l2.col < 10000000 ? l2.col : safeAtlCol + 2;
+      const safeL2Col = Number.isFinite(l2.col) && l2.col >= 0 ? l2.col : safeAtlCol + 2;
       const deltaT = Math.max(1, safeL2Col - safeAtlCol);
       bullGenesisVelocity = Math.max(0.0001, Math.abs(l2.price - atlNode.price) / deltaT);
     } else if (bullNodes.length === 1) {
       bullTier = 1;
       const l1 = bullNodes[0];
-      const safeL1Col = Number.isFinite(l1.col) && l1.col < 10000000 ? l1.col : safeAtlCol + 1;
+      const safeL1Col = Number.isFinite(l1.col) && l1.col >= 0 ? l1.col : safeAtlCol + 1;
       const deltaT = Math.max(1, safeL1Col - safeAtlCol);
       bullGenesisVelocity = Math.max(0.0001, Math.abs(l1.price - atlNode.price) / deltaT);
     } else {
       bullTier = 0;
-      bullGenesisVelocity = Math.max(0.0001, atlNode.price / 8);
+      const defaultCycleCols = Math.max(8, fullDataset.length - atlIdx);
+      bullGenesisVelocity = Math.max(0.0001, atlNode.price / 8 / defaultCycleCols);
     }
 
     bullProof = validateSeed(atlNode.price, bullNodes, 0.01);
@@ -413,7 +394,7 @@ export function extractGenesisNodes(
   let athNode: GenesisNode | null = null;
   let bearNodes: GenesisNode[] = [];
   let bearProof: SeedValidationResult | null = null;
-  let bearGenesisVelocity = 1.0;
+  let bearGenesisVelocity = 0;
   let bearTier = 0;
 
   if (manualHighest && Number.isFinite(manualHighest.price) && manualHighest.price > 0) {
@@ -491,12 +472,13 @@ export function extractGenesisNodes(
     } else if (bearNodes.length === 1) {
       bearTier = 1;
       const h1 = bearNodes[0];
-      const safeH1Col = Number.isFinite(h1.col) && h1.col < 10000000 ? h1.col : safeAthCol + 1;
+      const safeH1Col = Number.isFinite(h1.col) && h1.col >= 0 ? h1.col : safeAthCol + 1;
       const deltaT = Math.max(1, safeH1Col - safeAthCol);
       bearGenesisVelocity = Math.max(0.0001, Math.abs(athNode.price - h1.price) / deltaT);
     } else {
       bearTier = 0;
-      bearGenesisVelocity = Math.max(0.0001, athNode.price / 8);
+      const defaultCycleCols = Math.max(8, fullDataset.length - athIdx);
+      bearGenesisVelocity = Math.max(0.0001, athNode.price / 8 / defaultCycleCols);
     }
 
     bearProof = validateSeed(athNode.price, bearNodes, 0.01);
@@ -545,14 +527,14 @@ export function calculateDualGenesisVelocities(
     index: genesis.atlNode ? genesis.atlNode.indexInDataset : 0,
     col: genesis.atlNode ? genesis.atlNode.col : 0,
     price: genesis.atlNode ? genesis.atlNode.price : 0,
-    candle: (genesis.atlNode as any) || ({} as any),
+    candle: (genesis.atlNode ? fullDataset[genesis.atlNode.indexInDataset] : fullDataset[0]) || ({} as CandleData),
   };
 
   const ath: HistoricExtremeNode = {
     index: genesis.athNode ? genesis.athNode.indexInDataset : 0,
     col: genesis.athNode ? genesis.athNode.col : 0,
     price: genesis.athNode ? genesis.athNode.price : 0,
-    candle: (genesis.athNode as any) || ({} as any),
+    candle: (genesis.athNode ? fullDataset[genesis.athNode.indexInDataset] : fullDataset[0]) || ({} as CandleData),
   };
 
   const bullOctaves = DUAL_OCTAVE_RATIOS.map((r) => Math.round(r * genesis.bullGenesisVelocity * 10000) / 10000);
@@ -587,40 +569,48 @@ export function snapToMasterOctaveDetail(
   bullV: number,
   bearV: number
 ): MasterOctaveSnapDetail {
-  const safeLocalV = Math.max(0.0001, Number.isFinite(localVelocity) ? localVelocity : 1.0);
-  const safeBullV = Math.max(0.0001, Number.isFinite(bullV) ? bullV : 1.0);
-  const safeBearV = Math.max(0.0001, Number.isFinite(bearV) ? bearV : 1.0);
+  const safeLocalV = Math.max(0.0001, Number.isFinite(localVelocity) && localVelocity > 0 ? localVelocity : 1.0);
+  const hasBull = Number.isFinite(bullV) && bullV > 0;
+  const hasBear = Number.isFinite(bearV) && bearV > 0;
+  const safeBullV = hasBull ? bullV : 0;
+  const safeBearV = hasBear ? bearV : 0;
 
-  let bestValue = safeBullV;
-  let bestRegime: "BULL" | "BEAR" = "BULL";
+  let bestValue = hasBull ? safeBullV : hasBear ? safeBearV : safeLocalV;
+  let bestRegime: "BULL" | "BEAR" = hasBull ? "BULL" : "BEAR";
   let bestRatio: number = 1.0;
   let minVariance = Infinity;
 
-  // 1. Check Bull Octaves
-  for (let i = 0; i < DUAL_OCTAVE_RATIOS.length; i++) {
-    const ratio = DUAL_OCTAVE_RATIOS[i];
-    const candidate = ratio * safeBullV;
-    const variance = Math.abs(candidate - safeLocalV);
-    if (variance < minVariance) {
-      minVariance = variance;
-      bestValue = candidate;
-      bestRegime = "BULL";
-      bestRatio = ratio;
+  // 1. Check Bull Octaves (only when Bull seed is active)
+  if (hasBull) {
+    for (let i = 0; i < DUAL_OCTAVE_RATIOS.length; i++) {
+      const ratio = DUAL_OCTAVE_RATIOS[i];
+      const candidate = ratio * safeBullV;
+      const variance = Math.abs(candidate - safeLocalV);
+      if (variance < minVariance) {
+        minVariance = variance;
+        bestValue = candidate;
+        bestRegime = "BULL";
+        bestRatio = ratio;
+      }
     }
   }
 
-  // 2. Check Bear Octaves
-  for (let i = 0; i < DUAL_OCTAVE_RATIOS.length; i++) {
-    const ratio = DUAL_OCTAVE_RATIOS[i];
-    const candidate = ratio * safeBearV;
-    const variance = Math.abs(candidate - safeLocalV);
-    if (variance < minVariance) {
-      minVariance = variance;
-      bestValue = candidate;
-      bestRegime = "BEAR";
-      bestRatio = ratio;
+  // 2. Check Bear Octaves (only when Bear seed is active)
+  if (hasBear) {
+    for (let i = 0; i < DUAL_OCTAVE_RATIOS.length; i++) {
+      const ratio = DUAL_OCTAVE_RATIOS[i];
+      const candidate = ratio * safeBearV;
+      const variance = Math.abs(candidate - safeLocalV);
+      if (variance < minVariance) {
+        minVariance = variance;
+        bestValue = candidate;
+        bestRegime = "BEAR";
+        bestRatio = ratio;
+      }
     }
   }
+
+  if (!Number.isFinite(minVariance)) minVariance = 0;
 
   return {
     snappedVelocity: Math.round(bestValue * 10000) / 10000,
@@ -678,7 +668,8 @@ export const HARMONIC_MULTIPLIERS = [
  */
 export function snapToGlobalOctave(localVelocity: number, baseVibration: number): number {
   if (!Number.isFinite(localVelocity) || localVelocity <= 0 || !Number.isFinite(baseVibration) || baseVibration <= 0) {
-    return Math.max(0.0001, localVelocity || 1.0);
+    const fallback = Number.isFinite(localVelocity) && localVelocity > 0 ? localVelocity : 1.0;
+    return Math.max(0.0001, fallback);
   }
 
   let closestValue = baseVibration;
@@ -721,7 +712,7 @@ export function snapToGlobalOctave(localVelocity: number, baseVibration: number)
     }
   }
 
-  return Math.round(closestValue * 10000) / 10000;
+  return Math.max(0.0001, Math.round(closestValue * 10000) / 10000);
 }
 
 /**

@@ -2750,15 +2750,14 @@ export const DraftingToolbar: React.FC<DraftingToolbarProps> = ({
         <div style={{ position: "relative" }}>
           <button
             onClick={() => {
-              setIsSeedModalOpen(false);
               setOpenMenu((prev) => (prev === "SCALING" ? "NONE" : "SCALING"));
             }}
             onContextMenu={onRenameContext("frontline.SCALING", "Scale", "Frontline Scaling Menu")}
             style={{
               ...MenuBarUISupport.getFrontlinePillStyle({
-                active: openMenu === "SCALING" || customScaleLocked || scaleLockMode === "CUSTOM",
-                accentColor: customScaleLocked || scaleLockMode === "CUSTOM" ? "#B45309" : "#1B5E20",
-                activeBg: customScaleLocked || scaleLockMode === "CUSTOM" ? "#FEF3C7" : "#E8F5E9",
+                active: openMenu === "SCALING" || customScaleLocked || scaleLockMode === "CUSTOM" || !autoFitY,
+                accentColor: customScaleLocked || scaleLockMode === "CUSTOM" || !autoFitY ? "#B45309" : "#1B5E20",
+                activeBg: customScaleLocked || scaleLockMode === "CUSTOM" || !autoFitY ? "#FEF3C7" : "#E8F5E9",
               }),
               height: "30px",
               minWidth: "96px",
@@ -2766,7 +2765,7 @@ export const DraftingToolbar: React.FC<DraftingToolbarProps> = ({
               whiteSpace: "nowrap",
               flexShrink: 0,
             }}
-            title={`Scaling (${customScaleLocked || scaleLockMode === "CUSTOM" ? "CUSTOM LOCKED" : "AUTO_FIT"}): Direct ₹/sq scale, step adjustments, Custom vs Auto-Fit lock & Gann harmonic presets (Right-click to rename)`}
+            title={`Scaling (${customScaleLocked || scaleLockMode === "CUSTOM" || !autoFitY ? "CUSTOM LOCKED" : "AUTO_FIT"}): Direct ₹/sq scale, step adjustments, Custom vs Auto-Fit lock & Gann harmonic presets (Right-click to rename)`}
           >
             <span>⚖</span>
             {hasCustomLabel("frontline.SCALING") && !barLayout.isCompactViewport && (

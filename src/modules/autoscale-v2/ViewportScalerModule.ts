@@ -33,12 +33,17 @@ export function fitViewportToActiveCandles(bridge: IGridBridge): void {
 }
 
 function registerScalerHooks(bridge: IGridBridge): () => void {
-  // Handle viewport resize cleanly outside the canvas draw loop (zero synchronous Zustand set() during render)
+  // Handle both horizontal & vertical container resizes cleanly outside the canvas draw loop
+  // (single source of truth: Zustand screenWidth/screenHeight synced by GannCanvas ResizeObserver)
   let rafId: number | null = null;
-  let lastHeight = typeof window !== "undefined" ? window.innerHeight : 0;
+  const initState = bridge.getState();
+  let lastWidth = initState.screenWidth;
+  let lastHeight = initState.screenHeight;
 
-  const scheduleRefit = (nextHeight: number) => {
-    if (!bridge.autoFitY || nextHeight === lastHeight) return;
+  const scheduleRefit = (nextWidth: number, nextHeight: number) => {
+    if (!bridge.autoFitY) return;
+    if (nextWidth === lastWidth && nextHeight === lastHeight) return;
+    lastWidth = nextWidth;
     lastHeight = nextHeight;
     if (rafId !== null) cancelAnimationFrame(rafId);
     rafId = requestAnimationFrame(() => {
@@ -49,28 +54,15 @@ function registerScalerHooks(bridge: IGridBridge): () => void {
     });
   };
 
-  const handleWindowResize = () => {
-    if (typeof window !== "undefined") {
-      scheduleRefit(window.innerHeight);
-    }
-  };
-
   const unsubStore = bridge.subscribe((state, prevState) => {
-    if (state.screenHeight !== prevState.screenHeight) {
-      scheduleRefit(state.screenHeight);
+    if (state.screenWidth !== prevState.screenWidth || state.screenHeight !== prevState.screenHeight) {
+      scheduleRefit(state.screenWidth, state.screenHeight);
     }
   });
-
-  if (typeof window !== "undefined") {
-    window.addEventListener("resize", handleWindowResize);
-  }
 
   return () => {
     if (rafId !== null) cancelAnimationFrame(rafId);
     unsubStore();
-    if (typeof window !== "undefined") {
-      window.removeEventListener("resize", handleWindowResize);
-    }
   };
 }
 

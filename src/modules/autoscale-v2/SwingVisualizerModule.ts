@@ -13,18 +13,43 @@ import { detectGannSwings, SwingNode } from "./SwingDetector";
 let isVisualizerActive = true;
 let unregisterOverlayFn: (() => void) | null = null;
 
+// Memoized swing cache so 60Hz pan/zoom never re-scans the entire candle array
+let cachedSwingCandlesRef: unknown = null;
+let cachedSwingTf = "";
+let cachedSwings: SwingNode[] = [];
+
 function registerSwingOverlay(bridge: IGridBridge): () => void {
-  return bridge.registerOverlay("autoscale-v2-swings", (ctx, b) => {
+  return bridge.registerOverlay("autoscale-v2-swings", (ctx, b, dims) => {
     if (!isVisualizerActive) return;
 
     const candles = b.getCandles();
     if (!candles || candles.length < 7) return;
 
-    // Detect mechanical Gann swings dynamically adapted to timeframe
-    const swings: SwingNode[] = detectGannSwings(candles as any, b.getTimePerUnit());
+    const tf = b.getTimePerUnit();
+    if (candles !== cachedSwingCandlesRef || tf !== cachedSwingTf) {
+      cachedSwingCandlesRef = candles;
+      cachedSwingTf = tf;
+      cachedSwings = detectGannSwings(candles as any, tf);
+    }
+    const swings = cachedSwings;
     if (swings.length === 0) return;
 
+    const st = b.getState();
+    const clipL = Math.max(st.showLeftAxis ? 84 : 0, Math.round(st.pan.x));
+    const clipT = st.showTopAxis ? 30 : 0;
+    const clipR = Math.max(clipL, dims.width - (st.showRightAxis ? 88 : 0));
+    const clipB = Math.min(dims.height - (st.showBottomAxis ? 32 : 0), Math.round(st.pan.y));
+    const clipW = Math.max(0, clipR - clipL);
+    const clipH = Math.max(0, clipB - clipT);
+    if (clipW <= 0 || clipH <= 0) return;
+
+    const scaledBase = b.getBaseUnit() * b.getZoom();
+    const showLabels = scaledBase >= 3.0;
+
     ctx.save();
+    ctx.beginPath();
+    ctx.rect(clipL, clipT, clipW, clipH);
+    ctx.clip();
 
     // 1. Draw connecting dashed swing zigzag line
     if (swings.length > 1) {
@@ -34,49 +59,47 @@ function registerSwingOverlay(bridge: IGridBridge): () => void {
       ctx.setLineDash([4, 3]);
 
       const first = swings[0];
-      const firstWorldX = first.col * b.getBaseUnit();
-      const firstWorldY = b.priceToWorldY(first.price);
-      const firstPos = b.worldToScreen(firstWorldX, firstWorldY);
+      const firstPos = b.worldToScreen(first.col * b.getBaseUnit(), b.priceToWorldY(first.price));
       ctx.moveTo(firstPos.x, firstPos.y);
 
       for (let i = 1; i < swings.length; i++) {
         const pt = swings[i];
-        const wX = pt.col * b.getBaseUnit();
-        const wY = b.priceToWorldY(pt.price);
-        const pos = b.worldToScreen(wX, wY);
+        const pos = b.worldToScreen(pt.col * b.getBaseUnit(), b.priceToWorldY(pt.price));
         ctx.lineTo(pos.x, pos.y);
       }
       ctx.stroke();
       ctx.setLineDash([]);
     }
 
-    // 2. Render Swing Nodes: Solid Red circle for HH, Solid Green circle for LL
+    // 2. Render Swing Nodes (frustum-culled + zoom-out LOD)
+    if (showLabels) {
+      ctx.font = "bold 9px 'Courier New', Courier, monospace";
+      ctx.textAlign = "center";
+    }
     for (let i = 0; i < swings.length; i++) {
       const node = swings[i];
-      const worldX = node.col * b.getBaseUnit();
-      const worldY = b.priceToWorldY(node.price);
-      const screenPos = b.worldToScreen(worldX, worldY);
+      const screenPos = b.worldToScreen(node.col * b.getBaseUnit(), b.priceToWorldY(node.price));
+      if (screenPos.x < clipL - 20 || screenPos.x > clipR + 20) continue;
+      if (screenPos.y < clipT - 20 || screenPos.y > clipB + 20) continue;
 
       const x = Math.round(screenPos.x);
-      // HH placed slightly above wick (-8px), LL placed slightly below wick (+8px)
       const y = node.type === "HH" ? Math.round(screenPos.y) - 8 : Math.round(screenPos.y) + 8;
 
       ctx.beginPath();
-      ctx.arc(x, y, 4, 0, Math.PI * 2);
-      ctx.fillStyle = node.type === "HH" ? "#E53935" : "#43A047"; // Solid Red / Solid Green
+      ctx.arc(x, y, showLabels ? 4 : 2.2, 0, Math.PI * 2);
+      ctx.fillStyle = node.type === "HH" ? "#E53935" : "#43A047";
       ctx.fill();
 
-      ctx.lineWidth = 1.2;
-      ctx.strokeStyle = "#FFFFFF";
-      ctx.stroke();
+      if (showLabels) {
+        ctx.lineWidth = 1.2;
+        ctx.strokeStyle = "#FFFFFF";
+        ctx.stroke();
 
-      // Node label
-      ctx.font = "bold 9px 'Courier New', Courier, monospace";
-      ctx.fillStyle = node.type === "HH" ? "#B71C1C" : "#1B5E20";
-      ctx.textAlign = "center";
-      ctx.textBaseline = node.type === "HH" ? "bottom" : "top";
-      const labelY = node.type === "HH" ? y - 3 : y + 3;
-      ctx.fillText(node.type, x, labelY);
+        ctx.fillStyle = node.type === "HH" ? "#B71C1C" : "#1B5E20";
+        ctx.textBaseline = node.type === "HH" ? "bottom" : "top";
+        const labelY = node.type === "HH" ? y - 3 : y + 3;
+        ctx.fillText(node.type, x, labelY);
+      }
     }
 
     ctx.restore();

@@ -73,20 +73,14 @@ export function clampPanToQuadrant1(
   _screenWidth: number,
   screenHeight: number,
   showLeftAxis: boolean = true,
-  showBottomAxis: boolean = true
+  showBottomAxis: boolean = true,
+  showTopAxis: boolean = true
 ): Point2D {
   const leftOffset = showLeftAxis ? 84 : 0;
   const bottomOffset = showBottomAxis ? 32 : 0;
-  const topOffset = 30;
-  // In screen space:
-  // screenX = pan.x + worldX * zoom. For worldX >= 0, screenX >= pan.x.
-  // To prevent worldX < 0 from appearing right of left ruler, pan.x cannot exceed leftOffset:
+  const topOffset = showTopAxis ? 30 : 0;
   const clampedX = Math.min(leftOffset, Math.round(pan.x));
-  // 20% vertical viewport cushion below the 0 baseline:
-  // Allows the 0 baseline (worldY = 0, screenY = pan.y) to sit up to 20% of the active
-  // canvas height above the bottom ruler, giving breathing space so low candles & downward rays
-  // are never jammed at the bottom edge, while keeping origin fixed at (0, 0) and prices >= 0:
-  const availableH = Math.max(100, screenHeight - topOffset - bottomOffset);
+  const availableH = Math.max(150, screenHeight - topOffset - bottomOffset);
   const bottomCushion = Math.round(availableH * 0.20);
   const minPanY = Math.round(screenHeight - bottomOffset - bottomCushion);
   const clampedY = Math.max(minPanY, Math.round(pan.y));
@@ -1208,9 +1202,26 @@ export const useGridState = create<GridState>((set, get) => ({
         if (Number.isFinite(c.high) && c.high > 0 && c.high > localMax) localMax = c.high;
       }
       if (!Number.isFinite(localMax) || localMax <= 0) {
-        const latest = candles[candles.length - 1];
-        localMin = Math.max(0, latest.low);
-        localMax = Math.max(localMin, latest.high);
+        // Gap fallback: binary-search nearest bar to viewport midpoint and inspect ±5 bars
+        const midCol = (minVisCol + maxVisCol) / 2;
+        let bLo = 0;
+        let bHi = candles.length - 1;
+        while (bLo < bHi) {
+          const mid = (bLo + bHi) >> 1;
+          if (candles[mid].gridCol < midCol) bLo = mid + 1;
+          else bHi = mid;
+        }
+        let closestIdx = bLo;
+        if (bLo > 0 && Math.abs(candles[bLo - 1].gridCol - midCol) < Math.abs(candles[bLo].gridCol - midCol)) {
+          closestIdx = bLo - 1;
+        }
+        const sIdx = Math.max(0, closestIdx - 5);
+        const eIdx = Math.min(candles.length - 1, closestIdx + 5);
+        for (let i = sIdx; i <= eIdx; i++) {
+          const c = candles[i];
+          if (Number.isFinite(c.low) && c.low >= 0 && c.low < localMin) localMin = c.low;
+          if (Number.isFinite(c.high) && c.high > 0 && c.high > localMax) localMax = c.high;
+        }
       }
       if (Number.isFinite(localMax) && localMax > 0) {
         visLow = Math.max(0, Number.isFinite(localMin) ? localMin : 0);
@@ -1219,8 +1230,28 @@ export const useGridState = create<GridState>((set, get) => ({
       }
     }
 
-    get().calibratePriceScale(clampedScale, centerPrice > 0 ? centerPrice : undefined);
+    // Atomic single set() commit (eliminates double Zustand emission and transient torn lock state)
+    const { screenHeight, showTopAxis, showBottomAxis } = get();
+    const zoomVal = typeof zoom === "number" ? zoom : 1.0;
+    const canvasH = screenHeight || (typeof window !== "undefined" ? window.innerHeight : 900);
+    const topOffset = showTopAxis ? 30 : 0;
+    const bottomOffset = showBottomAxis ? 32 : 0;
+    const plotCenterY = topOffset + Math.max(150, canvasH - topOffset - bottomOffset) / 2;
+    const nextPan =
+      centerPrice > 0
+        ? clampPanToQuadrant1(
+            { x: pan.x, y: Math.round(plotCenterY + (centerPrice / clampedScale) * baseUnit * zoomVal) },
+            screenWidth,
+            canvasH,
+            showLeftAxis,
+            showBottomAxis,
+            showTopAxis
+          )
+        : pan;
+
     set({
+      pricePerUnit: clampedScale,
+      pan: nextPan,
       autoFitY: false,
       customScaleLocked: true,
       scaleLockMode: "CUSTOM",
@@ -1488,37 +1519,36 @@ export const useGridState = create<GridState>((set, get) => ({
       screenWidth,
       screenHeight,
       showLeftAxis,
-      showBottomAxis
+      showBottomAxis,
+      get().showTopAxis
     );
 
+    // Preserve cursor-anchored isotropic zoom (never override vertical zoom or snap away from cursor)
     set({
       zoom: nextZoom,
       pan: clamped,
     });
-    if (get().autoFitY) {
-      get().fitViewportToActiveCandles(clamped.x);
-    }
   },
 
   setZoom: (newZoom) => {
     const { minZoom, maxZoom } = get();
     set({ zoom: Math.min(Math.max(newZoom, minZoom), maxZoom) });
-    if (get().autoFitY) {
-      get().fitViewportToActiveCandles();
-    }
   },
 
   resetView: (_canvasWidth = 1440, canvasHeight = 900) => {
-    const { showLeftAxis, showBottomAxis, showTopAxis } = get();
+    const { showLeftAxis, showBottomAxis, showTopAxis, candles } = get();
     const leftOffset = showLeftAxis ? 84 : 0;
     const bottomOffset = showBottomAxis ? 32 : 0;
     const topOffset = showTopAxis ? 30 : 0;
-    const availableH = Math.max(100, canvasHeight - topOffset - bottomOffset);
+    const availableH = Math.max(150, canvasHeight - topOffset - bottomOffset);
     const bottomCushion = Math.round(availableH * 0.20);
     set({
       pan: { x: leftOffset, y: Math.round(canvasHeight - bottomOffset - bottomCushion) },
       zoom: 1.0,
     });
+    if (candles.length > 0) {
+      get().fitViewportToActiveCandles(leftOffset);
+    }
   },
 
   jumpToLatest: (viewportWidth = 1440, viewportHeight = 900) => {
@@ -1712,11 +1742,14 @@ export const useGridState = create<GridState>((set, get) => ({
       showGannRay: Boolean(snap.showGannRay),
       pricePerUnit:
         Number.isFinite(snap.pricePerUnit) && snap.pricePerUnit > 0
-          ? snap.pricePerUnit
+          ? Math.min(10000, Math.max(0.01, Math.round(snap.pricePerUnit * 10000) / 10000))
           : get().pricePerUnit,
-      autoFitY: snap.autoFitY !== undefined ? Boolean(snap.autoFitY) : true,
-      customScaleLocked: Boolean(snap.customScaleLocked),
-      scaleLockMode: snap.scaleLockMode || "AUTO_FIT",
+      autoFitY: !(Boolean(snap.customScaleLocked) || snap.scaleLockMode === "CUSTOM" || snap.autoFitY === false),
+      customScaleLocked: Boolean(snap.customScaleLocked) || snap.scaleLockMode === "CUSTOM" || snap.autoFitY === false,
+      scaleLockMode:
+        Boolean(snap.customScaleLocked) || snap.scaleLockMode === "CUSTOM" || snap.autoFitY === false
+          ? "CUSTOM"
+          : "AUTO_FIT",
       activeToolbarPanel: "NONE",
       isAnglePanelOpen: false,
       activeSeedTool: "NONE",
@@ -1912,15 +1945,17 @@ export const useGridState = create<GridState>((set, get) => ({
       else hiSearch = mid;
     }
 
-    // 3. Compute localMinLow and localMaxHigh strictly from visible candles (non-negative >= 0)
+    // 3. Compute localMinLow and localMaxHigh strictly from valid positive visible candles
     let localMinLow = Infinity;
     let localMaxHigh = -Infinity;
     let matchedCount = 0;
     for (let i = loIdx; i < candles.length && candles[i].gridCol <= maxVisCol + 1; i++) {
       const c = candles[i];
-      if (Number.isFinite(c.low) && c.low >= 0 && c.low < localMinLow) localMinLow = c.low;
-      if (Number.isFinite(c.high) && c.high > 0 && c.high > localMaxHigh) localMaxHigh = c.high;
-      matchedCount++;
+      if (Number.isFinite(c.high) && c.high > 0) {
+        if (c.high > localMaxHigh) localMaxHigh = c.high;
+        if (Number.isFinite(c.low) && c.low >= 0 && c.low < localMinLow) localMinLow = c.low;
+        matchedCount++;
+      }
     }
 
     // Fallback: If panning over a gap with no visible candles, binary-search nearest bar and inspect ±5 bars
@@ -1970,14 +2005,14 @@ export const useGridState = create<GridState>((set, get) => ({
     const numCandleSquares = usableCandleH / effectiveSquarePx;
     const rawIdealScale = candleSpan / numCandleSquares;
 
-    // Institutional Gann Harmonic Scale Ladders
+    // Institutional Gann Harmonic Scale Ladders (complete Rule of Eighths including 5/8 & Rule of Thirds)
     const harmonics = [
       0.01, 0.02, 0.025, 0.05,
-      0.1, 0.125, 0.2, 0.25, 0.333, 0.375, 0.5, 0.666, 0.75, 0.875,
-      1, 1.25, 1.5, 2, 2.5, 3.333, 3.75, 5, 6.666, 7.5, 8.75,
-      10, 12.5, 15, 20, 25, 33.33, 37.5, 50, 66.66, 75, 87.5,
-      100, 125, 150, 200, 250, 333.3, 375, 500, 666.6, 750, 875, 1000,
-      1250, 1500, 2000, 2500, 3333, 3750, 5000, 10000,
+      0.1, 0.125, 0.2, 0.25, 0.3333, 0.375, 0.5, 0.625, 0.6667, 0.75, 0.875,
+      1, 1.25, 1.5, 2, 2.5, 3.3333, 3.75, 5, 6.25, 6.6667, 7.5, 8.75,
+      10, 12.5, 15, 20, 25, 33.3333, 37.5, 50, 62.5, 66.6667, 75, 87.5,
+      100, 125, 150, 200, 250, 333.3333, 375, 500, 625, 666.6667, 750, 875, 1000,
+      1250, 1500, 2000, 2500, 3333.3333, 3750, 5000, 6250, 7500, 8750, 10000,
     ];
 
     // Prefer the closest harmonic >= 0.95 * rawIdealScale so tall wicks stay comfortably clear of top/bottom rulers
@@ -2013,10 +2048,13 @@ export const useGridState = create<GridState>((set, get) => ({
 
     const safePanX = Math.min(leftOffset, currentPanX);
 
+    const datasetCeiling =
+      get().highestPrice > 0 ? Math.round(get().highestPrice * 1.10 * 100) / 100 : localCeiling;
+
     set({
       pricePerUnit: effectiveScale,
       basePrice: 0,
-      priceCeiling: localCeiling,
+      priceCeiling: Math.max(datasetCeiling, localCeiling),
       visibleHighestPrice: localMaxHigh,
       visibleLowestPrice: localMinLow,
       pan: {
@@ -2084,9 +2122,15 @@ export const useGridState = create<GridState>((set, get) => ({
   },
 
   resetScale: () => {
+    set({
+      autoFitY: true,
+      customScaleLocked: false,
+      scaleLockMode: "AUTO_FIT",
+    });
     const candles = get().candles;
     if (candles && candles.length > 0) {
       get().calibratePriceScale(candles);
+      get().fitViewportToActiveCandles();
     } else {
       set({ pricePerUnit: 25.0, basePrice: 0 });
     }
@@ -2110,11 +2154,12 @@ export const useGridState = create<GridState>((set, get) => ({
     };
   },
 
-  // Price (in Rupees) -> World Y (in pixels)
+  // Price (in Rupees) -> World Y (in pixels) — strictly non-negative in Quadrant I
   priceToWorldY: (price: number) => {
     const { basePrice, pricePerUnit, baseUnit } = get();
     const safeDivisor = Math.min(10000, Math.max(0.0001, pricePerUnit));
-    return ((price - (basePrice || 0)) / safeDivisor) * baseUnit;
+    const safePrice = Number.isFinite(price) ? Math.max(0, price) : 0;
+    return ((safePrice - (basePrice || 0)) / safeDivisor) * baseUnit;
   },
 
   // World Y (in pixels) -> Price (in Rupees) - Strictly non-negative (>= 0)

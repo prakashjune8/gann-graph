@@ -22,21 +22,24 @@ const SCALE_CARD_HEIGHT = 34;
  * default to Transparent mode with pointerEvents: "none" (except the toggle button),
  * and stay cleanly clear of the K&E 8×8 toolbar at every window width.
  */
+const EMPTY_CANDLES: never[] = [];
+
 export const BaseUnitCornerReadout: React.FC = () => {
   const pricePerUnit = useGridState((s) => s.pricePerUnit);
   const timePerUnit = useGridState((s) => s.timePerUnit);
   const showTopAxis = useGridState((s) => s.showTopAxis);
   const showRightAxis = useGridState((s) => s.showRightAxis);
   const scaleLockMode = useGridState((s) => s.scaleLockMode);
+  const customScaleLocked = useGridState((s) => s.customScaleLocked);
   const autoFitY = useGridState((s) => s.autoFitY);
   const isTransparent = useGridState((s) => s.isBaseUnitCardTransparent);
   const toggleTransparent = useGridState((s) => s.toggleBaseUnitCardTransparent);
 
-  // Active Transparent Sheet Overlay state for the stacked overlay scale readout
+  // Active Transparent Sheet Overlay state for the stacked overlay scale readout (gated when overlay is OFF)
   const transparentOverlay = useGridState((s) => s.transparentOverlay);
-  const lowestSeed = useGridState((s) => s.lowestSeed);
-  const highestSeed = useGridState((s) => s.highestSeed);
-  const candles = useGridState((s) => s.candles);
+  const lowestSeed = useGridState((s) => (s.transparentOverlay.enabled ? s.lowestSeed : null));
+  const highestSeed = useGridState((s) => (s.transparentOverlay.enabled ? s.highestSeed : null));
+  const candles = useGridState((s) => (s.transparentOverlay.enabled ? s.candles : EMPTY_CANDLES));
 
   // Dynamic collision guard: ensures K&E 8×8 toolbar never overlaps this scale stack even on narrow screens
   const [safeTop, setSafeTop] = useState<number>(showTopAxis ? 34 : 8);
@@ -86,7 +89,8 @@ export const BaseUnitCornerReadout: React.FC = () => {
   let badgeColor = "#1B5E20";
   let badgeBorder = "rgba(46, 125, 50, 0.65)";
 
-  if (scaleLockMode === "CUSTOM" || !autoFitY) {
+  const isCustomMode = customScaleLocked || scaleLockMode === "CUSTOM" || !autoFitY;
+  if (isCustomMode) {
     badgeText = "🔒 Custom";
     badgeBg = isTransparent ? "rgba(255, 248, 225, 0.48)" : "#FFF8E1";
     badgeColor = "#92400E";
@@ -317,11 +321,7 @@ export const BaseUnitCornerReadout: React.FC = () => {
             }}
             title={`Scale Mode: ${badgeText}`}
           >
-            {scaleLockMode === "CUSTOM"
-              ? "🔒"
-              : autoFitY
-              ? "✓Fit"
-              : "Man"}
+            {isCustomMode ? "🔒" : "✓Fit"}
           </span>
           <button
             onClick={toggleTransparent}

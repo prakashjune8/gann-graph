@@ -79,6 +79,26 @@ class DataDisplayCoordinatorEngine {
     }
   > = new Map();
 
+  private setLaneCacheEntry(
+    key: string,
+    entry: { lane: TimeframeLane; sourceTimeframe: string; rawBars: RawMarketBar[] }
+  ): void {
+    // Refresh insertion order for LRU eviction (cap at 2 INTRADAY + 6 HTF to prevent 1m heap bloat)
+    if (this.laneCache.has(key)) {
+      this.laneCache.delete(key);
+    }
+    this.laneCache.set(key, entry);
+    const maxForLane = entry.lane === "INTRADAY" ? 2 : 6;
+    const laneKeys: string[] = [];
+    for (const [k, v] of this.laneCache.entries()) {
+      if (v.lane === entry.lane) laneKeys.push(k);
+    }
+    while (laneKeys.length > maxForLane) {
+      const oldest = laneKeys.shift();
+      if (oldest) this.laneCache.delete(oldest);
+    }
+  }
+
   public subscribe(listener: (state: DisplayCoordinatorState) => void): () => void {
     this.listeners.add(listener);
     listener(this.state);
@@ -152,6 +172,7 @@ class DataDisplayCoordinatorEngine {
       gridStore.jumpToLatest(screenW, screenH);
     }
 
+    const freshGrid = useGridState.getState();
     const startDate = candles[0].timestamp;
     const endDate = candles[candles.length - 1].timestamp;
 
@@ -161,8 +182,8 @@ class DataDisplayCoordinatorEngine {
       totalBars: candles.length,
       startDate,
       endDate,
-      basePrice: gridStore.basePrice,
-      pricePerUnit: gridStore.pricePerUnit,
+      basePrice: freshGrid.basePrice,
+      pricePerUnit: freshGrid.pricePerUnit,
       minPrice: Number.isFinite(minPrice) ? minPrice : 0,
       maxPrice: Number.isFinite(maxPrice) ? maxPrice : 0,
       source,
@@ -286,8 +307,8 @@ class DataDisplayCoordinatorEngine {
       const resolvedSourceTf = queryRes.sourceTimeframe || timeframe;
       this.state.rawBars = queryRes.candles;
 
-      // Store in strict per-script, per-lane cache (HTF vs INTRADAY never mix)
-      this.laneCache.set(laneKey, {
+      // Store in strict per-script, per-lane LRU cache (HTF vs INTRADAY never mix)
+      this.setLaneCacheEntry(laneKey, {
         lane,
         sourceTimeframe: resolvedSourceTf,
         rawBars: queryRes.candles,
@@ -441,11 +462,21 @@ class DataDisplayCoordinatorEngine {
       this.state.statusNotice = "Vault has 0 records. Load series from Master DuckDB Vault.";
       this.notify();
     } else if (savedWorkspace) {
-      // Resume saved work exactly where the user left off on this script
+      // Resume saved work exactly where the user left off on this script, then re-center at restored scale
       gridStore.applyScriptWorkspaceSnapshot(savedWorkspace);
+      const updated = useGridState.getState();
+      updated.jumpToLatest(
+        updated.screenWidth || window.innerWidth,
+        updated.screenHeight || window.innerHeight
+      );
     } else {
-      // First-time / untouched script open: pure bar graph only, all tools & overlays OFF
+      // First-time / untouched script open: pure bar graph only, all tools & overlays OFF, freshly auto-fitted
       gridStore.resetWorkspaceToPureBarGraph();
+      const updated = useGridState.getState();
+      updated.jumpToLatest(
+        updated.screenWidth || window.innerWidth,
+        updated.screenHeight || window.innerHeight
+      );
     }
 
     // Schedule: 1/3 Startup check is complete. Now schedule 2/3: Every 3 hours.
@@ -496,11 +527,32 @@ class DataDisplayCoordinatorEngine {
       localStorage.setItem("gann_active_timeframe", targetTf);
     }
 
-    const res = await this.displayVaultSeries({ symbol, timeframe: targetTf });
-    if (res.success && savedWorkspace) {
+    // Pre-apply saved lock or pure reset before loading so outgoing script's custom scale never leaks into target
+    if (savedWorkspace) {
       gridStore.applyScriptWorkspaceSnapshot(savedWorkspace);
     } else {
       gridStore.resetWorkspaceToPureBarGraph();
+    }
+
+    const res = await this.displayVaultSeries({ symbol, timeframe: targetTf });
+    // Guard against rapid A -> B symbol switch: discard superseded A response so it never wipes B
+    if (this.state.activeSymbol !== symbol) {
+      return res;
+    }
+    if (res.success && savedWorkspace) {
+      gridStore.applyScriptWorkspaceSnapshot(savedWorkspace);
+      const updated = useGridState.getState();
+      updated.jumpToLatest(
+        updated.screenWidth || window.innerWidth,
+        updated.screenHeight || window.innerHeight
+      );
+    } else if (res.success) {
+      gridStore.resetWorkspaceToPureBarGraph();
+      const updated = useGridState.getState();
+      updated.jumpToLatest(
+        updated.screenWidth || window.innerWidth,
+        updated.screenHeight || window.innerHeight
+      );
     }
     return res;
   }
@@ -812,7 +864,7 @@ class DataDisplayCoordinatorEngine {
 
     const resolvedSourceTf = queryRes.sourceTimeframe || timeframe;
     this.state.rawBars = queryRes.candles;
-    this.laneCache.set(makeScriptLaneKey(symbol, timeframe), {
+    this.setLaneCacheEntry(makeScriptLaneKey(symbol, timeframe), {
       lane: getTimeframeLane(timeframe),
       sourceTimeframe: resolvedSourceTf,
       rawBars: queryRes.candles,
@@ -839,6 +891,7 @@ class DataDisplayCoordinatorEngine {
       gridStore.fitViewportToActiveCandles();
     }
 
+    const updatedGrid = useGridState.getState();
     const startDate = displayCandles[0]?.timestamp || "N/A";
     const endDate = displayCandles[displayCandles.length - 1]?.timestamp || "N/A";
 
@@ -852,10 +905,10 @@ class DataDisplayCoordinatorEngine {
         totalBars: displayCandles.length,
         startDate,
         endDate,
-        basePrice: gridStore.basePrice,
-        pricePerUnit: gridStore.pricePerUnit,
-        minPrice: gridStore.lowestPrice,
-        maxPrice: gridStore.highestPrice,
+        basePrice: updatedGrid.basePrice,
+        pricePerUnit: updatedGrid.pricePerUnit,
+        minPrice: updatedGrid.lowestPrice,
+        maxPrice: updatedGrid.highestPrice,
         source: "vault",
         lastUpdated: new Date().toISOString(),
       },

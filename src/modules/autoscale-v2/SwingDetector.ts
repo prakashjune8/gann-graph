@@ -49,33 +49,34 @@ export function parseTimeframeToMinutes(
 
   const raw = String(timeframeOrLookback || "1D").trim();
 
-  // 1. Strict Monthly Check (case-sensitive for '1M' vs '1m')
-  if (raw === "1M" || raw.toLowerCase() === "1mo" || raw.toLowerCase().startsWith("month")) {
+  // 1. Strict Monthly Check (case-sensitive for '1M' vs '1m', handles "1 Month", "Monthly")
+  if (raw === "1M" || /^(\d+\s*)?(mo|mon|month|months|monthly)$/i.test(raw)) {
     const mins = sessionMinutes * 21;
     return { barMinutes: mins, category: "MONTHLY", sessionDensity: 1 / 21 };
   }
 
   const lower = raw.toLowerCase();
 
-  // 2. Strict Weekly Check
-  if (lower === "1w" || lower.startsWith("week")) {
+  // 2. Strict Weekly Check (handles "1W", "1 Week", "Weekly")
+  if (/^(\d+\s*)?(w|wk|week|weeks|weekly)$/i.test(lower)) {
     const mins = sessionMinutes * 5;
     return { barMinutes: mins, category: "WEEKLY", sessionDensity: 1 / 5 };
   }
 
-  // 3. Strict Daily Check (Canonical 1D anchor)
-  if (lower === "1d" || lower.startsWith("day") || lower.startsWith("daily")) {
+  // 3. Strict Daily Check (Canonical 1D anchor, handles "1D", "1 Day", "Daily")
+  if (/^(\d+\s*)?(d|day|days|daily)$/i.test(lower)) {
     return { barMinutes: sessionMinutes, category: "DAILY", sessionDensity: 1.0 };
   }
 
-  // 4. Intraday Hourly (e.g. "1h", "2h", "4h", "60 min", "1 hour")
+  // 4. Intraday Hourly (e.g. "1h", "2h", "4h", "1 hour")
   const hourMatch = lower.match(/^(\d+)\s*(h|hr|hrs|hour|hours)$/);
   if (hourMatch) {
-    const mins = parseInt(hourMatch[1], 10) * 60;
+    const mins = Math.max(1, parseInt(hourMatch[1], 10)) * 60;
+    const isIntra = mins < sessionMinutes;
     return {
       barMinutes: mins,
-      category: "INTRADAY",
-      sessionDensity: sessionMinutes / Math.max(1, mins),
+      category: isIntra ? "INTRADAY" : "DAILY",
+      sessionDensity: sessionMinutes / mins,
     };
   }
 
@@ -117,9 +118,9 @@ export function computeDynamicSwingLookback(
   candleCount?: number,
   sessionMinutes: number = STANDARD_SESSION_MINUTES
 ): number {
-  if (typeof timeframeOrLookback === "number" && timeframeOrLookback >= 1 && timeframeOrLookback <= 50) {
-    // If a direct integer lookback was explicitly requested, respect it with safe clamping
-    const nominal = Math.round(timeframeOrLookback);
+  if (typeof timeframeOrLookback === "number" && Number.isFinite(timeframeOrLookback) && timeframeOrLookback >= 1) {
+    // Respect explicit numeric lookback with safe upper clamp (eliminates 50 vs 51 discontinuity)
+    const nominal = Math.min(50, Math.round(timeframeOrLookback));
     if (candleCount !== undefined && Number.isFinite(candleCount) && candleCount > 0) {
       const maxSafe = Math.max(1, Math.floor((candleCount - 1) / 2));
       return Math.min(nominal, maxSafe);
@@ -200,23 +201,38 @@ export function detectGannSwings(
 
   const rawSwings: SwingNode[] = [];
 
-  // 1. Symmetrical 3-Day Bar Scan
+  // 1. Fractal Bar Scan with finite/positive guards & asymmetric double-top/bottom plateau tie-break
   for (let i = lookback; i < candles.length - lookback; i++) {
     const current = candles[i];
+    if (
+      !Number.isFinite(current.high) ||
+      !Number.isFinite(current.low) ||
+      current.high <= 0 ||
+      current.low <= 0
+    ) {
+      continue;
+    }
 
-    // Detect Swing High (HH): Strictly higher high than the 3 preceding AND 3 subsequent candles
+    // Detect Swing High (HH): asymmetric left/right check keeps rightmost bar of exact double-tops
     let isHH = true;
     for (let offset = 1; offset <= lookback; offset++) {
-      if (candles[i - offset].high >= current.high || candles[i + offset].high >= current.high) {
+      const lHigh = candles[i - offset].high;
+      const rHigh = candles[i + offset].high;
+      if ((Number.isFinite(lHigh) && lHigh > current.high) || (Number.isFinite(rHigh) && rHigh >= current.high)) {
         isHH = false;
         break;
       }
     }
 
-    // Detect Swing Low (LL): Strictly lower low than the 3 preceding AND 3 subsequent candles
+    // Detect Swing Low (LL): asymmetric left/right check keeps rightmost bar of exact double-bottoms
     let isLL = true;
     for (let offset = 1; offset <= lookback; offset++) {
-      if (candles[i - offset].low <= current.low || candles[i + offset].low <= current.low) {
+      const lLow = candles[i - offset].low;
+      const rLow = candles[i + offset].low;
+      if (
+        (Number.isFinite(lLow) && lLow > 0 && lLow < current.low) ||
+        (Number.isFinite(rLow) && rLow > 0 && rLow <= current.low)
+      ) {
         isLL = false;
         break;
       }

@@ -15,6 +15,17 @@ import {
   sanitizeTieredSeedsList,
   deriveLegacyAnchorsFromTieredSeeds,
 } from "../modules/manual-seeds";
+import { isBullionOrExcluded } from "./indianInstrumentFilter";
+
+function clampPersistedScale(value: unknown): number {
+  const num = Number(value);
+  if (!Number.isFinite(num) || num <= 0) return 25;
+  return Math.min(10000, Math.max(0.01, Math.round(num * 10000) / 10000));
+}
+
+function isExcludedSymbol(symbol: string): boolean {
+  return !symbol || BULLION_BLOCKLIST_RE.test(symbol) || isBullionOrExcluded(symbol);
+}
 
 const STORAGE_KEY = "gann_script_workspaces_v1";
 
@@ -90,15 +101,21 @@ function writeAllWorkspaces(map: Record<string, ScriptWorkspaceSnapshot>): void 
 
 export function saveScriptWorkspace(symbol: string, snap: ScriptWorkspaceSnapshot): void {
   const key = normalizeSymbol(symbol);
-  if (!key || BULLION_BLOCKLIST_RE.test(key)) return;
+  if (isExcludedSymbol(key)) return;
 
   const all = readAllWorkspaces();
   const cleanTiered = sanitizeTieredSeedsList(snap.tieredSeeds);
   SeedDiskBridge.saveSeedsForSymbol(key, cleanTiered);
+  const isLocked =
+    Boolean(snap.customScaleLocked) || snap.scaleLockMode === "CUSTOM" || snap.autoFitY === false;
   const sanitizedSnap: ScriptWorkspaceSnapshot = {
     ...snap,
     symbol: key,
     savedAt: Date.now(),
+    pricePerUnit: clampPersistedScale(snap.pricePerUnit),
+    autoFitY: !isLocked,
+    customScaleLocked: isLocked,
+    scaleLockMode: isLocked ? "CUSTOM" : "AUTO_FIT",
     tieredSeeds: cleanTiered,
     lowestSeed: snap.lowestSeed,
     highestSeed: snap.highestSeed,
@@ -115,7 +132,7 @@ export function saveScriptWorkspace(symbol: string, snap: ScriptWorkspaceSnapsho
 
 export function loadScriptWorkspace(symbol: string): ScriptWorkspaceSnapshot | null {
   const key = normalizeSymbol(symbol);
-  if (!key || BULLION_BLOCKLIST_RE.test(key)) return null;
+  if (isExcludedSymbol(key)) return null;
 
   const all = readAllWorkspaces();
   const snap = all[key];
@@ -129,10 +146,15 @@ export function loadScriptWorkspace(symbol: string): ScriptWorkspaceSnapshot | n
     : sanitizeTieredSeedsList(snap?.tieredSeeds);
   const derivedAnchors = deriveLegacyAnchorsFromTieredSeeds(cleanTiered);
   const rawLockMode = (snap as { scaleLockMode?: string } | null)?.scaleLockMode;
-  const migratedScaleLockMode: "AUTO_FIT" | "CUSTOM" =
-    rawLockMode === "VIBRATION_LOCKED" || rawLockMode === "CUSTOM" ? "CUSTOM" : "AUTO_FIT";
-  const migratedCustomScaleLocked =
-    rawLockMode === "VIBRATION_LOCKED" ? true : Boolean(snap?.customScaleLocked);
+  const isLocked =
+    rawLockMode === "VIBRATION_LOCKED" ||
+    rawLockMode === "CUSTOM" ||
+    Boolean(snap?.customScaleLocked) ||
+    snap?.autoFitY === false;
+  const migratedScaleLockMode: "AUTO_FIT" | "CUSTOM" = isLocked ? "CUSTOM" : "AUTO_FIT";
+  const migratedCustomScaleLocked = isLocked;
+  const migratedAutoFitY = !isLocked;
+  const safePricePerUnit = clampPersistedScale(snap?.pricePerUnit);
 
   const sanitized: ScriptWorkspaceSnapshot = {
     ...(snap || {
@@ -175,6 +197,8 @@ export function loadScriptWorkspace(symbol: string): ScriptWorkspaceSnapshot | n
       customScaleLocked: false,
       scaleLockMode: "AUTO_FIT",
     }),
+    pricePerUnit: safePricePerUnit,
+    autoFitY: migratedAutoFitY,
     customScaleLocked: migratedCustomScaleLocked,
     scaleLockMode: migratedScaleLockMode,
     tieredSeeds: cleanTiered,

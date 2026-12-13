@@ -58,7 +58,7 @@ export const ScalingPopover: React.FC<ScalingPopoverProps> = ({
   const customScaleLocked = useGridState((s) => s.customScaleLocked);
   const scaleLockMode = useGridState((s) => s.scaleLockMode);
   const setCustomScale = useGridState((s) => s.setCustomScale);
-  const toggleAutoFitY = useGridState((s) => s.toggleAutoFitY);
+  const setAutoFitY = useGridState((s) => s.setAutoFitY);
   const fitViewportToActiveCandles = useGridState((s) => s.fitViewportToActiveCandles);
   const isBaseUnitCardTransparent = useGridState((s) => s.isBaseUnitCardTransparent);
   const toggleBaseUnitCardTransparent = useGridState((s) => s.toggleBaseUnitCardTransparent);
@@ -66,6 +66,7 @@ export const ScalingPopover: React.FC<ScalingPopoverProps> = ({
   const resetView = useGridState((s) => s.resetView);
 
   const [directInput, setDirectInput] = useState("");
+  const [inputError, setInputError] = useState<string | null>(null);
   const [customSquareN, setCustomSquareN] = useState("");
 
   const safeScale = Number.isFinite(pricePerUnit) && pricePerUnit > 0 ? pricePerUnit : 25;
@@ -77,27 +78,29 @@ export const ScalingPopover: React.FC<ScalingPopoverProps> = ({
     if (Number.isFinite(val) && val > 0) {
       setCustomScale(Math.max(0.01, Math.min(10000, val)));
       setDirectInput("");
+      setInputError(null);
+    } else {
+      setInputError("Enter a number between 0.01 and 10,000");
     }
   };
 
   const stepScale = (delta: number) => {
-    const next = Math.round(Math.max(0.01, Math.min(10000, safeScale + delta)) * 10000) / 10000;
+    const live = useGridState.getState().pricePerUnit;
+    const base = Number.isFinite(live) && live > 0 ? live : 25;
+    const next = Math.round(Math.max(0.01, Math.min(10000, base + delta)) * 10000) / 10000;
     setCustomScale(next);
+    setInputError(null);
   };
 
   const switchToAutoFit = () => {
-    if (!autoFitY || customScaleLocked || scaleLockMode !== "AUTO_FIT") {
-      if (!autoFitY) {
-        toggleAutoFitY();
-      } else {
-        useGridState.setState({ customScaleLocked: false, scaleLockMode: "AUTO_FIT", autoFitY: true });
-        fitViewportToActiveCandles();
-      }
-    }
+    setAutoFitY(true);
+    setInputError(null);
   };
 
   const switchToCustomLock = () => {
-    setCustomScale(safeScale);
+    const live = useGridState.getState().pricePerUnit;
+    setCustomScale(Number.isFinite(live) && live > 0 ? live : 25);
+    setInputError(null);
   };
 
   return (
@@ -219,7 +222,7 @@ export const ScalingPopover: React.FC<ScalingPopoverProps> = ({
               color: "#2A4B3E",
             }}
           >
-            <span>DIRECT ₹/SQ SCALE (≥ 0)</span>
+            <span>DIRECT ₹/SQ SCALE (≥ 0.01)</span>
             <span style={{ color: "#1B5E20" }}>
               Active: ₹{Number(safeScale.toFixed(4))}/sq
             </span>
@@ -244,7 +247,10 @@ export const ScalingPopover: React.FC<ScalingPopoverProps> = ({
               step="any"
               placeholder={String(Number(safeScale.toFixed(4)))}
               value={directInput}
-              onChange={(e) => setDirectInput(e.target.value)}
+              onChange={(e) => {
+                setDirectInput(e.target.value);
+                if (inputError) setInputError(null);
+              }}
               onKeyDown={(e) => {
                 if (e.key === "Enter") {
                   e.preventDefault();
@@ -292,6 +298,11 @@ export const ScalingPopover: React.FC<ScalingPopoverProps> = ({
               Apply
             </button>
           </div>
+          {inputError && (
+            <div style={{ fontSize: "8.5px", color: "#B91C1C", fontWeight: "bold" }}>
+              {inputError}
+            </div>
+          )}
         </div>
 
         {/* Quick Gann Harmonic Presets (Categories 1–4 from gannScalePresets.ts) */}
@@ -356,6 +367,7 @@ export const ScalingPopover: React.FC<ScalingPopoverProps> = ({
                   onChange={(e) => setCustomSquareN(e.target.value)}
                   onKeyDown={(e) => {
                     if (e.key === "Enter") {
+                      e.preventDefault();
                       const n = parseFloat(customSquareN);
                       if (Number.isFinite(n) && n > 0) {
                         setCustomScale(n * n);
@@ -426,7 +438,8 @@ export const ScalingPopover: React.FC<ScalingPopoverProps> = ({
             </button>
             <button
               onClick={() => {
-                resetView(window.innerWidth, window.innerHeight);
+                const { screenWidth, screenHeight } = useGridState.getState();
+                resetView(screenWidth || window.innerWidth, screenHeight || window.innerHeight);
                 onClose();
               }}
               style={pillBtnStyle}

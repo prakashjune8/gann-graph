@@ -821,18 +821,6 @@ export const GannCanvas: React.FC<GannCanvasProps> = ({
 
         const isBull = c.close >= c.open;
 
-        // Level-of-Detail (LOD) Sentinel (ALPHA-P0-01)
-        // If scaledBase < 3.0px, bypass strokeRect, fillRect, and text badges; render 1px high-density range line
-        if (scaledBase < 3.0) {
-          ctx.strokeStyle = isBull ? DRAFTING_THEME.bullishCandle : DRAFTING_THEME.bearishCandle;
-          ctx.lineWidth = 1;
-          ctx.beginPath();
-          ctx.moveTo(screenColX, highScreenY);
-          ctx.lineTo(screenColX, lowScreenY);
-          ctx.stroke();
-          return;
-        }
-
         const topBodyY = Math.min(openScreenY, closeScreenY);
         const bodyHeight = Math.max(2, Math.abs(closeScreenY - openScreenY));
 
@@ -900,40 +888,60 @@ export const GannCanvas: React.FC<GannCanvasProps> = ({
       }
     }
 
-    // 3. Western OHLC Bar Graphs
+    // 3. Western OHLC Bar Graphs (with batched zoom-out LOD when scaledBase < 3.0px)
     if (chartMode === "OHLC_BAR" && visibleCandles.length > 0) {
       ctx.save();
-      const tickWidth = Math.max(3, scaledBase * 0.42);
-
-      visibleCandles.forEach((c) => {
-        const colWorldX = c.gridCol * baseUnit;
-        const screenColX = Math.round(worldToScreen(colWorldX, 0).x) + 0.5;
-        if (screenColX < -50 || screenColX > width + 50) return;
-
-        const openScreenY = Math.round(worldToScreen(0, priceToWorldY(c.open)).y) + 0.5;
-        const highScreenY = Math.round(worldToScreen(0, priceToWorldY(c.high)).y) + 0.5;
-        const lowScreenY = Math.round(worldToScreen(0, priceToWorldY(c.low)).y) + 0.5;
-        const closeScreenY = Math.round(worldToScreen(0, priceToWorldY(c.close)).y) + 0.5;
-
-        const isBull = c.close >= c.open;
-        ctx.strokeStyle = isBull ? DRAFTING_THEME.bullishCandle : DRAFTING_THEME.bearishCandle;
-        ctx.lineWidth = 1.8;
-
+      if (scaledBase < 3.0) {
+        ctx.lineWidth = 1;
+        ctx.strokeStyle = DRAFTING_THEME.bullishCandle;
         ctx.beginPath();
-        ctx.moveTo(screenColX, highScreenY);
-        ctx.lineTo(screenColX, lowScreenY);
+        for (let i = 0; i < visibleCandles.length; i++) {
+          const c = visibleCandles[i];
+          if (c.close < c.open) continue;
+          const sx = Math.round(worldToScreen(c.gridCol * baseUnit, 0).x) + 0.5;
+          if (sx < -50 || sx > width + 50) continue;
+          ctx.moveTo(sx, worldToScreen(0, priceToWorldY(c.high)).y);
+          ctx.lineTo(sx, worldToScreen(0, priceToWorldY(c.low)).y);
+        }
         ctx.stroke();
 
+        ctx.strokeStyle = DRAFTING_THEME.bearishCandle;
         ctx.beginPath();
-        ctx.moveTo(screenColX - tickWidth, openScreenY);
-        ctx.lineTo(screenColX, openScreenY);
+        for (let i = 0; i < visibleCandles.length; i++) {
+          const c = visibleCandles[i];
+          if (c.close >= c.open) continue;
+          const sx = Math.round(worldToScreen(c.gridCol * baseUnit, 0).x) + 0.5;
+          if (sx < -50 || sx > width + 50) continue;
+          ctx.moveTo(sx, worldToScreen(0, priceToWorldY(c.high)).y);
+          ctx.lineTo(sx, worldToScreen(0, priceToWorldY(c.low)).y);
+        }
         ctx.stroke();
+      } else {
+        const tickWidth = Math.max(3, scaledBase * 0.42);
+        visibleCandles.forEach((c) => {
+          const colWorldX = c.gridCol * baseUnit;
+          const screenColX = Math.round(worldToScreen(colWorldX, 0).x) + 0.5;
+          if (screenColX < -50 || screenColX > width + 50) return;
 
-        ctx.beginPath();
-        ctx.moveTo(screenColX, closeScreenY);
-        ctx.lineTo(screenColX + tickWidth, closeScreenY);
-        ctx.stroke();
-      });
+          const openScreenY = Math.round(worldToScreen(0, priceToWorldY(c.open)).y) + 0.5;
+          const highScreenY = Math.round(worldToScreen(0, priceToWorldY(c.high)).y) + 0.5;
+          const lowScreenY = Math.round(worldToScreen(0, priceToWorldY(c.low)).y) + 0.5;
+          const closeScreenY = Math.round(worldToScreen(0, priceToWorldY(c.close)).y) + 0.5;
+
+          const isBull = c.close >= c.open;
+          ctx.strokeStyle = isBull ? DRAFTING_THEME.bullishCandle : DRAFTING_THEME.bearishCandle;
+          ctx.lineWidth = 1.8;
+
+          ctx.beginPath();
+          ctx.moveTo(screenColX, highScreenY);
+          ctx.lineTo(screenColX, lowScreenY);
+          ctx.moveTo(screenColX - tickWidth, openScreenY);
+          ctx.lineTo(screenColX, openScreenY);
+          ctx.moveTo(screenColX, closeScreenY);
+          ctx.lineTo(screenColX + tickWidth, closeScreenY);
+          ctx.stroke();
+        });
+      }
       ctx.restore();
     }
 
@@ -960,14 +968,17 @@ export const GannCanvas: React.FC<GannCanvasProps> = ({
         ctx.lineTo(drawRight, ceilingScreenY);
         ctx.stroke();
 
-        // Architectural Ceiling Badge Pill
+        // Architectural Ceiling Badge Pill (shift left of top-right BaseUnitCornerReadout when near top)
         ctx.setLineDash([]);
         const ceilingText = `▲ +10% DYNAMIC CEILING: \u20B9${priceCeiling.toLocaleString("en-IN")} (HIGH: \u20B9${(highestPrice || 0).toLocaleString("en-IN")})`;
         ctx.font = "bold 9px 'Courier New', monospace";
         const textWidth = ctx.measureText(ceilingText).width;
         const badgeWidth = textWidth + 14;
-        const badgeX = drawRight - badgeWidth - 12;
         const badgeY = ceilingScreenY - 15;
+        const badgeX =
+          badgeY < 118
+            ? Math.max(drawLeft + 12, drawRight - badgeWidth - 332)
+            : drawRight - badgeWidth - 12;
 
         ctx.fillStyle = "rgba(255, 245, 245, 0.92)";
         ctx.fillRect(badgeX, badgeY, badgeWidth, 13);
@@ -3567,11 +3578,9 @@ export const GannCanvas: React.FC<GannCanvasProps> = ({
         pointerEvents: "auto",
       }}
     >
-      {/* LAYER 1 (z-index: 10): Background & K&E 8x8 Grid (Ghost Canvas) */}
+      {/* LAYER 1 (z-index: 10): Background & K&E 8x8 Grid (backing store sized imperatively in handleDpiOrResize) */}
       <canvas
         ref={gridCanvasRef}
-        width={Math.round(viewportSize.width * viewportSize.dpr)}
-        height={Math.round(viewportSize.height * viewportSize.dpr)}
         style={{
           position: "absolute",
           top: 0,
@@ -3582,11 +3591,9 @@ export const GannCanvas: React.FC<GannCanvasProps> = ({
           pointerEvents: "none",
         }}
       />
-      {/* LAYER 2 (z-index: 20): Candlesticks, Volume, and Swings (Ghost Canvas) */}
+      {/* LAYER 2 (z-index: 20): Candlesticks, Volume, and Swings */}
       <canvas
         ref={chartCanvasRef}
-        width={Math.round(viewportSize.width * viewportSize.dpr)}
-        height={Math.round(viewportSize.height * viewportSize.dpr)}
         style={{
           position: "absolute",
           top: 0,
@@ -3597,11 +3604,9 @@ export const GannCanvas: React.FC<GannCanvasProps> = ({
           pointerEvents: "none",
         }}
       />
-      {/* LAYER 3 (z-index: 25): Fixed Four-Sided Axis Rulers & Corner Junctions (Ghost Canvas) */}
+      {/* LAYER 3 (z-index: 25): Fixed Four-Sided Axis Rulers & Corner Junctions */}
       <canvas
         ref={rulerCanvasRef}
-        width={Math.round(viewportSize.width * viewportSize.dpr)}
-        height={Math.round(viewportSize.height * viewportSize.dpr)}
         style={{
           position: "absolute",
           top: 0,
@@ -3612,11 +3617,9 @@ export const GannCanvas: React.FC<GannCanvasProps> = ({
           pointerEvents: "none",
         }}
       />
-      {/* LAYER 4 (z-index: 30): Precision Crosshair & Reticle (Ghost Canvas) */}
+      {/* LAYER 4 (z-index: 30): Precision Crosshair & Reticle */}
       <canvas
         ref={crosshairCanvasRef}
-        width={Math.round(viewportSize.width * viewportSize.dpr)}
-        height={Math.round(viewportSize.height * viewportSize.dpr)}
         style={{
           position: "absolute",
           top: 0,
