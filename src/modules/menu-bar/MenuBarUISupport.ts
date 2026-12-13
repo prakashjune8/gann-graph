@@ -78,7 +78,7 @@ export const MenuBarUISupport = {
     isCollapsed: boolean;
   }): React.CSSProperties {
     const leftOffset = opts.showLeftAxis ? 90 : 10;
-    const rightReserve = (opts.showRightAxis ? 96 : 16) + 368;
+    const rightReserve = (opts.showRightAxis ? 96 : 16) + 324;
     return {
       position: "absolute",
       top: opts.showTopAxis ? 34 : 8,

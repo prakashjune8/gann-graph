@@ -8,8 +8,8 @@ import {
   resolveOverlayAnchor,
 } from "../modules/transparent-overlay";
 
-const SCALE_CARD_WIDTH = 352;
-const SCALE_CARD_HEIGHT = 66;
+const SCALE_CARD_WIDTH = 312;
+const SCALE_CARD_HEIGHT = 34;
 
 /**
  * W.D. Gann Digital Drafting Desk — Top-Layer Equal-Sized Transparent Top-Right Scale Stack
@@ -189,14 +189,14 @@ export const BaseUnitCornerReadout: React.FC = () => {
     width: `${SCALE_CARD_WIDTH}px`,
     height: `${SCALE_CARD_HEIGHT}px`,
     boxSizing: "border-box",
-    borderRadius: "7px",
-    padding: "8px 12px",
+    borderRadius: "8px",
+    padding: "3px 7px",
     fontFamily: "'Courier New', Courier, monospace",
     color: "#111827",
     textShadow: crispHalo,
     boxShadow: isTransparent
       ? "0 1px 4px rgba(0, 0, 0, 0.05)"
-      : "0 5px 16px rgba(30, 42, 36, 0.20)",
+      : "0 4px 14px rgba(30, 42, 36, 0.14)",
     transition: "background-color 0.18s ease, border-color 0.18s ease",
     pointerEvents: "none",
   };
@@ -212,36 +212,36 @@ export const BaseUnitCornerReadout: React.FC = () => {
         display: "flex",
         flexDirection: "column",
         alignItems: "flex-end",
-        gap: "6px",
+        gap: "4px",
         userSelect: "none",
         pointerEvents: "none",
       }}
     >
-      {/* 1. GRAPH SCALE CARD — Top-Layer 1/8-Inch Base-Unit (x, y) Readout */}
+      {/* 1. GRAPH SCALE CARD — Slim Single-Row 34px Capsule Matching Menu Bar Height */}
       <div
         style={{
           ...sharedCardBase,
-          backgroundColor: isTransparent ? "rgba(247, 246, 240, 0.22)" : "#F7F6F0",
+          backgroundColor: isTransparent ? "rgba(247, 246, 240, 0.26)" : "#F7F6F0",
           border: isTransparent
-            ? "1.4px solid rgba(46, 125, 50, 0.45)"
-            : "1.5px solid rgba(46, 125, 50, 0.70)",
+            ? "1px solid rgba(46, 125, 50, 0.45)"
+            : "1px solid rgba(46, 125, 50, 0.65)",
           display: "flex",
           alignItems: "center",
-          gap: "10px",
+          justifyContent: "space-between",
+          gap: "6px",
         }}
         title="Top-Layer K&E 1/8-Inch Base-Unit Readout: 1 Minor Square = [X: 1 Bar, Y: ₹/sq]"
       >
-        {/* Miniature 1/8-Inch Drafting Square Representation */}
+        {/* Miniature 1/8-Inch Drafting Square Representation (22×22px to match 34px bar) */}
         <div
           style={{
-            width: "34px",
-            height: "34px",
-            backgroundColor: isTransparent ? "rgba(250, 249, 245, 0.28)" : "#FAF9F5",
-            border: "1.6px solid rgba(27, 94, 32, 0.78)",
-            boxShadow: "inset 0 0 0 1px rgba(74, 120, 102, 0.18)",
+            width: "22px",
+            height: "22px",
+            backgroundColor: isTransparent ? "rgba(250, 249, 245, 0.35)" : "#FAF9F5",
+            border: "1.4px solid rgba(27, 94, 32, 0.78)",
+            borderRadius: "2px",
             position: "relative",
             display: "flex",
-            flexDirection: "column",
             justifyContent: "center",
             alignItems: "center",
             flexShrink: 0,
@@ -252,7 +252,7 @@ export const BaseUnitCornerReadout: React.FC = () => {
               position: "absolute",
               width: "100%",
               height: "1px",
-              backgroundColor: "rgba(46, 125, 50, 0.30)",
+              backgroundColor: "rgba(46, 125, 50, 0.28)",
               top: "50%",
               left: 0,
             }}
@@ -262,154 +262,136 @@ export const BaseUnitCornerReadout: React.FC = () => {
               position: "absolute",
               height: "100%",
               width: "1px",
-              backgroundColor: "rgba(46, 125, 50, 0.30)",
+              backgroundColor: "rgba(46, 125, 50, 0.28)",
               left: "50%",
               top: 0,
             }}
           />
           <span
             style={{
-              fontSize: "9.5px",
+              fontSize: "7.5px",
               fontWeight: "bold",
               color: "#1B5E20",
               zIndex: 1,
-              backgroundColor: isTransparent ? "rgba(250, 249, 245, 0.48)" : "rgba(250, 249, 245, 0.95)",
-              padding: "0 2px",
+              backgroundColor: isTransparent ? "rgba(250, 249, 245, 0.55)" : "rgba(250, 249, 245, 0.95)",
+              padding: "0 1px",
+              lineHeight: 1,
             }}
           >
             1/8"
           </span>
         </div>
 
-        {/* Numerical Coordinate Data & Transparent/Opaque Toggle */}
-        <div style={{ display: "flex", flexDirection: "column", justifyContent: "center", gap: "5px", flex: 1, minWidth: 0 }}>
-          <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: "6px" }}>
-            <span style={{ fontSize: "10.5px", fontWeight: "bold", color: "#14532D", letterSpacing: "0.2px", whiteSpace: "nowrap" }}>
-              BASE-UNIT (1/8" SQ)
-            </span>
-            <div style={{ display: "flex", alignItems: "center", gap: "4px" }}>
-              <span
-                style={{
-                  fontSize: "9px",
-                  padding: "1px 5px",
-                  borderRadius: "3px",
-                  backgroundColor: badgeBg,
-                  color: badgeColor,
-                  border: `1px solid ${badgeBorder}`,
-                  fontWeight: "bold",
-                  whiteSpace: "nowrap",
-                }}
-              >
-                {badgeText}
-              </span>
-              <button
-                onClick={toggleTransparent}
-                style={{
-                  fontSize: "9px",
-                  padding: "1px 5px",
-                  borderRadius: "3px",
-                  border: "1px solid rgba(74, 120, 102, 0.55)",
-                  backgroundColor: isTransparent ? "rgba(255, 255, 255, 0.42)" : "#FFFFFF",
-                  color: "#111827",
-                  fontWeight: "bold",
-                  fontFamily: "'Courier New', Courier, monospace",
-                  cursor: "pointer",
-                  whiteSpace: "nowrap",
-                  pointerEvents: "auto",
-                }}
-                title={
-                  isTransparent
-                    ? "Transparent mode active (candles & grid visible behind scales). Click for solid Opaque mode."
-                    : "Opaque mode active. Click for Transparent mode."
-                }
-              >
-                {isTransparent ? "🌓 Trans" : "🌔 Opaque"}
-              </button>
-            </div>
-          </div>
+        {/* Single-Row Compact Coordinate Readout: X & Y */}
+        <div
+          style={{
+            display: "flex",
+            alignItems: "center",
+            gap: "5px",
+            fontSize: "10.5px",
+            whiteSpace: "nowrap",
+            flex: 1,
+            minWidth: 0,
+          }}
+        >
+          <span>
+            <span style={{ color: "#14532D", fontWeight: "bold" }}>X:</span>
+            <strong style={{ color: "#111827" }}>1b({cleanTime})</strong>
+          </span>
+          <div style={{ width: "1px", height: "14px", backgroundColor: "rgba(74, 120, 102, 0.38)", flexShrink: 0 }} />
+          <span>
+            <span style={{ color: "#14532D", fontWeight: "bold" }}>Y:</span>
+            <strong style={{ color: "#14532D" }}>₹{formattedPrice}</strong>
+            <span style={{ fontSize: "9px", color: "#37474F", fontWeight: "bold" }}>/sq</span>
+          </span>
+        </div>
 
-          <div
+        {/* Compact Status Badge & Transparent/Opaque Toggle */}
+        <div style={{ display: "flex", alignItems: "center", gap: "4px", flexShrink: 0 }}>
+          <span
             style={{
-              display: "flex",
-              alignItems: "center",
-              justifyContent: "space-between",
-              gap: "8px",
-              fontSize: "12.5px",
-              paddingTop: "3px",
-              borderTop: "1px solid rgba(74, 120, 102, 0.24)",
+              fontSize: "8.5px",
+              padding: "2px 4px",
+              borderRadius: "4px",
+              backgroundColor: badgeBg,
+              color: badgeColor,
+              border: `1px solid ${badgeBorder}`,
+              fontWeight: "bold",
               whiteSpace: "nowrap",
+              lineHeight: 1,
             }}
+            title={`Scale Mode: ${badgeText}`}
           >
-            <span>
-              <span style={{ color: "#14532D", fontWeight: "bold" }}>X:</span>{" "}
-              <strong style={{ color: "#111827" }}>1 bar ({cleanTime})</strong>
-            </span>
-            <div style={{ width: "1.5px", height: "14px", backgroundColor: "rgba(74, 120, 102, 0.40)" }} />
-            <span>
-              <span style={{ color: "#14532D", fontWeight: "bold" }}>Y:</span>{" "}
-              <strong style={{ color: "#14532D", fontSize: "13px" }}>₹{formattedPrice}</strong>
-              <span style={{ fontSize: "10px", color: "#37474F", fontWeight: "bold" }}>/sq</span>
-            </span>
-          </div>
+            {scaleLockMode === "VIBRATION_LOCKED"
+              ? "⚡Vib"
+              : scaleLockMode === "CUSTOM"
+              ? "🔒"
+              : autoFitY
+              ? "✓Fit"
+              : "Man"}
+          </span>
+          <button
+            onClick={toggleTransparent}
+            style={{
+              height: "22px",
+              fontSize: "9px",
+              padding: "0 5px",
+              borderRadius: "4px",
+              border: "1px solid rgba(74, 120, 102, 0.45)",
+              backgroundColor: isTransparent ? "rgba(255, 255, 255, 0.50)" : "#FFFFFF",
+              color: "#111827",
+              fontWeight: "bold",
+              fontFamily: "'Courier New', Courier, monospace",
+              cursor: "pointer",
+              whiteSpace: "nowrap",
+              pointerEvents: "auto",
+              display: "inline-flex",
+              alignItems: "center",
+              gap: "2px",
+            }}
+            title={
+              isTransparent
+                ? "Transparent mode active (candles & grid visible behind scales). Click for solid Opaque mode."
+                : "Opaque mode active. Click for Transparent mode."
+            }
+          >
+            {isTransparent ? "🌓" : "🌔"}
+          </button>
         </div>
       </div>
 
-      {/* 2. OVERLAY SCALE CARD — Exact Same Dimensions (352×66), Stacked Below Graph Scale */}
+      {/* 2. OVERLAY SCALE CARD — Matching Single-Row 34px Capsule Stacked Below */}
       {overlaySummary && (
         <div
           style={{
             ...sharedCardBase,
-            backgroundColor: isTransparent ? "rgba(247, 246, 240, 0.22)" : "#FAF9F5",
+            backgroundColor: isTransparent ? "rgba(247, 246, 240, 0.26)" : "#FAF9F5",
             border: isTransparent
-              ? `1.4px solid ${overlaySummary.accentColor}75`
-              : `1.5px solid ${overlaySummary.accentColor}`,
+              ? `1px solid ${overlaySummary.accentColor}75`
+              : `1px solid ${overlaySummary.accentColor}`,
             display: "flex",
-            flexDirection: "column",
-            justifyContent: "center",
+            alignItems: "center",
+            justifyContent: "space-between",
             gap: "5px",
+            fontSize: "9.5px",
+            fontWeight: "bold",
+            whiteSpace: "nowrap",
+            overflow: "hidden",
           }}
+          title={`${overlaySummary.title} | ${overlaySummary.opacityPct}% | ${overlaySummary.anchorLabel} | X: 0..${overlaySummary.xUnits}, Y: 0..${overlaySummary.yUnits} (₹${overlaySummary.effectivePpu}/sq) | ΔP ₹${overlaySummary.deltaPriceStr}`}
         >
-          <div
-            style={{
-              display: "flex",
-              alignItems: "center",
-              justifyContent: "space-between",
-              gap: "6px",
-              fontSize: "10.5px",
-              fontWeight: "bold",
-              color: overlaySummary.accentColor,
-              whiteSpace: "nowrap",
-              overflow: "hidden",
-            }}
-          >
-            <span>🪟 {overlaySummary.title}</span>
-            <span style={{ color: "#37474F", fontSize: "10px", overflow: "hidden", textOverflow: "ellipsis" }}>
-              {overlaySummary.opacityPct}% · {overlaySummary.anchorLabel}
-            </span>
-          </div>
-
-          <div
-            style={{
-              display: "flex",
-              alignItems: "center",
-              justifyContent: "space-between",
-              gap: "6px",
-              fontSize: "11px",
-              paddingTop: "3px",
-              borderTop: "1px solid rgba(74, 120, 102, 0.24)",
-              fontWeight: "bold",
-              whiteSpace: "nowrap",
-            }}
-          >
-            <span>
-              <span style={{ color: overlaySummary.accentColor }}>X:</span> 0..{overlaySummary.xUnits} (1 bar/sq)
-            </span>
-            <span>
-              <span style={{ color: overlaySummary.accentColor }}>Y:</span> 0..{overlaySummary.yUnits} (₹
-              {overlaySummary.effectivePpu}/sq)
-            </span>
-            <span style={{ color: overlaySummary.accentColor }}>ΔP ₹{overlaySummary.deltaPriceStr}</span>
-          </div>
+          <span style={{ color: overlaySummary.accentColor, overflow: "hidden", textOverflow: "ellipsis" }}>
+            🪟 {overlaySummary.title}
+          </span>
+          <span style={{ color: "#1E2A24" }}>
+            {overlaySummary.xUnits}×{overlaySummary.yUnits}
+          </span>
+          <span style={{ color: overlaySummary.accentColor }}>
+            ₹{overlaySummary.effectivePpu}/sq
+          </span>
+          <span style={{ color: "#546E7A", fontSize: "8.5px" }}>
+            {overlaySummary.opacityPct}%
+          </span>
         </div>
       )}
     </div>
