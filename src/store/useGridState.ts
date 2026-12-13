@@ -808,7 +808,7 @@ export const useGridState = create<GridState>((set, get) => ({
   setHoveredLineId: (id) => set({ hoveredLineId: id }),
 
   // Dual X-Axis Time Display & Color-Coded Important Dates State & Actions
-  xAxisTimeMode: "T_PLUS_KEY_DATES",
+  xAxisTimeMode: "CALENDAR_DATES",
   importantDateToggles: {
     SHORT_TERM: false,
     SEASONAL: false,
