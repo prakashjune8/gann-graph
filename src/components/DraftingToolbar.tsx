@@ -264,7 +264,6 @@ export const DraftingToolbar: React.FC<DraftingToolbarProps> = ({
   const activeLineTool = useGridState((s) => s.activeLineTool);
   const selectedLineId = useGridState((s) => s.selectedLineId);
   const measurementScaleMode = useGridState((s) => s.measurementScaleMode);
-  const setMeasurementScaleMode = useGridState((s) => s.setMeasurementScaleMode);
 
   const [pinDateInput, setPinDateInput] = useState("");
   const [pinLabelInput, setPinLabelInput] = useState("");
@@ -1105,9 +1104,9 @@ export const DraftingToolbar: React.FC<DraftingToolbarProps> = ({
                     return (
                       <button
                         key={opt.id}
-                        onClick={() => setMeasurementScaleMode(opt.id)}
+                        onClick={() => MenuBarController.selectMeasurementScale(opt.id)}
                         onContextMenu={onRenameContext(opt.labelKey, opt.defaultLabel, `Measurement Mode: ${opt.defaultLabel}`)}
-                        title={opt.title}
+                        title={`${opt.title} — Click to arm measurement line`}
                         style={{
                           ...buttonStyle,
                           justifyContent: "center",

@@ -4029,23 +4029,36 @@ export const GannCanvas: React.FC<GannCanvasProps> = ({
           }}
         >
           <strong>✏️ {getLineToolLabel(activeLineTool).toUpperCase()}:</strong>
-          <span
+          <button
+            type="button"
+            onClick={() => {
+              const next =
+                measurementScaleMode === "PRICE"
+                  ? "TIME"
+                  : measurementScaleMode === "TIME"
+                  ? "PRICE_TIME"
+                  : "PRICE";
+              useGridState.getState().setMeasurementScaleMode(next);
+            }}
             style={{
-              padding: "1px 5px",
+              padding: "1px 6px",
               borderRadius: "4px",
               fontSize: "9px",
               fontWeight: "bold",
               backgroundColor: "rgba(15, 118, 110, 0.14)",
+              border: "1px solid rgba(15, 118, 110, 0.35)",
               color: "#0F766E",
+              cursor: "pointer",
+              fontFamily: "'Courier New', Courier, monospace",
             }}
-            title="Active Measurement Scale Mode (change inside Lines menu)"
+            title="Active Measurement Scale — click to switch (₹ Price → ⏱ Time → ₹+⏱ Both)"
           >
             {measurementScaleMode === "PRICE"
               ? "₹ Price"
               : measurementScaleMode === "TIME"
               ? "⏱ Time"
               : "₹+⏱ Both"}
-          </span>
+          </button>
           <span>
             {activeLineTool === "TRENDLINE"
               ? hasPendingLineStart

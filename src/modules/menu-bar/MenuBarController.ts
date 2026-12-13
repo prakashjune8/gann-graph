@@ -4,6 +4,7 @@ import { clearScriptWorkspace } from "../../utils/scriptWorkspacePersistence";
 import {
   LineToolType,
   ActiveLineDrawTool,
+  MeasurementScaleMode,
   getDefaultLineColor,
   getLineToolLabel,
 } from "../line-tools";
@@ -278,6 +279,32 @@ class MenuBarControllerClass {
     const store = useGridState.getState();
     const next: ActiveLineDrawTool = store.activeLineTool === tool ? "NONE" : tool;
     store.setActiveLineTool(next);
+  }
+
+  /**
+   * Selects a Measurement Scale mode (Pure Price ₹, Pure Time, or Price + Time) and
+   * immediately arms a measurement line tool so clicking on the chart draws right away:
+   * - If no line tool is armed ("NONE"), arms "TRENDLINE" (2-point measurement line)
+   *   and closes the Lines dropdown.
+   * - If a line tool is already armed, keeps it armed in the new mode and closes the dropdown.
+   * Never mutates Undo/Redo history.
+   */
+  public selectMeasurementScale(mode: MeasurementScaleMode): void {
+    const store = useGridState.getState();
+    store.setMeasurementScaleMode(mode);
+    const modeLabel =
+      mode === "PRICE"
+        ? "Pure Price (₹)"
+        : mode === "TIME"
+        ? "Pure Time"
+        : "Price + Time";
+    if (store.activeLineTool === "NONE") {
+      store.setActiveLineTool("TRENDLINE");
+      this.showActionToast(`📏 ${modeLabel} — Click 2 points on chart to draw`);
+    } else {
+      store.closeAllToolbarPanels();
+      this.showActionToast(`📏 ${modeLabel} active for ${getLineToolLabel(store.activeLineTool)}`);
+    }
   }
 
   public disarmLineTool(): void {
