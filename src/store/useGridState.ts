@@ -1096,8 +1096,14 @@ export const useGridState = create<GridState>((set, get) => ({
     const state = get();
     const spec = parseRatioSpec(anchor.ratioKey ?? state.selectedAngleKey);
     const trend = anchor.trend ?? state.selectedAngleTrend;
-    const safeCol = Math.max(0, Math.round(anchor.anchorCol * 100) / 100);
-    const safePrice = Math.max(0, Math.round(anchor.anchorPrice * 100) / 100);
+    const safeCol =
+      Number.isFinite(anchor.anchorCol) && anchor.anchorCol >= 0
+        ? Math.round(anchor.anchorCol * 100) / 100
+        : 0;
+    const safePrice =
+      Number.isFinite(anchor.anchorPrice) && anchor.anchorPrice >= 0
+        ? Math.round(anchor.anchorPrice * 10000) / 10000
+        : 0;
     const newAngle: CustomGannAngle = {
       id: `angle-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
       ratioKey: spec.key,
@@ -1132,8 +1138,14 @@ export const useGridState = create<GridState>((set, get) => ({
       redoStack: [],
       customAngles: s.customAngles.map((a) => {
         if (a.id !== id) return a;
-        const safeCol = Math.max(0, Math.round(anchorCol * 100) / 100);
-        const safePrice = Math.max(0, Math.round(anchorPrice * 100) / 100);
+        const safeCol =
+          Number.isFinite(anchorCol) && anchorCol >= 0
+            ? Math.round(anchorCol * 100) / 100
+            : 0;
+        const safePrice =
+          Number.isFinite(anchorPrice) && anchorPrice >= 0
+            ? Math.round(anchorPrice * 10000) / 10000
+            : 0;
         return {
           ...a,
           anchorCol: safeCol,

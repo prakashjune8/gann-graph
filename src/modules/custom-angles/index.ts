@@ -11,6 +11,8 @@ export {
   formatAngleLabel,
   getAngleColor,
   parseRatioSpec,
+  clampAngleScale,
+  resolveAngleDisplayCol,
   computeCustomAngleEndpoint,
   resolveAngleAnchorPreview,
   hitTestCustomAngles,

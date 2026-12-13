@@ -8,6 +8,7 @@ import { DataDisplayCoordinator } from "../modules/data-display/DataDisplayCoord
 import {
   computeCustomAngleEndpoint,
   resolveAngleAnchorPreview,
+  resolveAngleDisplayCol,
   hitTestCustomAngles,
   formatAngleLabel,
   getAngleColor,
@@ -233,6 +234,7 @@ export const GannCanvas: React.FC<GannCanvasProps> = ({
   const [angleHoverTooltip, setAngleHoverTooltip] = useState<{ angle: CustomGannAngle; x: number; y: number } | null>(null);
   const [angleContextMenu, setAngleContextMenu] = useState<{ angle: CustomGannAngle; x: number; y: number } | null>(null);
   const anglePreviewRef = useRef<AngleAnchorPreview | null>(null);
+  const lastMousePosRef = useRef<{ x: number; y: number } | null>(null);
   const tieredSeedPreviewRef = useRef<{
     screenX: number;
     screenY: number;
@@ -1258,10 +1260,10 @@ export const GannCanvas: React.FC<GannCanvasProps> = ({
     // 5b. Individual Custom Gann Angles (Full 15 Angles: 8*1..2*1, 1*1, 1*2..1*8 + Custom P*T)
     if (customAngles.length > 0) {
       ctx.save();
-      // Clip strictly to Quadrant I (+x >= 0, +y >= 0) and cleanly at the chart viewport top
+      // Clip strictly to Quadrant I (+x >= 0, +y >= 0) and cleanly between top & bottom axis rulers
       const topRulerClip = showTopAxis ? 30 : 0;
       const q1ClipLeft = Math.max(mainLeft, Math.round(pan.x));
-      const q1ClipBottom = Math.min(height, Math.round(pan.y));
+      const q1ClipBottom = Math.min(mainBottom, Math.round(pan.y));
       const q1ClipW = Math.max(0, mainRight - q1ClipLeft);
       const q1ClipH = Math.max(0, q1ClipBottom - topRulerClip);
       if (q1ClipW > 0 && q1ClipH > 0) {
@@ -1269,25 +1271,38 @@ export const GannCanvas: React.FC<GannCanvasProps> = ({
         ctx.rect(q1ClipLeft, topRulerClip, q1ClipW, q1ClipH);
         ctx.clip();
 
+        const activeTf = timePerUnit || "1D";
+        const maxAngleCols = Math.max(60000, candles.length + 4000);
+
         for (const angle of customAngles) {
           if (!angle.visible) continue;
 
-          const startScreen = worldToScreen(
-            angle.anchorCol * baseUnit,
-            priceToWorldY(angle.anchorPrice)
+          const resolvedCol = resolveAngleDisplayCol(
+            angle.anchorDate,
+            angle.anchorCol,
+            candles,
+            activeTf
           );
           const endpoint = computeCustomAngleEndpoint(
-            angle.anchorCol,
+            resolvedCol,
             angle.anchorPrice,
             angle.priceMult,
             angle.timeMult,
             angle.trend,
-            safePricePerUnit
+            safePricePerUnit,
+            maxAngleCols
           );
-          const endScreen = worldToScreen(
-            endpoint.endCol * baseUnit,
-            priceToWorldY(endpoint.endPrice)
-          );
+          // Exact sub-pixel wick alignment at origin + unrounded slope delta (zero Math.round angle drift)
+          const anchorWorldY = priceToWorldY(angle.anchorPrice);
+          const endWorldY = priceToWorldY(endpoint.endPrice);
+          const startScreen = {
+            x: Math.round(pan.x + resolvedCol * scaledBase) + 0.5,
+            y: pan.y - anchorWorldY * zoom,
+          };
+          const endScreen = {
+            x: startScreen.x + (endpoint.endCol - resolvedCol) * scaledBase,
+            y: startScreen.y - (endWorldY - anchorWorldY) * zoom,
+          };
 
           const isSelected = angle.id === selectedAngleId;
           const isHoveredRay = angle.id === hoveredAngleId;
@@ -1331,8 +1346,8 @@ export const GannCanvas: React.FC<GannCanvasProps> = ({
           ctx.arc(startScreen.x, startScreen.y, isSelected ? 3 : 2.2, 0, Math.PI * 2);
           ctx.fill();
 
-          // Baseline termination marker when Sell Trend hits ₹0 cleanly
-          if (endpoint.hitsZeroBaseline) {
+          // Baseline termination marker when Sell Trend descends to hit ₹0 cleanly (skip zero-length rays)
+          if (endpoint.hitsZeroBaseline && endpoint.endCol > resolvedCol) {
             ctx.fillStyle = angle.color;
             ctx.beginPath();
             ctx.arc(endScreen.x, endScreen.y, 3, 0, Math.PI * 2);
@@ -1890,38 +1905,44 @@ export const GannCanvas: React.FC<GannCanvasProps> = ({
       const leftRulerWidth = showLeftAxis ? 84 : 0;
       const rightRulerWidth = showRightAxis ? 88 : 0;
       const topRulerClip = showTopAxis ? 30 : 0;
+      const bottomRulerClip = height - (showBottomAxis ? 32 : 0);
       const q1ClipLeft = Math.max(Math.round(leftRulerWidth), Math.round(pan.x));
-      const q1ClipBottom = Math.min(height, Math.round(pan.y));
+      const q1ClipBottom = Math.min(bottomRulerClip, Math.round(pan.y));
       const q1ClipW = Math.max(0, Math.round(width - rightRulerWidth) - q1ClipLeft);
       const q1ClipH = Math.max(0, q1ClipBottom - topRulerClip);
 
-      // Ghost Ray Preview clipped strictly to Quadrant I and viewport top
+      // Ghost Ray Preview clipped strictly to Quadrant I and between top/bottom axis rulers
       if (q1ClipW > 0 && q1ClipH > 0) {
         ctx.save();
         ctx.beginPath();
         ctx.rect(q1ClipLeft, topRulerClip, q1ClipW, q1ClipH);
         ctx.clip();
 
+        const maxPreviewCols = Math.max(60000, candles.length + 4000);
         const ghostEnd = computeCustomAngleEndpoint(
           preview.gridCol,
           preview.price,
           spec.priceMult,
           spec.timeMult,
           selectedAngleTrend,
-          safePricePerUnit
+          safePricePerUnit,
+          maxPreviewCols
         );
-        const ghostEndScreen = worldToScreen(
-          ghostEnd.endCol * baseUnit,
-          priceToWorldY(ghostEnd.endPrice)
-        );
+        const previewScaledBase = baseUnit * zoom;
+        const previewAnchorWorldY = priceToWorldY(preview.price);
+        const previewEndWorldY = priceToWorldY(ghostEnd.endPrice);
+        const previewStartX = Math.round(pan.x + preview.gridCol * previewScaledBase) + 0.5;
+        const previewStartY = pan.y - previewAnchorWorldY * zoom;
+        const ghostEndX = previewStartX + (ghostEnd.endCol - preview.gridCol) * previewScaledBase;
+        const ghostEndY = previewStartY - (previewEndWorldY - previewAnchorWorldY) * zoom;
 
         ctx.strokeStyle = angleColor;
         ctx.globalAlpha = 0.72;
         ctx.lineWidth = 1.8;
         ctx.setLineDash([6, 4]);
         ctx.beginPath();
-        ctx.moveTo(preview.screenX, preview.screenY);
-        ctx.lineTo(ghostEndScreen.x, ghostEndScreen.y);
+        ctx.moveTo(previewStartX, previewStartY);
+        ctx.lineTo(ghostEndX, ghostEndY);
         ctx.stroke();
 
         // Target Highlight Ring (on latched HIGH/LOW wick) or Precision Reticle (FREE/GRID)
@@ -1931,34 +1952,34 @@ export const GannCanvas: React.FC<GannCanvasProps> = ({
           ctx.strokeStyle = angleColor;
           ctx.lineWidth = 2.0;
           ctx.beginPath();
-          ctx.arc(preview.screenX, preview.screenY, 7, 0, Math.PI * 2);
+          ctx.arc(previewStartX, previewStartY, 7, 0, Math.PI * 2);
           ctx.stroke();
 
           ctx.setLineDash([3, 2]);
           ctx.lineWidth = 1.2;
           ctx.beginPath();
-          ctx.arc(preview.screenX, preview.screenY, 12, 0, Math.PI * 2);
+          ctx.arc(previewStartX, previewStartY, 12, 0, Math.PI * 2);
           ctx.stroke();
           ctx.setLineDash([]);
 
           ctx.fillStyle = angleColor;
           ctx.beginPath();
-          ctx.arc(preview.screenX, preview.screenY, 2.5, 0, Math.PI * 2);
+          ctx.arc(previewStartX, previewStartY, 2.5, 0, Math.PI * 2);
           ctx.fill();
         } else {
           ctx.strokeStyle = angleColor;
           ctx.lineWidth = 1.4;
           const arm = 10;
           ctx.beginPath();
-          ctx.moveTo(preview.screenX - arm, preview.screenY);
-          ctx.lineTo(preview.screenX + arm, preview.screenY);
-          ctx.moveTo(preview.screenX, preview.screenY - arm);
-          ctx.lineTo(preview.screenX, preview.screenY + arm);
+          ctx.moveTo(previewStartX - arm, previewStartY);
+          ctx.lineTo(previewStartX + arm, previewStartY);
+          ctx.moveTo(previewStartX, previewStartY - arm);
+          ctx.lineTo(previewStartX, previewStartY + arm);
           ctx.stroke();
 
           ctx.fillStyle = "#FFFFFF";
           ctx.beginPath();
-          ctx.arc(preview.screenX, preview.screenY, 3.5, 0, Math.PI * 2);
+          ctx.arc(previewStartX, previewStartY, 3.5, 0, Math.PI * 2);
           ctx.fill();
           ctx.stroke();
         }
@@ -2609,6 +2630,28 @@ export const GannCanvas: React.FC<GannCanvasProps> = ({
       }
 
       switch (e.key) {
+        case "Control": {
+          const live = useGridState.getState();
+          if (live.isAngleDrawMode && lastMousePosRef.current) {
+            anglePreviewRef.current = resolveAngleAnchorPreview({
+              screenX: lastMousePosRef.current.x,
+              screenY: lastMousePosRef.current.y,
+              ctrlKey: true,
+              snapMode: live.angleSnapMode,
+              candles: live.candles,
+              baseUnit: live.baseUnit,
+              scaledBase: live.baseUnit * live.zoom,
+              pricePerUnit: live.pricePerUnit,
+              screenToWorld: live.screenToWorld,
+              worldToScreen: live.worldToScreen,
+              priceToWorldY: live.priceToWorldY,
+              worldToPrice: live.worldToPrice,
+            });
+            if (animFrameCrosshairRef.current) cancelAnimationFrame(animFrameCrosshairRef.current);
+            animFrameCrosshairRef.current = requestAnimationFrame(renderCrosshair);
+          }
+          break;
+        }
         case "Delete":
         case "Backspace":
           if (selectedLineId) {
@@ -2683,11 +2726,37 @@ export const GannCanvas: React.FC<GannCanvasProps> = ({
       }
     };
 
+    const handleKeyUp = (e: KeyboardEvent) => {
+      if (e.key === "Control") {
+        const live = useGridState.getState();
+        if (live.isAngleDrawMode && lastMousePosRef.current) {
+          anglePreviewRef.current = resolveAngleAnchorPreview({
+            screenX: lastMousePosRef.current.x,
+            screenY: lastMousePosRef.current.y,
+            ctrlKey: false,
+            snapMode: live.angleSnapMode,
+            candles: live.candles,
+            baseUnit: live.baseUnit,
+            scaledBase: live.baseUnit * live.zoom,
+            pricePerUnit: live.pricePerUnit,
+            screenToWorld: live.screenToWorld,
+            worldToScreen: live.worldToScreen,
+            priceToWorldY: live.priceToWorldY,
+            worldToPrice: live.worldToPrice,
+          });
+          if (animFrameCrosshairRef.current) cancelAnimationFrame(animFrameCrosshairRef.current);
+          animFrameCrosshairRef.current = requestAnimationFrame(renderCrosshair);
+        }
+      }
+    };
+
     window.addEventListener("keydown", handleKeyDown, { passive: false });
+    window.addEventListener("keyup", handleKeyUp);
     return () => {
       window.removeEventListener("keydown", handleKeyDown);
+      window.removeEventListener("keyup", handleKeyUp);
     };
-  }, [panBy, panHorizontal, autoFitY, majorUnit, isAngleDrawMode, setAngleDrawMode, selectedAngleId, deleteCustomAngle, setSelectedAngleId, angleContextMenu, activeLineTool, setActiveLineTool, selectedLineId, deleteLineDrawing, setSelectedLineId]);
+  }, [panBy, panHorizontal, autoFitY, majorUnit, isAngleDrawMode, setAngleDrawMode, selectedAngleId, deleteCustomAngle, setSelectedAngleId, angleContextMenu, activeLineTool, setActiveLineTool, selectedLineId, deleteLineDrawing, setSelectedLineId, renderCrosshair]);
 
   /**
    * WHEEL & TRACKPAD INPUT NORMALIZER
@@ -2826,10 +2895,12 @@ export const GannCanvas: React.FC<GannCanvasProps> = ({
         snapMode: angleSnapMode,
         candles,
         baseUnit,
+        scaledBase: baseUnit * zoom,
         pricePerUnit: safePricePerUnit,
         screenToWorld,
         worldToScreen,
         priceToWorldY,
+        worldToPrice,
       });
 
       addCustomAngle({
@@ -3061,6 +3132,8 @@ export const GannCanvas: React.FC<GannCanvasProps> = ({
             screenX,
             screenY,
             customAngles,
+            candles,
+            currentTimeframe: timePerUnit || "1D",
             baseUnit,
             pricePerUnit: safePricePerUnit,
             q1Left: q1L,
@@ -3091,6 +3164,7 @@ export const GannCanvas: React.FC<GannCanvasProps> = ({
     const rect = container.getBoundingClientRect();
     const screenX = e.clientX - rect.left;
     const screenY = e.clientY - rect.top;
+    lastMousePosRef.current = { x: screenX, y: screenY };
 
     // Guarantee hover state is active even when moving directly from a floating panel onto the canvas
     if (!useGridState.getState().isHovered) {
@@ -3229,10 +3303,12 @@ export const GannCanvas: React.FC<GannCanvasProps> = ({
         snapMode: angleSnapMode,
         candles,
         baseUnit,
+        scaledBase: baseUnit * zoom,
         pricePerUnit: safePricePerUnit,
         screenToWorld,
         worldToScreen,
         priceToWorldY,
+        worldToPrice,
       });
     } else if (anglePreviewRef.current !== null) {
       anglePreviewRef.current = null;
@@ -3272,12 +3348,14 @@ export const GannCanvas: React.FC<GannCanvasProps> = ({
         screenX,
         screenY,
         customAngles,
+        candles,
+        currentTimeframe: timePerUnit || "1D",
         baseUnit,
         pricePerUnit: safePricePerUnit,
         q1Left: Math.max(showLeftAxis ? 84 : 0, Math.round(pan.x)),
         q1Right: Math.round(rect.width - (showRightAxis ? 88 : 0)),
         q1Top: showTopAxis ? 30 : 0,
-        q1Bottom: Math.min(rect.height, Math.round(pan.y)),
+        q1Bottom: Math.min(rect.height - (showBottomAxis ? 32 : 0), Math.round(pan.y)),
         worldToScreen,
         priceToWorldY,
       });
@@ -3404,17 +3482,20 @@ export const GannCanvas: React.FC<GannCanvasProps> = ({
     const rect = container.getBoundingClientRect();
     const screenX = e.clientX - rect.left;
     const screenY = e.clientY - rect.top;
+    lastMousePosRef.current = { x: screenX, y: screenY };
 
     const hit = hitTestCustomAngles({
       screenX,
       screenY,
       customAngles,
+      candles,
+      currentTimeframe: timePerUnit || "1D",
       baseUnit,
       pricePerUnit: safePricePerUnit,
       q1Left: Math.max(showLeftAxis ? 84 : 0, Math.round(pan.x)),
       q1Right: Math.round(rect.width - (showRightAxis ? 88 : 0)),
       q1Top: showTopAxis ? 30 : 0,
-      q1Bottom: Math.min(rect.height, Math.round(pan.y)),
+      q1Bottom: Math.min(rect.height - (showBottomAxis ? 32 : 0), Math.round(pan.y)),
       worldToScreen,
       priceToWorldY,
     });
@@ -3446,6 +3527,7 @@ export const GannCanvas: React.FC<GannCanvasProps> = ({
     setLineHoverCursor(null);
     setAngleHoverTooltip(null);
     tieredSeedPreviewRef.current = null;
+    lastMousePosRef.current = null;
     if (animFrameCrosshairRef.current) cancelAnimationFrame(animFrameCrosshairRef.current);
     animFrameCrosshairRef.current = requestAnimationFrame(renderCrosshair);
   };

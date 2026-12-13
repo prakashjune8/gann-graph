@@ -9,6 +9,7 @@ import {
   AngleSnapMode,
   CustomGannAngle,
   makeRatioKey,
+  resolveAngleDisplayCol,
 } from "./CustomAngleEngine";
 
 export const CustomAnglePanel: React.FC = () => {
@@ -36,6 +37,8 @@ export const CustomAnglePanel: React.FC = () => {
   const clearAllCustomAngles = useGridState((s) => s.clearAllCustomAngles);
   const lowestSeed = useGridState((s) => s.lowestSeed);
   const highestSeed = useGridState((s) => s.highestSeed);
+  const candles = useGridState((s) => s.candles);
+  const timePerUnit = useGridState((s) => s.timePerUnit);
 
   const [editCol, setEditCol] = useState<string>("");
   const [editPrice, setEditPrice] = useState<string>("");
@@ -453,14 +456,20 @@ export const CustomAnglePanel: React.FC = () => {
           <div style={{ display: "flex", gap: "4px" }}>
             {lowestSeed && (
               <button
-                onClick={() =>
+                onClick={() => {
+                  const resolvedCol = resolveAngleDisplayCol(
+                    lowestSeed.date,
+                    lowestSeed.gridCol,
+                    candles,
+                    timePerUnit || "1D"
+                  );
                   addCustomAngle({
-                    anchorCol: lowestSeed.gridCol,
+                    anchorCol: resolvedCol,
                     anchorPrice: lowestSeed.price,
                     anchorDate: lowestSeed.date,
                     latchType: "SEED_LOW",
-                  })
-                }
+                  });
+                }}
                 style={{
                   flex: 1,
                   padding: "4px 5px",
@@ -480,14 +489,20 @@ export const CustomAnglePanel: React.FC = () => {
             )}
             {highestSeed && (
               <button
-                onClick={() =>
+                onClick={() => {
+                  const resolvedCol = resolveAngleDisplayCol(
+                    highestSeed.date,
+                    highestSeed.gridCol,
+                    candles,
+                    timePerUnit || "1D"
+                  );
                   addCustomAngle({
-                    anchorCol: highestSeed.gridCol,
+                    anchorCol: resolvedCol,
                     anchorPrice: highestSeed.price,
                     anchorDate: highestSeed.date,
                     latchType: "SEED_HIGH",
-                  })
-                }
+                  });
+                }}
                 style={{
                   flex: 1,
                   padding: "4px 5px",

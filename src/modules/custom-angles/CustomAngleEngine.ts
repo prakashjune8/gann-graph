@@ -77,6 +77,139 @@ export const CUSTOM_RATIO_FALLBACK_COLOR = "#6D28D9"; // Deep Violet for arbitra
 export const WEAK_MAGNET_RADIUS_PX = 20;
 export const ANGLE_HIT_RADIUS_PX = 9;
 
+export function clampAngleScale(pricePerUnit: number): number {
+  if (!Number.isFinite(pricePerUnit) || pricePerUnit <= 0) return 25.0;
+  return Math.min(10000, Math.max(0.0001, pricePerUnit));
+}
+
+function roundTickPrice(price: number): number {
+  if (!Number.isFinite(price) || price <= 0) return 0;
+  return Math.round(price * 10000) / 10000;
+}
+
+/**
+ * Parses YYYY-MM-DD or YYYY-MM-DD HH:mm(:ss) as timezone-agnostic wall-clock milliseconds
+ * so IST timestamps never drift across local timezone boundaries.
+ */
+function parseAngleWallClockMs(raw: string): number {
+  if (!raw || typeof raw !== "string") return NaN;
+  const s = raw.trim();
+  const m = s.match(
+    /^(\d{4})-(\d{1,2})-(\d{1,2})(?:[T\s](\d{1,2}):(\d{2})(?::(\d{2}))?)?/
+  );
+  if (!m) return NaN;
+  const yr = Number(m[1]);
+  const mo = Number(m[2]) - 1;
+  const dy = Number(m[3]);
+  const hr = m[4] !== undefined ? Number(m[4]) : 0;
+  const mi = m[5] !== undefined ? Number(m[5]) : 0;
+  const sc = m[6] !== undefined ? Number(m[6]) : 0;
+  return Date.UTC(yr, mo, dy, hr, mi, sc);
+}
+
+const angleCandleMsCache = new WeakMap<readonly CandleData[], number[]>();
+const angleDisplayColCache = new WeakMap<readonly CandleData[], Map<string, number>>();
+
+function getAngleCandleMsIndex(candles: readonly CandleData[]): number[] {
+  let cached = angleCandleMsCache.get(candles);
+  if (cached) return cached;
+  cached = new Array<number>(candles.length);
+  for (let i = 0; i < candles.length; i++) {
+    cached[i] = parseAngleWallClockMs(candles[i].timestamp || "");
+  }
+  angleCandleMsCache.set(candles, cached);
+  return cached;
+}
+
+/**
+ * Resolves a committed Gann angle's anchorDate onto the active timeframe's candles
+ * (preserving exact "1m" vs "1M" case) so switching between 1M/1W/1D/1H/15m/8m/4m/2m/1m/custom
+ * keeps the angle attached to its true bar/date instead of drifting to a stale column number.
+ * Falls back cleanly to clamped fallbackCol for non-date (T+col) FREE/GRID anchors.
+ */
+export function resolveAngleDisplayCol(
+  anchorDate: string | undefined,
+  fallbackCol: number,
+  candles: readonly CandleData[],
+  currentTimeframe: string
+): number {
+  const safeFallback = Number.isFinite(fallbackCol) && fallbackCol >= 0 ? fallbackCol : 0;
+  if (!anchorDate || !candles.length) return safeFallback;
+  const trimmed = anchorDate.trim();
+  if (!trimmed || trimmed.startsWith("T+")) return safeFallback;
+
+  let colMap = angleDisplayColCache.get(candles);
+  if (!colMap) {
+    colMap = new Map<string, number>();
+    angleDisplayColCache.set(candles, colMap);
+  }
+  const tf = (currentTimeframe || "1D").trim();
+  const cacheKey = `${trimmed}|${safeFallback}|${tf}`;
+  const hit = colMap.get(cacheKey);
+  if (hit !== undefined) return hit;
+
+  const isMonthly = tf === "1M" || tf === "1 Month" || tf.toUpperCase() === "MONTHLY";
+  const isDaily = tf === "1D" || tf === "1 Day" || tf.toUpperCase() === "DAILY";
+  const datePart = trimmed.slice(0, 10);
+  const ymPart = trimmed.slice(0, 7);
+
+  let resolved = safeFallback;
+  const targetMs = parseAngleWallClockMs(trimmed);
+  const hasTime = trimmed.length > 10 && /[T\s]\d{1,2}:\d{2}/.test(trimmed);
+
+  if (isMonthly) {
+    for (let i = 0; i < candles.length; i++) {
+      if ((candles[i].timestamp || "").slice(0, 7) === ymPart) {
+        resolved = Math.max(0, candles[i].gridCol);
+        colMap.set(cacheKey, resolved);
+        return resolved;
+      }
+    }
+  } else if (isDaily) {
+    for (let i = 0; i < candles.length; i++) {
+      if ((candles[i].timestamp || "").slice(0, 10) === datePart) {
+        resolved = Math.max(0, candles[i].gridCol);
+        colMap.set(cacheKey, resolved);
+        return resolved;
+      }
+    }
+  }
+
+  if (Number.isFinite(targetMs)) {
+    const msArr = getAngleCandleMsIndex(candles);
+    let lo = 0;
+    let hi = candles.length - 1;
+    let bestIdx = -1;
+    while (lo <= hi) {
+      const mid = (lo + hi) >> 1;
+      const cm = msArr[mid];
+      if (!Number.isFinite(cm)) {
+        lo = mid + 1;
+        continue;
+      }
+      if (cm <= targetMs) {
+        bestIdx = mid;
+        lo = mid + 1;
+      } else {
+        hi = mid - 1;
+      }
+    }
+    if (bestIdx >= 0) {
+      const matchedDate = (candles[bestIdx].timestamp || "").slice(0, 10);
+      // For intraday timestamps, ensure we only match within the same session/day if intraday chart
+      if (!hasTime || matchedDate === datePart || isMonthly || tf === "1W" || tf === "1 Week" || isDaily) {
+        resolved = Math.max(0, candles[bestIdx].gridCol);
+      }
+    } else if (candles.length > 0 && Number.isFinite(msArr[0]) && targetMs < msArr[0]) {
+      // Anchor predates first visible bar in this timeframe; preserve safeFallback only if non-intraday
+      resolved = Math.max(0, candles[0].gridCol);
+    }
+  }
+
+  colMap.set(cacheKey, resolved);
+  return resolved;
+}
+
 export interface AngleHitResult {
   angle: CustomGannAngle;
   dist: number;
@@ -131,18 +264,20 @@ export function computeCustomAngleEndpoint(
   timeMult: number,
   trend: CustomAngleTrend,
   pricePerUnit: number,
-  maxForwardCols: number = 4000
+  maxForwardCols: number = 60000
 ): { endCol: number; endPrice: number; hitsZeroBaseline: boolean } {
-  const safeAnchorCol = Math.max(0, anchorCol);
-  const safeAnchorPrice = Math.max(0, anchorPrice);
-  const safeScale = Number.isFinite(pricePerUnit) && pricePerUnit > 0 ? pricePerUnit : 25.0;
+  const safeAnchorCol = Number.isFinite(anchorCol) && anchorCol >= 0 ? anchorCol : 0;
+  const safeAnchorPrice = Number.isFinite(anchorPrice) && anchorPrice >= 0 ? anchorPrice : 0;
+  const safeScale = clampAngleScale(pricePerUnit);
   const safeP = Number.isFinite(priceMult) && priceMult > 0 ? priceMult : 1;
   const safeT = Number.isFinite(timeMult) && timeMult > 0 ? timeMult : 1;
   const slopePerCol = (safeP / safeT) * safeScale;
+  const safeMaxCols = Number.isFinite(maxForwardCols) && maxForwardCols > 0 ? maxForwardCols : 60000;
 
   if (trend === "BUY") {
-    // Cap forward span for very steep rays so raster coordinates stay well within finite canvas bounds
-    const safeCols = Math.min(maxForwardCols, Math.max(200, Math.round(4000 / Math.max(1, safeP / safeT))));
+    // Extend smoothly across long daily/intraday datasets while keeping world Y within safe float bounds
+    const maxPriceDeltaCols = slopePerCol > 0 ? Math.floor(1e8 / slopePerCol) : safeMaxCols;
+    const safeCols = Math.max(200, Math.min(safeMaxCols, maxPriceDeltaCols));
     return {
       endCol: safeAnchorCol + safeCols,
       endPrice: safeAnchorPrice + slopePerCol * safeCols,
@@ -160,7 +295,7 @@ export function computeCustomAngleEndpoint(
   }
 
   const colsToZero = safeAnchorPrice / slopePerCol;
-  if (colsToZero <= maxForwardCols) {
+  if (colsToZero <= safeMaxCols) {
     return {
       endCol: safeAnchorCol + colsToZero,
       endPrice: 0,
@@ -169,8 +304,8 @@ export function computeCustomAngleEndpoint(
   }
 
   return {
-    endCol: safeAnchorCol + maxForwardCols,
-    endPrice: Math.max(0, safeAnchorPrice - slopePerCol * maxForwardCols),
+    endCol: safeAnchorCol + safeMaxCols,
+    endPrice: Math.max(0, safeAnchorPrice - slopePerCol * safeMaxCols),
     hitsZeroBaseline: false,
   };
 }
@@ -190,10 +325,12 @@ export function resolveAngleAnchorPreview(params: {
   snapMode: AngleSnapMode;
   candles: CandleData[];
   baseUnit: number;
+  scaledBase?: number;
   pricePerUnit: number;
   screenToWorld: (sx: number, sy: number) => { x: number; y: number };
   worldToScreen: (wx: number, wy: number) => { x: number; y: number };
   priceToWorldY: (price: number) => number;
+  worldToPrice?: (worldY: number) => number;
 }): AngleAnchorPreview {
   const {
     screenX,
@@ -202,26 +339,29 @@ export function resolveAngleAnchorPreview(params: {
     snapMode,
     candles,
     baseUnit,
+    scaledBase,
     pricePerUnit,
     screenToWorld,
     worldToScreen,
     priceToWorldY,
+    worldToPrice,
   } = params;
 
-  const safeScale = Number.isFinite(pricePerUnit) && pricePerUnit > 0 ? pricePerUnit : 25.0;
+  const safeScale = clampAngleScale(pricePerUnit);
   const world = screenToWorld(screenX, screenY);
-  const clampedCol = Math.max(0, world.x / baseUnit);
-  const clampedPrice = Math.max(0, (world.y / baseUnit) * safeScale);
+  const clampedCol = Math.max(0, Number.isFinite(world.x) ? world.x / baseUnit : 0);
+  const rawPrice = worldToPrice
+    ? worldToPrice(Math.max(0, world.y))
+    : Math.max(0, (Math.max(0, world.y) / baseUnit) * safeScale);
+  const clampedPrice = Math.max(0, Number.isFinite(rawPrice) ? rawPrice : 0);
 
   // 1. Weak Magnet Nearest High/Low Latch (unless bypassed by Ctrl or Magnet Off)
   if (snapMode === "CANDLE_MAGNET" && !ctrlKey && candles.length > 0) {
     let bestCandle: CandleData | null = null;
     let bestLatch: "HIGH" | "LOW" = "LOW";
     let bestDist = Infinity;
-    let bestScreenX = screenX;
-    let bestScreenY = screenY;
 
-    // Binary search around cursor's gridCol to inspect only nearby candles in O(log n)
+    // Binary search around cursor's gridCol to inspect all candles within the 20px magnet radius even when zoomed out
     let lo = 0;
     let hi = candles.length - 1;
     let centerIdx = 0;
@@ -235,8 +375,13 @@ export function resolveAngleAnchorPreview(params: {
       }
     }
 
-    const startIdx = Math.max(0, centerIdx - 6);
-    const endIdx = Math.min(candles.length - 1, centerIdx + 6);
+    const pxPerBar =
+      scaledBase !== undefined && Number.isFinite(scaledBase) && scaledBase > 0
+        ? scaledBase
+        : Math.abs(worldToScreen(baseUnit, 0).x - worldToScreen(0, 0).x);
+    const searchRadius = Math.max(6, Math.ceil(WEAK_MAGNET_RADIUS_PX / Math.max(0.5, pxPerBar)) + 2);
+    const startIdx = Math.max(0, centerIdx - searchRadius);
+    const endIdx = Math.min(candles.length - 1, centerIdx + searchRadius);
 
     for (let i = startIdx; i <= endIdx; i++) {
       const c = candles[i];
@@ -256,27 +401,24 @@ export function resolveAngleAnchorPreview(params: {
         bestDist = distHigh;
         bestCandle = c;
         bestLatch = "HIGH";
-        bestScreenX = candleScreenX;
-        bestScreenY = highScreenY;
       }
       if (distLow <= WEAK_MAGNET_RADIUS_PX && distLow < bestDist) {
         bestDist = distLow;
         bestCandle = c;
         bestLatch = "LOW";
-        bestScreenX = candleScreenX;
-        bestScreenY = lowScreenY;
       }
     }
 
     if (bestCandle) {
-      const latchedPrice = Math.max(0, bestLatch === "HIGH" ? bestCandle.high : bestCandle.low);
+      const latchedPrice = roundTickPrice(bestLatch === "HIGH" ? bestCandle.high : bestCandle.low);
+      const exactScreen = worldToScreen(bestCandle.gridCol * baseUnit, priceToWorldY(latchedPrice));
       return {
         gridCol: bestCandle.gridCol,
-        price: Math.round(latchedPrice * 100) / 100,
+        price: latchedPrice,
         dateLabel: bestCandle.timestamp,
         latchType: bestLatch,
-        screenX: bestScreenX,
-        screenY: bestScreenY,
+        screenX: exactScreen.x,
+        screenY: exactScreen.y,
         candleId: bestCandle.id,
       };
     }
@@ -285,9 +427,12 @@ export function resolveAngleAnchorPreview(params: {
   // 2. Optional 1/8-Inch Grid Intersection Snap
   if (snapMode === "GRID_1_8" && !ctrlKey) {
     const snappedCol = Math.max(0, Math.round(clampedCol));
-    const snappedRow = Math.max(0, Math.round(world.y / baseUnit));
-    const snappedPrice = Math.max(0, Math.round(snappedRow * safeScale * 100) / 100);
-    const snappedScreen = worldToScreen(snappedCol * baseUnit, snappedRow * baseUnit);
+    const snappedRow = Math.max(0, Math.round(Math.max(0, world.y) / baseUnit));
+    const rawSnappedPrice = worldToPrice
+      ? worldToPrice(snappedRow * baseUnit)
+      : snappedRow * safeScale;
+    const snappedPrice = roundTickPrice(rawSnappedPrice);
+    const snappedScreen = worldToScreen(snappedCol * baseUnit, priceToWorldY(snappedPrice));
 
     return {
       gridCol: snappedCol,
@@ -301,7 +446,7 @@ export function resolveAngleAnchorPreview(params: {
 
   // 3. Free Placement at Exact Cursor Coordinate (Clamped to Quadrant I: x >= 0, price >= 0)
   const roundedCol = Math.round(clampedCol * 100) / 100;
-  const roundedPrice = Math.round(clampedPrice * 100) / 100;
+  const roundedPrice = roundTickPrice(clampedPrice);
   const clampedScreen = worldToScreen(roundedCol * baseUnit, priceToWorldY(roundedPrice));
 
   return {
@@ -323,6 +468,8 @@ export function hitTestCustomAngles(params: {
   screenX: number;
   screenY: number;
   customAngles: CustomGannAngle[];
+  candles?: readonly CandleData[];
+  currentTimeframe?: string;
   baseUnit: number;
   pricePerUnit: number;
   q1Left: number;
@@ -337,6 +484,8 @@ export function hitTestCustomAngles(params: {
     screenX,
     screenY,
     customAngles,
+    candles = [],
+    currentTimeframe = "1D",
     baseUnit,
     pricePerUnit,
     q1Left,
@@ -359,21 +508,29 @@ export function hitTestCustomAngles(params: {
   }
 
   let best: AngleHitResult | null = null;
+  const maxCols = Math.max(60000, candles.length + 4000);
 
   for (const angle of customAngles) {
     if (!angle.visible) continue;
 
+    const resolvedCol = resolveAngleDisplayCol(
+      angle.anchorDate,
+      angle.anchorCol,
+      candles,
+      currentTimeframe
+    );
     const startScreen = worldToScreen(
-      angle.anchorCol * baseUnit,
+      resolvedCol * baseUnit,
       priceToWorldY(angle.anchorPrice)
     );
     const endpoint = computeCustomAngleEndpoint(
-      angle.anchorCol,
+      resolvedCol,
       angle.anchorPrice,
       angle.priceMult,
       angle.timeMult,
       angle.trend,
-      pricePerUnit
+      pricePerUnit,
+      maxCols
     );
     const endScreen = worldToScreen(
       endpoint.endCol * baseUnit,
