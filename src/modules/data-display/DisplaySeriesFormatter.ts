@@ -31,7 +31,11 @@ export function parseDateToEpochMs(dateVal: string | number): number {
     const day = parseInt(dmyMatch[1], 10);
     const month = parseInt(dmyMatch[2], 10);
     const year = parseInt(dmyMatch[3], 10);
-    const hours = dmyMatch[4] ? parseInt(dmyMatch[4], 10) : 0;
+    if (dmyMatch[4] === undefined) {
+      // Date-only HTF bar: keep exact calendar date at 00:00:00 UTC (never shift backward to previous day)
+      return Date.UTC(year, month - 1, day, 0, 0, 0);
+    }
+    const hours = parseInt(dmyMatch[4], 10);
     const minutes = dmyMatch[5] ? parseInt(dmyMatch[5], 10) : 0;
     const seconds = dmyMatch[6] ? parseInt(dmyMatch[6], 10) : 0;
     return Date.UTC(year, month - 1, day, hours - 5, minutes - 30, seconds);
@@ -43,7 +47,11 @@ export function parseDateToEpochMs(dateVal: string | number): number {
     const year = parseInt(ymdMatch[1], 10);
     const month = parseInt(ymdMatch[2], 10);
     const day = parseInt(ymdMatch[3], 10);
-    const hours = ymdMatch[4] ? parseInt(ymdMatch[4], 10) : 0;
+    if (ymdMatch[4] === undefined) {
+      // Date-only HTF bar: keep exact calendar date at 00:00:00 UTC (never shift backward to previous day)
+      return Date.UTC(year, month - 1, day, 0, 0, 0);
+    }
+    const hours = parseInt(ymdMatch[4], 10);
     const minutes = ymdMatch[5] ? parseInt(ymdMatch[5], 10) : 0;
     const seconds = ymdMatch[6] ? parseInt(ymdMatch[6], 10) : 0;
     return Date.UTC(year, month - 1, day, hours - 5, minutes - 30, seconds);
@@ -125,12 +133,18 @@ export function formatBarsForDisplay(
 
   const anchorTime = parseDateToEpochMs(normalized[0].timestamp);
   const hasValidAnchor = anchorTime > 0;
+  const anchorDate = hasValidAnchor ? new Date(anchorTime) : null;
 
-  // Natural calendar interval in milliseconds
+  const getIsoMondayMs = (epochMs: number): number => {
+    const d = new Date(epochMs);
+    const dayNum = d.getUTCDay() || 7; // Mon=1 .. Sun=7
+    return Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate() - (dayNum - 1));
+  };
+  const anchorMondayMs = hasValidAnchor ? getIsoMondayMs(anchorTime) : 0;
+
+  // Natural calendar interval in milliseconds (used for 1D and intraday timeframes)
   let intervalMs = 86400000; // 1 Day
-  if (timeframe === "1W") intervalMs = 86400000 * 7;
-  else if (timeframe === "1M") intervalMs = 86400000 * 30.4375;
-  else if (timeframe === "60m") intervalMs = 3600000;
+  if (timeframe === "60m") intervalMs = 3600000;
   else if (timeframe === "15m") intervalMs = 900000;
   else if (timeframe === "5m") intervalMs = 300000;
   else if (timeframe === "1m") intervalMs = 60000;
@@ -138,11 +152,24 @@ export function formatBarsForDisplay(
   const rawCandles: CandleData[] = normalized.map((bar, idx) => {
     let gridCol = idx * columnSpacing;
 
-    if (hasValidAnchor) {
+    if (hasValidAnchor && anchorDate) {
       const barTime = parseDateToEpochMs(bar.timestamp);
       if (barTime > 0) {
-        const offset = Math.round((barTime - anchorTime) / intervalMs);
-        gridCol = Math.max(0, offset);
+        if (timeframe === "1M") {
+          // Exact calendar month offset: guarantees every month gets its own unique column (even partial latest month)
+          const barDate = new Date(barTime);
+          const monthOffset =
+            (barDate.getUTCFullYear() - anchorDate.getUTCFullYear()) * 12 +
+            (barDate.getUTCMonth() - anchorDate.getUTCMonth());
+          gridCol = Math.max(0, monthOffset);
+        } else if (timeframe === "1W") {
+          // Exact ISO-week Monday offset: guarantees partial latest week never collides with prior week
+          const weekOffset = Math.round((getIsoMondayMs(barTime) - anchorMondayMs) / (7 * 86400000));
+          gridCol = Math.max(0, weekOffset);
+        } else {
+          const offset = Math.round((barTime - anchorTime) / intervalMs);
+          gridCol = Math.max(0, offset);
+        }
       }
     }
 
