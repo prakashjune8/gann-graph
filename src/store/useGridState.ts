@@ -411,13 +411,19 @@ export interface GridState {
   removeCustomSeed: (id: string) => void;
   setActiveCustomSeedPick: (pick: ActiveCustomSeedPick | null) => void;
   // 3-Tier Manual Seeds State & Actions (Historic / Intermediate / Intraday)
+  activeSymbol: string;
+  setActiveSymbol: (symbol: string) => void;
   tieredSeeds: TieredSeed[];
   activeTieredSeedPick: ActiveTieredSeedPick | null;
   seedPlacementBanner: SeedPlacementBanner | null;
   addTieredSeed: (
     seed: Partial<TieredSeed> & Pick<TieredSeed, "tier" | "polarity" | "price" | "gridCol">
   ) => TieredSeed;
-  updateTieredSeed: (id: string, partial: Partial<TieredSeed>) => void;
+  updateTieredSeed: (
+    id: string,
+    partial: Partial<TieredSeed>,
+    options?: { recordUndo?: boolean }
+  ) => void;
   toggleTieredSeedActive: (id: string) => void;
   setTieredSeedTimeframeVisibility: (id: string, timeframe: string, visible: boolean) => void;
   setTieredSeedAllTimeframes: (id: string, showAll: boolean) => void;
@@ -863,6 +869,7 @@ export const useGridState = create<GridState>((set, get) => ({
     const prev = stack[stack.length - 1];
     const redoSnap = buildDraftingSnapshot(state, prev.label);
     const nextRedo = [...state.redoStack, redoSnap];
+    const restoredSeeds = prev.tieredSeeds || [];
     set({
       undoStack: stack.slice(0, -1),
       redoStack: nextRedo.length > 40 ? nextRedo.slice(nextRedo.length - 40) : nextRedo,
@@ -872,10 +879,11 @@ export const useGridState = create<GridState>((set, get) => ({
       customAngles: prev.customAngles,
       customPinnedDates: prev.customPinnedDates,
       lineDrawings: prev.lineDrawings || [],
-      tieredSeeds: prev.tieredSeeds || [],
+      tieredSeeds: restoredSeeds,
       activeSeedTool: "NONE",
       activeCustomSeedPick: null,
       activeTieredSeedPick: null,
+      seedPlacementBanner: null,
       isCustomDatePickMode: false,
       isAngleDrawMode: false,
       activeLineTool: "NONE",
@@ -885,6 +893,9 @@ export const useGridState = create<GridState>((set, get) => ({
       hoveredAngleId: null,
       editingAngleId: null,
     });
+    if (restoredSeeds !== state.tieredSeeds) {
+      SeedDiskBridge.saveSeedsForSymbol(state.activeSymbol, restoredSeeds);
+    }
     return prev.label;
   },
   redoLastChange: () => {
@@ -894,6 +905,7 @@ export const useGridState = create<GridState>((set, get) => ({
     const nextState = stack[stack.length - 1];
     const undoSnap = buildDraftingSnapshot(state, nextState.label);
     const nextUndo = [...state.undoStack, undoSnap];
+    const restoredSeeds = nextState.tieredSeeds || [];
     set({
       redoStack: stack.slice(0, -1),
       undoStack: nextUndo.length > 40 ? nextUndo.slice(nextUndo.length - 40) : nextUndo,
@@ -903,10 +915,11 @@ export const useGridState = create<GridState>((set, get) => ({
       customAngles: nextState.customAngles,
       customPinnedDates: nextState.customPinnedDates,
       lineDrawings: nextState.lineDrawings || [],
-      tieredSeeds: nextState.tieredSeeds || [],
+      tieredSeeds: restoredSeeds,
       activeSeedTool: "NONE",
       activeCustomSeedPick: null,
       activeTieredSeedPick: null,
+      seedPlacementBanner: null,
       isCustomDatePickMode: false,
       isAngleDrawMode: false,
       activeLineTool: "NONE",
@@ -916,6 +929,9 @@ export const useGridState = create<GridState>((set, get) => ({
       hoveredAngleId: null,
       editingAngleId: null,
     });
+    if (restoredSeeds !== state.tieredSeeds) {
+      SeedDiskBridge.saveSeedsForSymbol(state.activeSymbol, restoredSeeds);
+    }
     return nextState.label;
   },
 
@@ -1221,6 +1237,9 @@ export const useGridState = create<GridState>((set, get) => ({
   },
 
   // 3-Tier Manual Seeds State (starts empty for pure bar-graph startup)
+  activeSymbol: "NIFTY 50",
+  setActiveSymbol: (symbol) =>
+    set({ activeSymbol: (symbol || "NIFTY 50").trim().toUpperCase() }),
   tieredSeeds: [],
   activeTieredSeedPick: null,
   seedPlacementBanner: null,
@@ -1230,8 +1249,8 @@ export const useGridState = create<GridState>((set, get) => ({
     set((s) => {
       const nextSeeds = [...s.tieredSeeds, clean];
       const anchors = deriveLegacyAnchorsFromTieredSeeds(nextSeeds);
-      const sym = clean.originSymbol || (typeof localStorage !== "undefined" ? localStorage.getItem("gann_active_symbol") : null) || "NIFTY 50";
-      SeedDiskBridge.saveSeedsForSymbol(sym, nextSeeds);
+      // ALWAYS persist under the active chart symbol — never overwrite foreign originSymbol!
+      SeedDiskBridge.saveSeedsForSymbol(s.activeSymbol, nextSeeds);
       return {
         undoStack: captureUndoSnapshot(s, `Add ${clean.tier} ${clean.polarity} Seed`),
         redoStack: [],
@@ -1241,7 +1260,7 @@ export const useGridState = create<GridState>((set, get) => ({
     });
     return clean;
   },
-  updateTieredSeed: (id, partial) =>
+  updateTieredSeed: (id, partial, options) =>
     set((s) => {
       const target = s.tieredSeeds.find((ts) => ts.id === id);
       if (!target) return s;
@@ -1249,11 +1268,12 @@ export const useGridState = create<GridState>((set, get) => ({
         ts.id === id ? sanitizeTieredSeed({ ...ts, ...partial, id: ts.id }) : ts
       );
       const anchors = deriveLegacyAnchorsFromTieredSeeds(nextSeeds);
-      const sym = target.originSymbol || (typeof localStorage !== "undefined" ? localStorage.getItem("gann_active_symbol") : null) || "NIFTY 50";
-      SeedDiskBridge.saveSeedsForSymbol(sym, nextSeeds);
+      SeedDiskBridge.saveSeedsForSymbol(s.activeSymbol, nextSeeds);
+      const shouldRecordUndo = options?.recordUndo !== false;
       return {
-        undoStack: captureUndoSnapshot(s, `Edit ${target.tier} Seed`),
-        redoStack: [],
+        ...(shouldRecordUndo
+          ? { undoStack: captureUndoSnapshot(s, `Edit ${target.tier} Seed`), redoStack: [] }
+          : {}),
         tieredSeeds: nextSeeds,
         ...anchors,
       };
@@ -1266,8 +1286,7 @@ export const useGridState = create<GridState>((set, get) => ({
         ts.id === id ? { ...ts, active: !ts.active } : ts
       );
       const anchors = deriveLegacyAnchorsFromTieredSeeds(nextSeeds);
-      const sym = target.originSymbol || (typeof localStorage !== "undefined" ? localStorage.getItem("gann_active_symbol") : null) || "NIFTY 50";
-      SeedDiskBridge.saveSeedsForSymbol(sym, nextSeeds);
+      SeedDiskBridge.saveSeedsForSymbol(s.activeSymbol, nextSeeds);
       return {
         undoStack: captureUndoSnapshot(s, `${target.active ? "Deactivate" : "Activate"} Seed`),
         redoStack: [],
@@ -1290,8 +1309,7 @@ export const useGridState = create<GridState>((set, get) => ({
             }
           : ts
       );
-      const sym = (typeof localStorage !== "undefined" ? localStorage.getItem("gann_active_symbol") : null) || "NIFTY 50";
-      SeedDiskBridge.saveSeedsForSymbol(sym, nextSeeds);
+      SeedDiskBridge.saveSeedsForSymbol(s.activeSymbol, nextSeeds);
       return { tieredSeeds: nextSeeds };
     }),
   setTieredSeedAllTimeframes: (id, showAll) =>
@@ -1299,8 +1317,7 @@ export const useGridState = create<GridState>((set, get) => ({
       const nextSeeds = s.tieredSeeds.map((ts) =>
         ts.id === id ? { ...ts, showOnAllTimeframes: Boolean(showAll) } : ts
       );
-      const sym = (typeof localStorage !== "undefined" ? localStorage.getItem("gann_active_symbol") : null) || "NIFTY 50";
-      SeedDiskBridge.saveSeedsForSymbol(sym, nextSeeds);
+      SeedDiskBridge.saveSeedsForSymbol(s.activeSymbol, nextSeeds);
       return { tieredSeeds: nextSeeds };
     }),
   resetTieredSeedTimeframeVisibility: (id) =>
@@ -1308,8 +1325,7 @@ export const useGridState = create<GridState>((set, get) => ({
       const nextSeeds = s.tieredSeeds.map((ts) =>
         ts.id === id ? { ...ts, showOnAllTimeframes: false, visibilityByTimeframe: {} } : ts
       );
-      const sym = (typeof localStorage !== "undefined" ? localStorage.getItem("gann_active_symbol") : null) || "NIFTY 50";
-      SeedDiskBridge.saveSeedsForSymbol(sym, nextSeeds);
+      SeedDiskBridge.saveSeedsForSymbol(s.activeSymbol, nextSeeds);
       return { tieredSeeds: nextSeeds };
     }),
   removeTieredSeed: (id) =>
@@ -1318,8 +1334,7 @@ export const useGridState = create<GridState>((set, get) => ({
       if (!target) return s;
       const nextSeeds = s.tieredSeeds.filter((ts) => ts.id !== id);
       const anchors = deriveLegacyAnchorsFromTieredSeeds(nextSeeds);
-      const sym = target.originSymbol || (typeof localStorage !== "undefined" ? localStorage.getItem("gann_active_symbol") : null) || "NIFTY 50";
-      SeedDiskBridge.saveSeedsForSymbol(sym, nextSeeds);
+      SeedDiskBridge.saveSeedsForSymbol(s.activeSymbol, nextSeeds);
       return {
         undoStack: captureUndoSnapshot(s, `Delete ${target.tier} Seed`),
         redoStack: [],
@@ -1333,8 +1348,7 @@ export const useGridState = create<GridState>((set, get) => ({
       if (!hasIntraday) return s;
       const nextSeeds = s.tieredSeeds.filter((ts) => ts.tier !== "INTRADAY");
       const anchors = deriveLegacyAnchorsFromTieredSeeds(nextSeeds);
-      const sym = (typeof localStorage !== "undefined" ? localStorage.getItem("gann_active_symbol") : null) || "NIFTY 50";
-      SeedDiskBridge.saveSeedsForSymbol(sym, nextSeeds);
+      SeedDiskBridge.saveSeedsForSymbol(s.activeSymbol, nextSeeds);
       return {
         undoStack: captureUndoSnapshot(s, "Clear Intraday Seeds"),
         redoStack: [],
@@ -1349,8 +1363,7 @@ export const useGridState = create<GridState>((set, get) => ({
       if (s.tieredSeeds.length === 0) {
         return { activeTieredSeedPick: null, seedPlacementBanner: null };
       }
-      const sym = (typeof localStorage !== "undefined" ? localStorage.getItem("gann_active_symbol") : null) || "NIFTY 50";
-      SeedDiskBridge.saveSeedsForSymbol(sym, []);
+      SeedDiskBridge.saveSeedsForSymbol(s.activeSymbol, []);
       return {
         undoStack: captureUndoSnapshot(s, "Clear All Seeds"),
         redoStack: [],
@@ -1374,11 +1387,15 @@ export const useGridState = create<GridState>((set, get) => ({
   setSeedPlacementBanner: (banner) => set({ seedPlacementBanner: banner }),
   hydrateTieredSeedsFromDisk: (symbol) =>
     set((s) => {
-      if (s.tieredSeeds.length > 0) return s; // Never overwrite active session seeds
-      const diskSeeds = SeedDiskBridge.getSeedsForSymbol(symbol);
-      if (diskSeeds.length === 0) return s;
+      const sym = (symbol || s.activeSymbol || "NIFTY 50").trim().toUpperCase();
+      if (s.tieredSeeds.length > 0 && s.activeSymbol === sym) return s;
+      const diskSeeds = SeedDiskBridge.getSeedsForSymbol(sym);
+      if (diskSeeds.length === 0) {
+        return s.activeSymbol === sym ? s : { activeSymbol: sym };
+      }
       const anchors = deriveLegacyAnchorsFromTieredSeeds(diskSeeds);
       return {
+        activeSymbol: sym,
         tieredSeeds: diskSeeds,
         ...anchors,
       };

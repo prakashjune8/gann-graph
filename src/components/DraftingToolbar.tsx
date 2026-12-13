@@ -74,8 +74,10 @@ export const DraftingToolbar: React.FC<DraftingToolbarProps> = ({
   const clearAllData = useGridState((s) => s.clearAllData);
   const lowestSeed = useGridState((s) => s.lowestSeed);
   const highestSeed = useGridState((s) => s.highestSeed);
-  const tieredSeeds = useGridState((s) => s.tieredSeeds);
-  const activeTieredSeedPick = useGridState((s) => s.activeTieredSeedPick);
+  const tieredSeedsCount = useGridState((s) => s.tieredSeeds.length);
+  const isTieredSeedPickArmed = useGridState((s) => Boolean(s.activeTieredSeedPick));
+  const setActiveSymbolInStore = useGridState((s) => s.setActiveSymbol);
+  const hydrateTieredSeedsFromDisk = useGridState((s) => s.hydrateTieredSeedsFromDisk);
   const undoStack = useGridState((s) => s.undoStack);
   const redoStack = useGridState((s) => s.redoStack);
   const candles = useGridState((s) => s.candles);
@@ -273,6 +275,15 @@ export const DraftingToolbar: React.FC<DraftingToolbarProps> = ({
   useEffect(() => {
     return DataDisplayCoordinator.subscribe((s) => setCoordinatorState({ ...s }));
   }, []);
+
+  // Keep useGridState.activeSymbol in sync and hydrate disk seeds on startup & script switch
+  useEffect(() => {
+    const sym = (coordinatorState.activeSymbol || "NIFTY 50").trim().toUpperCase();
+    setActiveSymbolInStore(sym);
+    hydrateTieredSeedsFromDisk(sym);
+    const t = setTimeout(() => hydrateTieredSeedsFromDisk(sym), 120);
+    return () => clearTimeout(t);
+  }, [coordinatorState.activeSymbol, setActiveSymbolInStore, hydrateTieredSeedsFromDisk]);
 
   useEffect(() => {
     return registerSutraScaleModalTrigger(() => setIsSutraScaleModalOpen(true));
@@ -892,8 +903,8 @@ export const DraftingToolbar: React.FC<DraftingToolbarProps> = ({
           }}
           onContextMenu={onRenameContext("frontline.SEEDS", "Seeds", "Frontline Seeds Menu")}
           style={MenuBarUISupport.getFrontlinePillStyle({
-            active: isSeedModalOpen || tieredSeeds.length > 0,
-            armed: Boolean(activeTieredSeedPick),
+            active: isSeedModalOpen || tieredSeedsCount > 0,
+            armed: isTieredSeedPickArmed,
             accentColor: "#1B5E20",
             activeBg: "#E8F5E9",
           })}
@@ -901,12 +912,12 @@ export const DraftingToolbar: React.FC<DraftingToolbarProps> = ({
         >
           <span>📍</span>
           {!barLayout.isCompactViewport && <span>{getLabel("frontline.SEEDS", "Seeds")}</span>}
-          {tieredSeeds.length > 0 && (
+          {tieredSeedsCount > 0 && (
             <span style={MenuBarUISupport.getBadgeStyle("#1B5E20", "#FFFFFF")}>
-              {tieredSeeds.length}
+              {tieredSeedsCount}
             </span>
           )}
-          {activeTieredSeedPick ? " ●" : ""}
+          {isTieredSeedPickArmed ? " ●" : ""}
         </button>
 
         {/* Fixed-Width Transactional Undo (Ctrl+Z) & Redo (Ctrl+Y / Ctrl+Shift+Z) — zero bar resize */}

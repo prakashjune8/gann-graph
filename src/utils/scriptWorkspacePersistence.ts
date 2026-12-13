@@ -11,12 +11,12 @@ import { IndependentLineDrawing } from "../modules/line-tools";
 import {
   TieredSeed,
   SeedDiskBridge,
+  BULLION_BLOCKLIST_RE,
   sanitizeTieredSeedsList,
+  deriveLegacyAnchorsFromTieredSeeds,
 } from "../modules/manual-seeds";
 
 const STORAGE_KEY = "gann_script_workspaces_v1";
-const BULLION_BLOCKLIST_RE =
-  /\b(GOLD|SILVER|BULLION|XAU|XAG|GOLDM|GOLDGUINEA|GOLDPETAL|SILVERM|SILVERMIC)\b/i;
 
 export interface ScriptWorkspaceSnapshot {
   symbol: string;
@@ -122,8 +122,12 @@ export function loadScriptWorkspace(symbol: string): ScriptWorkspaceSnapshot | n
   const diskSeeds = SeedDiskBridge.getSeedsForSymbol(key);
   if (!snap && diskSeeds.length === 0) return null;
 
-  const cleanTiered =
-    diskSeeds.length > 0 ? diskSeeds : sanitizeTieredSeedsList(snap?.tieredSeeds);
+  const cleanTiered = SeedDiskBridge.hasHydrated()
+    ? diskSeeds
+    : diskSeeds.length > 0
+    ? diskSeeds
+    : sanitizeTieredSeedsList(snap?.tieredSeeds);
+  const derivedAnchors = deriveLegacyAnchorsFromTieredSeeds(cleanTiered);
   const sanitized: ScriptWorkspaceSnapshot = {
     ...(snap || {
       symbol: key,
@@ -166,21 +170,22 @@ export function loadScriptWorkspace(symbol: string): ScriptWorkspaceSnapshot | n
       scaleLockMode: "AUTO_FIT",
     }),
     tieredSeeds: cleanTiered,
-    lowestSeed: snap?.lowestSeed || null,
-    highestSeed: snap?.highestSeed || null,
-    customSeeds: snap?.customSeeds || [],
+    lowestSeed: derivedAnchors.lowestSeed,
+    highestSeed: derivedAnchors.highestSeed,
+    customSeeds: derivedAnchors.customSeeds,
   };
   if (!hasMeaningfulScriptWork(sanitized)) return null;
   return sanitized;
 }
 
 /**
- * Deletes ONLY the saved workspace snapshot for a single script, leaving all
- * other instruments' saved workspaces completely untouched.
+ * Deletes ONLY the saved workspace snapshot (including permanent disk seeds)
+ * for a single script, leaving all other instruments completely untouched.
  */
 export function clearScriptWorkspace(symbol: string): void {
   const key = normalizeSymbol(symbol);
   if (!key) return;
+  SeedDiskBridge.saveSeedsForSymbol(key, []);
   const all = readAllWorkspaces();
   if (key in all) {
     delete all[key];

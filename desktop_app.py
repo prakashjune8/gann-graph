@@ -1,11 +1,19 @@
 import os
+import re
 import sys
 import json
+import math
 import time
 import atexit
+import tempfile
 import threading
 import webview
 from webview import settings as webview_settings
+
+_BULLION_RE = re.compile(
+    r"(?:^|[^A-Z])(GOLD(?:M|MINI|GUINEA|PETAL|TEN|BEES)?|SILVER(?:M|MIC|MINI|BEES)?|BULLION|XAU|XAG)",
+    re.IGNORECASE,
+)
 
 # Ensure src/modules/data-injection is on Python sys.path
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
@@ -63,6 +71,7 @@ class VaultJsApi:
     """
     def __init__(self):
         self._window = None
+        self._seeds_lock = threading.Lock()
 
     def set_window(self, window):
         self._window = window
@@ -234,41 +243,98 @@ class VaultJsApi:
             os.makedirs(target_dir, exist_ok=True)
         return os.path.join(target_dir, "tiered_seeds.json")
 
+    def _is_allowed_indian_symbol(self, symbol):
+        if not isinstance(symbol, str) or not symbol.strip():
+            return False
+        return _BULLION_RE.search(symbol.strip()) is None
+
+    def _sanitize_seed_map(self, raw_map, historic_only=False):
+        clean_map = {}
+        if not isinstance(raw_map, dict):
+            return clean_map
+        for sym, items in raw_map.items():
+            if not self._is_allowed_indian_symbol(sym) or not isinstance(items, list):
+                continue
+            sym_key = sym.strip().upper()
+            clean_list = []
+            for item in items:
+                if not isinstance(item, dict):
+                    continue
+                origin = item.get("originSymbol") or sym_key
+                if not self._is_allowed_indian_symbol(str(origin)):
+                    continue
+                if historic_only and item.get("tier") != "HISTORIC":
+                    continue
+                try:
+                    price = float(item.get("price", 0))
+                    grid_col = float(item.get("gridCol", 0))
+                except (TypeError, ValueError):
+                    continue
+                if not (math.isfinite(price) and math.isfinite(grid_col)):
+                    continue
+                sanitized = dict(item)
+                sanitized["price"] = max(0.0, round(price, 4))
+                sanitized["gridCol"] = max(0, int(round(grid_col)))
+                clean_list.append(sanitized)
+            if clean_list:
+                clean_map[sym_key] = clean_list
+        return clean_map
+
     def load_tiered_seeds(self):
         path = self._get_tiered_seeds_path()
-        try:
-            if not os.path.exists(path):
+        with self._seeds_lock:
+            try:
+                if not os.path.exists(path):
+                    return {"success": True, "bySymbol": {}, "crossSectorHistoric": {}, "path": path}
+                with open(path, "r", encoding="utf-8") as f:
+                    data = json.load(f)
+                if isinstance(data, dict):
+                    by_sym = self._sanitize_seed_map(data.get("bySymbol"), historic_only=False)
+                    cross = self._sanitize_seed_map(data.get("crossSectorHistoric"), historic_only=True)
+                    return {"success": True, "bySymbol": by_sym, "crossSectorHistoric": cross, "path": path}
                 return {"success": True, "bySymbol": {}, "crossSectorHistoric": {}, "path": path}
-            with open(path, "r", encoding="utf-8") as f:
-                data = json.load(f)
-            if isinstance(data, dict):
-                by_sym = data.get("bySymbol") if isinstance(data.get("bySymbol"), dict) else {}
-                cross = data.get("crossSectorHistoric") if isinstance(data.get("crossSectorHistoric"), dict) else {}
-                return {"success": True, "bySymbol": by_sym, "crossSectorHistoric": cross, "path": path}
-            return {"success": True, "bySymbol": {}, "crossSectorHistoric": {}, "path": path}
-        except Exception as e:
-            print(f"[DESKTOP-APP] Failed to load tiered seeds from {path}: {e}", flush=True)
-            return {"success": False, "bySymbol": {}, "crossSectorHistoric": {}, "path": path, "message": str(e)}
+            except json.JSONDecodeError as e:
+                quarantine = f"{path}.corrupt.{int(time.time())}"
+                try:
+                    os.replace(path, quarantine)
+                    print(f"[DESKTOP-APP] Quarantined corrupt tiered_seeds.json -> {quarantine}: {e}", flush=True)
+                except Exception:
+                    pass
+                return {"success": True, "bySymbol": {}, "crossSectorHistoric": {}, "path": path, "recovered": True}
+            except Exception as e:
+                print(f"[DESKTOP-APP] Failed to load tiered seeds from {path}: {e}", flush=True)
+                return {"success": False, "bySymbol": {}, "crossSectorHistoric": {}, "path": path, "message": str(e)}
 
     def save_tiered_seeds(self, payload=None):
         path = self._get_tiered_seeds_path()
-        try:
-            if isinstance(payload, str):
-                payload = json.loads(payload)
-            if not isinstance(payload, dict):
-                payload = {}
-            by_sym = payload.get("bySymbol") if isinstance(payload.get("bySymbol"), dict) else {}
-            cross = payload.get("crossSectorHistoric") if isinstance(payload.get("crossSectorHistoric"), dict) else {}
-            out = {"bySymbol": by_sym, "crossSectorHistoric": cross}
-            os.makedirs(os.path.dirname(path), exist_ok=True)
-            tmp_path = f"{path}.tmp"
-            with open(tmp_path, "w", encoding="utf-8") as f:
-                json.dump(out, f, ensure_ascii=False, indent=2)
-            os.replace(tmp_path, path)
-            return {"success": True, "symbols": len(by_sym), "path": path}
-        except Exception as e:
-            print(f"[DESKTOP-APP] Failed to save tiered seeds to {path}: {e}", flush=True)
-            return {"success": False, "path": path, "message": str(e)}
+        with self._seeds_lock:
+            tmp_path = None
+            try:
+                if isinstance(payload, str):
+                    payload = json.loads(payload)
+                if not isinstance(payload, dict):
+                    payload = {}
+                by_sym = self._sanitize_seed_map(payload.get("bySymbol"), historic_only=False)
+                cross = self._sanitize_seed_map(payload.get("crossSectorHistoric"), historic_only=True)
+                out = {"bySymbol": by_sym, "crossSectorHistoric": cross}
+                target_dir = os.path.dirname(path)
+                os.makedirs(target_dir, exist_ok=True)
+                with tempfile.NamedTemporaryFile(
+                    mode="w", encoding="utf-8", dir=target_dir, prefix="tiered_seeds_", suffix=".tmp", delete=False
+                ) as tf:
+                    tmp_path = tf.name
+                    json.dump(out, tf, ensure_ascii=False, indent=2, allow_nan=False)
+                os.replace(tmp_path, path)
+                tmp_path = None
+                return {"success": True, "symbols": len(by_sym), "path": path}
+            except Exception as e:
+                if tmp_path and os.path.exists(tmp_path):
+                    try:
+                        os.remove(tmp_path)
+                    except Exception:
+                        pass
+                print(f"[DESKTOP-APP] Failed to save tiered seeds to {path}: {e}", flush=True)
+                return {"success": False, "path": path, "message": str(e)}
 
 
 def perform_startup_sync():

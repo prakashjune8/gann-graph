@@ -10,11 +10,19 @@ import {
   TieredSeed,
 } from "./SeedTypes";
 
-const BULLION_BLOCKLIST_RE =
-  /\b(GOLD|SILVER|BULLION|XAU|XAG|GOLDM|GOLDGUINEA|GOLDPETAL|SILVERM|SILVERMIC)\b/i;
+/**
+ * Strict bullion exclusion regex — catches plain names, MCX futures (GOLD26DEC, SILVER26MAR),
+ * prefixed symbols (MCX_GOLD), ETFs (GOLDBEES, SILVERBEES), and FX pairs (XAUUSD, XAGUSD).
+ */
+export const BULLION_BLOCKLIST_RE =
+  /(?:^|[^A-Z])(GOLD(?:M|MINI|GUINEA|PETAL|TEN|BEES)?|SILVER(?:M|MIC|MINI|BEES)?|BULLION|XAU|XAG)/i;
 
-const CROSS_SECTOR_HISTORIC_KEY = "gann_historic_seeds_cross_sector_v1";
 const MONTH_ABBR = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+const candleMsCache = new WeakMap<readonly CandleData[], number[]>();
+
+export function clampQ1(v: number): number {
+  return Number.isFinite(v) ? Math.max(0, v) : 0;
+}
 
 export function isAllowedIndianInstrument(symbol: string): boolean {
   const s = (symbol || "").trim();
@@ -22,14 +30,19 @@ export function isAllowedIndianInstrument(symbol: string): boolean {
   return !BULLION_BLOCKLIST_RE.test(s);
 }
 
+/**
+ * Preserves exact case for "1m" (1-minute intraday) vs "1M" (Monthly HTF)
+ * so 1m never collides with Monthly 1M.
+ */
 export function normalizeTimeframeKey(tf: string): string {
   const raw = (tf || "1D").trim();
+  if (raw === "1m") return "1m";
   const up = raw.toUpperCase();
-  if (up === "1M" || up === "MONTHLY" || up === "M") return "1M";
+  if (raw === "1M" || up === "MONTHLY" || raw === "M") return "1M";
   if (up === "1W" || up === "WEEKLY" || up === "W") return "1W";
   if (up === "1D" || up === "DAILY" || up === "D") return "1D";
   if (up === "1H" || up === "60M" || up === "HOURLY") return "1H";
-  return raw; // Preserve exact lowercase/custom intraday keys like "1m", "2m", "4m", "5m", "8m", "15m"
+  return raw;
 }
 
 export function isHTFTimeframe(tf: string): boolean {
@@ -59,7 +72,7 @@ export function getTierDisplayName(tier: SeedTier): string {
 
 export function formatSeedDateLabel(raw: string): string {
   const clean = (raw || "").trim();
-  const m = clean.match(/^(\d{4})-(\d{2})-(\d{2})(?:\s+(\d{2}:\d{2}))?/);
+  const m = clean.match(/^(\d{4})-(\d{2})-(\d{2})(?:[T\s]+(\d{2}:\d{2}))?/);
   if (!m) return clean || "Origin";
   const mm = parseInt(m[2], 10);
   const dd = parseInt(m[3], 10);
@@ -71,9 +84,36 @@ export function formatSeedDateLabel(raw: string): string {
 }
 
 /**
+ * Parses YYYY-MM-DD or YYYY-MM-DD HH:MM(:SS) into local wall-clock epoch ms
+ * with zero UTC vs IST (+05:30) skew.
+ */
+export function parseWallClockMs(ts: string): number {
+  const m = (ts || "")
+    .trim()
+    .match(/^(\d{4})-(\d{2})-(\d{2})(?:[T\s](\d{2}):(\d{2})(?::(\d{2}))?)?/);
+  if (!m) return NaN;
+  return new Date(
+    Number(m[1]),
+    Number(m[2]) - 1,
+    Number(m[3]),
+    m[4] ? Number(m[4]) : 0,
+    m[5] ? Number(m[5]) : 0,
+    m[6] ? Number(m[6]) : 0
+  ).getTime();
+}
+
+function getCandleMsArray(candles: readonly CandleData[]): number[] {
+  let arr = candleMsCache.get(candles);
+  if (!arr) {
+    arr = candles.map((c) => parseWallClockMs(c.timestamp));
+    candleMsCache.set(candles, arr);
+  }
+  return arr;
+}
+
+/**
  * Dynamic per-seed timeframe visibility resolution.
- * Supports arbitrary custom & Gann intraday timeframes (2m, 4m, 8m, 1H, custom, etc.)
- * without hardcoded static lists.
+ * Supports arbitrary custom & Gann intraday timeframes (1m, 2m, 4m, 5m, 8m, 15m, 1H, custom).
  */
 export function isSeedVisibleOnTimeframe(seed: TieredSeed, currentTf: string): boolean {
   if (seed.showOnAllTimeframes) return true;
@@ -81,14 +121,12 @@ export function isSeedVisibleOnTimeframe(seed: TieredSeed, currentTf: string): b
   if (seed.visibilityByTimeframe && tf in seed.visibilityByTimeframe) {
     return Boolean(seed.visibilityByTimeframe[tf]);
   }
-  // Tier defaults when a timeframe key is not explicitly set:
   if (seed.tier === "HISTORIC") {
     return tf === "1M" || tf === "1W" || tf === "1D";
   }
   if (seed.tier === "INTERMEDIATE") {
     return tf === "1W" || tf === "1D";
   }
-  // INTRADAY: visible by default on all intraday timeframes; hidden on 1M / 1W / 1D
   return !isHTFTimeframe(tf);
 }
 
@@ -124,11 +162,13 @@ export function sanitizeTieredSeed(
     lane: getTierLane(tier),
     name: typeof raw.name === "string" ? raw.name.trim() : "",
     symbol,
-    color: getFixedSeedColor(polarity), // Strictly enforced: High = Green, Low = Red
+    color: getFixedSeedColor(polarity),
     date: typeof raw.date === "string" ? raw.date.trim() : "",
-    gridCol: Math.max(0, Math.round(Number.isFinite(raw.gridCol) ? raw.gridCol : 0)),
-    price: Math.max(0, Math.round((Number.isFinite(raw.price) ? raw.price : 0) * 10000) / 10000),
-    sourceTimeframe: normalizeTimeframeKey(raw.sourceTimeframe || (tier === "HISTORIC" ? "1M" : tier === "INTERMEDIATE" ? "1W" : "1H")),
+    gridCol: Math.round(clampQ1(raw.gridCol)),
+    price: Math.round(clampQ1(raw.price) * 10000) / 10000,
+    sourceTimeframe: normalizeTimeframeKey(
+      raw.sourceTimeframe || (tier === "HISTORIC" ? "1M" : tier === "INTERMEDIATE" ? "1W" : "1H")
+    ),
     resolvedTimeframe: tier === "INTRADAY" ? "1m" : "1D",
     originSymbol: (raw.originSymbol || "NIFTY 50").trim().toUpperCase(),
     active: raw.active !== false,
@@ -141,14 +181,19 @@ export function sanitizeTieredSeed(
 export function sanitizeTieredSeedsList(list: TieredSeed[] | null | undefined): TieredSeed[] {
   if (!Array.isArray(list)) return [];
   return list
-    .filter((s) => s && Number.isFinite(s.price) && Number.isFinite(s.gridCol))
+    .filter(
+      (s) =>
+        s &&
+        Number.isFinite(s.price) &&
+        Number.isFinite(s.gridCol) &&
+        isAllowedIndianInstrument(s.originSymbol || "NIFTY 50")
+    )
     .map((s) => sanitizeTieredSeed(s));
 }
 
 /**
  * Projects ONLY Active tiered seeds into the read-only anchor fields
- * (`lowestSeed`, `highestSeed`, `customSeeds`) consumed by non-seed modules
- * (Gann Angles, Time Cycles, Overlays, SutraScale) without modifying those modules.
+ * (`lowestSeed`, `highestSeed`, `customSeeds`) consumed by non-seed modules.
  */
 export function deriveLegacyAnchorsFromTieredSeeds(seeds: readonly TieredSeed[]): {
   lowestSeed: ManualSeedPoint | null;
@@ -160,7 +205,6 @@ export function deriveLegacyAnchorsFromTieredSeeds(seeds: readonly TieredSeed[])
     return { lowestSeed: null, highestSeed: null, customSeeds: [] };
   }
 
-  // Prefer HTF seeds for primary Bull/Bear anchors, falling back to any active seed of that polarity
   const htfLows = activeSeeds.filter((s) => s.lane === "HTF" && s.polarity === "LOW");
   const allLows = htfLows.length > 0 ? htfLows : activeSeeds.filter((s) => s.polarity === "LOW");
   const primaryLow =
@@ -217,18 +261,19 @@ export function findNearestCandleByCol(
   targetCol: number
 ): { candle: CandleData | null; colDiff: number } {
   if (candles.length === 0) return { candle: null, colDiff: Infinity };
+  const safeTarget = clampQ1(targetCol);
   let lo = 0;
   let hi = candles.length - 1;
   while (lo < hi) {
     const mid = (lo + hi) >> 1;
-    if (candles[mid].gridCol < targetCol) lo = mid + 1;
+    if (candles[mid].gridCol < safeTarget) lo = mid + 1;
     else hi = mid;
   }
   let best = candles[lo];
-  let bestDiff = Math.abs(best.gridCol - targetCol);
+  let bestDiff = Math.abs(best.gridCol - safeTarget);
   if (lo > 0) {
     const prev = candles[lo - 1];
-    const prevDiff = Math.abs(prev.gridCol - targetCol);
+    const prevDiff = Math.abs(prev.gridCol - safeTarget);
     if (prevDiff < bestDiff) {
       best = prev;
       bestDiff = prevDiff;
@@ -238,10 +283,7 @@ export function findNearestCandleByCol(
 }
 
 /**
- * Magnetic drilldown resolution on chart click WITHOUT leaving the user's current chart:
- * - Historic (1M -> 1W -> 1D): extracts exact daily turning bar (exactHighestDate/Price or exactLowestDate/Price)
- * - Intermediate (1W -> 1D): extracts exact daily turning bar
- * - Intraday (-> 1m): extracts exact 1m turning bar if attached or snaps to clicked bar's extreme
+ * Magnetic drilldown resolution on chart click WITHOUT leaving the user's current chart.
  */
 export function resolveMagneticSeedPick(params: {
   candles: readonly CandleData[];
@@ -256,8 +298,8 @@ export function resolveMagneticSeedPick(params: {
   price: number;
   nearCandle: CandleData | null;
 } {
-  const safeCol = Math.max(0, Math.round(params.clickedCol));
-  const safePrice = Math.max(0, Math.round(params.clickedPrice * 100) / 100);
+  const safeCol = Math.round(clampQ1(params.clickedCol));
+  const safePrice = Math.round(clampQ1(params.clickedPrice) * 100) / 100;
   const { candle, colDiff } = findNearestCandleByCol(params.candles, safeCol);
   const isNear = candle !== null && colDiff <= 4;
 
@@ -275,35 +317,35 @@ export function resolveMagneticSeedPick(params: {
     const exactDate = isHigh
       ? candle.exactHighestDate || candle.timestamp
       : candle.exactLowestDate || candle.timestamp;
-    const exactPrice = isHigh
+    const rawPrice = isHigh
       ? candle.exactHighestPrice ?? candle.high
       : candle.exactLowestPrice ?? candle.low;
     return {
       date: exactDate.slice(0, 10),
-      gridCol: Math.max(0, candle.gridCol),
-      price: Math.max(0, Math.round(exactPrice * 10000) / 10000),
+      gridCol: Math.round(clampQ1(candle.gridCol)),
+      price: Math.round(clampQ1(rawPrice) * 10000) / 10000,
       nearCandle: candle,
     };
   }
 
-  // INTRADAY: preserve full timestamp (YYYY-MM-DD HH:MM) and candle high/low
   const exactTs = isHigh
     ? candle.exactHighestDate || candle.timestamp
     : candle.exactLowestDate || candle.timestamp;
-  const exactPrice = isHigh
+  const rawPrice = isHigh
     ? candle.exactHighestPrice ?? candle.high
     : candle.exactLowestPrice ?? candle.low;
   return {
     date: exactTs.trim(),
-    gridCol: Math.max(0, candle.gridCol),
-    price: Math.max(0, Math.round(exactPrice * 10000) / 10000),
+    gridCol: Math.round(clampQ1(candle.gridCol)),
+    price: Math.round(clampQ1(rawPrice) * 10000) / 10000,
     nearCandle: candle,
   };
 }
 
 /**
  * Resolves a seed's horizontal column on ANY currently displayed timeframe (`1M`, `1W`, `1D`, `1H`, `15m`, `5m`, `1m`, etc.)
- * so a Historic 1D-locked seed renders on the exact corresponding bar on 1M, 1W, and 1D.
+ * using O(log N) containing-bar binary search on cached local wall-clock timestamps.
+ * Never snaps intraday seeds to the 09:15 session open via date-only prefix matching.
  */
 export function resolveSeedDisplayCol(
   seed: TieredSeed,
@@ -311,57 +353,76 @@ export function resolveSeedDisplayCol(
   currentTf: string
 ): number {
   if (candles.length === 0 || !seed.date) {
-    return Math.max(0, seed.gridCol);
+    return Math.round(clampQ1(seed.gridCol));
   }
 
   const tf = normalizeTimeframeKey(currentTf);
-  const seedDate10 = seed.date.slice(0, 10);
+  const htfChart = isHTFTimeframe(tf);
+  const seedDateClean = seed.date.trim();
+  const seedDate10 = seedDateClean.slice(0, 10);
+  const seedHasTime = seedDateClean.length > 10;
 
-  // 1. Exact timestamp or exact magnetic extreme match
-  for (const c of candles) {
-    if (
-      c.timestamp === seed.date ||
-      c.timestamp.slice(0, 10) === seedDate10 ||
-      c.exactLowestDate?.slice(0, 10) === seedDate10 ||
-      c.exactHighestDate?.slice(0, 10) === seedDate10
-    ) {
-      return Math.max(0, c.gridCol);
-    }
-  }
-
-  // 2. Monthly chart match by YYYY-MM
-  if (tf === "1M" && seedDate10.length >= 7) {
-    const ym = seedDate10.slice(0, 7);
-    const hit = candles.find((c) => c.timestamp.startsWith(ym));
-    if (hit) return Math.max(0, hit.gridCol);
-  }
-
-  // 3. Nearest candle by timestamp (for 1W or intraday bars containing the seed date)
-  const targetMs = Date.parse(seed.date.includes("T") ? seed.date : seed.date.replace(" ", "T"));
-  if (Number.isFinite(targetMs)) {
-    let best: CandleData | null = null;
-    let bestDiff = Infinity;
+  // 1. Exact timestamp or HTF magnetic extreme match
+  if (htfChart) {
     for (const c of candles) {
-      const cMs = Date.parse(c.timestamp.includes("T") ? c.timestamp : c.timestamp.replace(" ", "T"));
-      if (!Number.isFinite(cMs)) continue;
-      const diff = Math.abs(cMs - targetMs);
-      if (diff < bestDiff) {
-        bestDiff = diff;
-        best = c;
+      if (
+        c.timestamp === seedDateClean ||
+        c.timestamp.slice(0, 10) === seedDate10 ||
+        c.exactLowestDate?.slice(0, 10) === seedDate10 ||
+        c.exactHighestDate?.slice(0, 10) === seedDate10
+      ) {
+        return Math.round(clampQ1(c.gridCol));
       }
     }
-    if (best) return Math.max(0, best.gridCol);
+    // Monthly chart fallback by YYYY-MM
+    if (tf === "1M" && seedDate10.length >= 7) {
+      const ym = seedDate10.slice(0, 7);
+      const hit = candles.find((c) => c.timestamp.startsWith(ym));
+      if (hit) return Math.round(clampQ1(hit.gridCol));
+    }
+  } else if (!seedHasTime) {
+    // HTF date-only seed explicitly toggled visible on an intraday chart
+    const dayHit = candles.find((c) => c.timestamp.slice(0, 10) === seedDate10);
+    if (dayHit) return Math.round(clampQ1(dayHit.gridCol));
   }
 
-  return Math.max(0, seed.gridCol);
+  // 2. O(log N) containing-bar binary search (greatest candle.ms <= targetMs)
+  const targetMs = parseWallClockMs(seedDateClean);
+  if (Number.isFinite(targetMs)) {
+    const msArr = getCandleMsArray(candles);
+    let lo = 0;
+    let hi = msArr.length - 1;
+    let bestIdx = -1;
+    while (lo <= hi) {
+      const mid = (lo + hi) >> 1;
+      const mVal = msArr[mid];
+      if (!Number.isFinite(mVal)) {
+        lo = mid + 1;
+        continue;
+      }
+      if (mVal <= targetMs) {
+        bestIdx = mid;
+        lo = mid + 1;
+      } else {
+        hi = mid - 1;
+      }
+    }
+    if (bestIdx >= 0) {
+      return Math.round(clampQ1(candles[bestIdx].gridCol));
+    }
+    return Math.round(clampQ1(candles[0].gridCol));
+  }
+
+  return Math.round(clampQ1(seed.gridCol));
 }
 
 export function parseIntradayBarMinutes(tf: string): number {
   const norm = normalizeTimeframeKey(tf);
+  if (isHTFTimeframe(norm)) return 0;
   if (norm === "1H") return 60;
-  const m = norm.match(/^(\d+)\s*m$/i);
+  const m = norm.match(/^(\d+)\s*m(?:in(?:s)?)?$/);
   if (m) return Math.max(1, parseInt(m[1], 10));
-  const h = norm.match(/^(\d+)\s*h$/i);
+  const h = norm.match(/^(\d+)\s*h(?:r(?:s)?)?$/i);
   if (h) return Math.max(1, parseInt(h[1], 10) * 60);
   return 15;
 }
@@ -369,13 +430,14 @@ export function parseIntradayBarMinutes(tf: string): number {
 function formatLocalTimestamp(ms: number): string {
   const d = new Date(ms);
   const pad = (n: number) => String(n).padStart(2, "0");
-  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}:00`;
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}`;
 }
 
 /**
  * True 1m Magnetic Drilldown for Intraday Seeds:
- * Queries underlying 1m vault candles within the clicked aggregated bar's time window
- * (60m, 15m, 8m, 5m, 4m, 2m, or custom) to lock the exact 1-minute turning high/low.
+ * Queries underlying 1m vault candles within the clicked aggregated bar's inclusive
+ * [start, start + barMinutes*60s - 1s] window (zero next-bar fencepost leak),
+ * rejecting Zero-OHL (<= 0) and non-finite ticks.
  */
 export async function resolveExact1mTurningBarAsync(params: {
   symbol: string;
@@ -384,23 +446,31 @@ export async function resolveExact1mTurningBarAsync(params: {
   polarity: SeedPolarity;
   fallbackDate: string;
   fallbackPrice: number;
+  signal?: AbortSignal;
 }): Promise<{ date: string; price: number; refined: boolean }> {
+  const safeFallbackPrice = Math.round(clampQ1(params.fallbackPrice) * 10000) / 10000;
   const normTf = normalizeTimeframeKey(params.sourceTimeframe);
-  if (normTf === "1m" || !params.clickedTimestamp) {
-    return { date: params.fallbackDate, price: Math.max(0, params.fallbackPrice), refined: false };
+  if (
+    normTf === "1m" ||
+    isHTFTimeframe(normTf) ||
+    !params.clickedTimestamp ||
+    !isAllowedIndianInstrument(params.symbol) ||
+    params.signal?.aborted
+  ) {
+    return { date: params.fallbackDate, price: safeFallbackPrice, refined: false };
   }
   if (typeof window === "undefined" || typeof window.pywebview?.api?.query_vault_candles !== "function") {
-    return { date: params.fallbackDate, price: Math.max(0, params.fallbackPrice), refined: false };
+    return { date: params.fallbackDate, price: safeFallbackPrice, refined: false };
   }
 
-  const normalizedTs = params.clickedTimestamp.trim().replace(" ", "T");
-  const startMs = Date.parse(normalizedTs);
-  if (!Number.isFinite(startMs)) {
-    return { date: params.fallbackDate, price: Math.max(0, params.fallbackPrice), refined: false };
-  }
-
+  const startMs = parseWallClockMs(params.clickedTimestamp);
   const barMinutes = parseIntradayBarMinutes(normTf);
-  const endMs = startMs + barMinutes * 60 * 1000;
+  if (!Number.isFinite(startMs) || barMinutes <= 1) {
+    return { date: params.fallbackDate, price: safeFallbackPrice, refined: false };
+  }
+
+  // Inclusive HH:MM:59 end bound — never leaks next bar's opening :00 minute
+  const endMs = startMs + (barMinutes * 60 - 1) * 1000;
   const startStr = formatLocalTimestamp(startMs);
   const endStr = formatLocalTimestamp(endMs);
 
@@ -412,10 +482,13 @@ export async function resolveExact1mTurningBarAsync(params: {
       Math.max(120, barMinutes + 10),
       "1m"
     );
+    if (params.signal?.aborted) {
+      return { date: params.fallbackDate, price: safeFallbackPrice, refined: false };
+    }
     const rows: Array<{ timestamp?: string; high?: number; low?: number }> =
       res && res.success && Array.isArray(res.candles) ? res.candles : [];
     if (rows.length === 0) {
-      return { date: params.fallbackDate, price: Math.max(0, params.fallbackPrice), refined: false };
+      return { date: params.fallbackDate, price: safeFallbackPrice, refined: false };
     }
 
     const isHigh = params.polarity === "HIGH";
@@ -425,7 +498,8 @@ export async function resolveExact1mTurningBarAsync(params: {
 
     for (const r of rows) {
       const val = isHigh ? Number(r.high) : Number(r.low);
-      if (!Number.isFinite(val) || val < 0) continue;
+      // Reject NaN, Infinity, negative, and Zero-OHL (<= 0) bad ticks
+      if (!Number.isFinite(val) || val <= 0) continue;
       if ((isHigh && val > bestPrice) || (!isHigh && val < bestPrice)) {
         bestPrice = val;
         bestTs = typeof r.timestamp === "string" && r.timestamp.trim() ? r.timestamp.trim() : bestTs;
@@ -433,59 +507,15 @@ export async function resolveExact1mTurningBarAsync(params: {
       }
     }
 
-    if (found && Number.isFinite(bestPrice)) {
+    if (found && Number.isFinite(bestPrice) && bestPrice > 0) {
       return {
         date: bestTs,
-        price: Math.max(0, Math.round(bestPrice * 10000) / 10000),
+        price: Math.round(clampQ1(bestPrice) * 10000) / 10000,
         refined: true,
       };
     }
   } catch {
     // Graceful fallback if 1m bars are not in vault for this symbol/window
   }
-  return { date: params.fallbackDate, price: Math.max(0, params.fallbackPrice), refined: false };
-}
-
-/**
- * Cross-Sector Historic Seed Reference Store (strictly excluding gold, silver, and bullion).
- * Mirrors to localStorage (and permanent disk via SeedDiskBridge).
- */
-export function saveHistoricCrossSectorSeeds(symbol: string, seeds: readonly TieredSeed[]): void {
-  if (typeof window === "undefined" || !isAllowedIndianInstrument(symbol)) return;
-  const sym = symbol.trim().toUpperCase();
-  const historic = seeds.filter((s) => s.tier === "HISTORIC");
-  try {
-    const raw = window.localStorage.getItem(CROSS_SECTOR_HISTORIC_KEY);
-    const map: Record<string, TieredSeed[]> = raw ? JSON.parse(raw) : {};
-    if (historic.length > 0) {
-      map[sym] = historic;
-    } else {
-      delete map[sym];
-    }
-    window.localStorage.setItem(CROSS_SECTOR_HISTORIC_KEY, JSON.stringify(map));
-  } catch {
-    // ignore storage errors
-  }
-}
-
-export function loadCrossSectorHistoricReferences(excludeSymbol: string): TieredSeed[] {
-  if (typeof window === "undefined") return [];
-  const ex = (excludeSymbol || "").trim().toUpperCase();
-  try {
-    const raw = window.localStorage.getItem(CROSS_SECTOR_HISTORIC_KEY);
-    if (!raw) return [];
-    const map: Record<string, TieredSeed[]> = JSON.parse(raw);
-    const results: TieredSeed[] = [];
-    for (const [sym, list] of Object.entries(map)) {
-      if (sym === ex || !isAllowedIndianInstrument(sym) || !Array.isArray(list)) continue;
-      for (const s of list) {
-        if (s && s.tier === "HISTORIC") {
-          results.push(sanitizeTieredSeed({ ...s, originSymbol: sym }));
-        }
-      }
-    }
-    return results;
-  } catch {
-    return [];
-  }
+  return { date: params.fallbackDate, price: safeFallbackPrice, refined: false };
 }

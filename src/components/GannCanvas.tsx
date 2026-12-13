@@ -160,13 +160,11 @@ export const GannCanvas: React.FC<GannCanvasProps> = ({
   const setCustomDatePickMode = useGridState((s) => s.setCustomDatePickMode);
   const addCustomPinnedDate = useGridState((s) => s.addCustomPinnedDate);
   const customSeeds = useGridState((s) => s.customSeeds);
-  const activeCustomSeedPick = useGridState((s) => s.activeCustomSeedPick);
   const setActiveCustomSeedPick = useGridState((s) => s.setActiveCustomSeedPick);
   const tieredSeeds = useGridState((s) => s.tieredSeeds);
   const activeTieredSeedPick = useGridState((s) => s.activeTieredSeedPick);
   const seedPlacementBanner = useGridState((s) => s.seedPlacementBanner);
   const addTieredSeed = useGridState((s) => s.addTieredSeed);
-  const updateTieredSeed = useGridState((s) => s.updateTieredSeed);
   const setActiveTieredSeedPick = useGridState((s) => s.setActiveTieredSeedPick);
   const setSeedPlacementBanner = useGridState((s) => s.setSeedPlacementBanner);
   const hydrateTieredSeedsFromDisk = useGridState((s) => s.hydrateTieredSeedsFromDisk);
@@ -180,7 +178,6 @@ export const GannCanvas: React.FC<GannCanvasProps> = ({
   }, [hydrateTieredSeedsFromDisk]);
   const undoLastChange = useGridState((s) => s.undoLastChange);
   const redoLastChange = useGridState((s) => s.redoLastChange);
-  const activeToolbarPanel = useGridState((s) => s.activeToolbarPanel);
   const closeAllToolbarPanels = useGridState((s) => s.closeAllToolbarPanels);
   const transparentOverlay = useGridState((s) => s.transparentOverlay);
   const master360Circle = useGridState((s) => s.master360Circle);
@@ -2548,15 +2545,17 @@ export const GannCanvas: React.FC<GannCanvasProps> = ({
             setAngleContextMenu(null);
           }
           break;
-        case "Escape":
+        case "Escape": {
+          const live = useGridState.getState();
           if (
-            activeToolbarPanel !== "NONE" ||
-            activeCustomSeedPick ||
-            activeTieredSeedPick ||
-            isCustomDatePickMode ||
-            isAngleDrawMode ||
-            activeLineTool !== "NONE" ||
-            activeSeedTool !== "NONE"
+            live.activeToolbarPanel !== "NONE" ||
+            live.activeCustomSeedPick ||
+            live.activeTieredSeedPick ||
+            live.seedPlacementBanner ||
+            live.isCustomDatePickMode ||
+            live.isAngleDrawMode ||
+            live.activeLineTool !== "NONE" ||
+            live.activeSeedTool !== "NONE"
           ) {
             e.preventDefault();
             closeAllToolbarPanels();
@@ -2578,6 +2577,7 @@ export const GannCanvas: React.FC<GannCanvasProps> = ({
             setAngleContextMenu(null);
           }
           break;
+        }
         case "ArrowUp":
           e.preventDefault();
           panBy(0, stepDistance);
@@ -2827,20 +2827,35 @@ export const GannCanvas: React.FC<GannCanvasProps> = ({
 
       // True 1m Magnetic Drilldown for aggregated intraday bars (60m, 15m, 8m, 5m, 4m, 2m, custom)
       if (created.tier === "INTRADAY" && resolved.nearCandle) {
+        const expectedSymbol = activeSym;
+        const initialDate = created.date;
+        const initialPrice = created.price;
         void resolveExact1mTurningBarAsync({
-          symbol: activeSym,
+          symbol: expectedSymbol,
           clickedTimestamp: resolved.nearCandle.timestamp,
           sourceTimeframe: timePerUnit || "60m",
           polarity: created.polarity,
-          fallbackDate: created.date,
-          fallbackPrice: created.price,
+          fallbackDate: initialDate,
+          fallbackPrice: initialPrice,
         }).then((refined) => {
-          if (refined.refined) {
-            updateTieredSeed(created.id, {
+          if (!refined.refined) return;
+          // Guard against symbol switch, deleted seed, or user-edited seed before applying async refinement
+          if (DataDisplayCoordinator.getState().activeSymbol !== expectedSymbol) return;
+          const liveState = useGridState.getState();
+          const currentSeed = liveState.tieredSeeds.find((s) => s.id === created.id);
+          if (!currentSeed) return;
+          if (currentSeed.date !== initialDate || currentSeed.price !== initialPrice) return;
+
+          liveState.updateTieredSeed(
+            created.id,
+            {
               date: refined.date,
               price: refined.price,
-            });
-            setSeedPlacementBanner({
+            },
+            { recordUndo: false }
+          );
+          if (liveState.seedPlacementBanner?.seedId === created.id) {
+            liveState.setSeedPlacementBanner({
               seedId: created.id,
               tier: created.tier,
               polarity: created.polarity,
@@ -3080,7 +3095,14 @@ export const GannCanvas: React.FC<GannCanvasProps> = ({
     }
 
     // Hover Hit-Testing for Independent Line Drawings (when idle)
-    if (activeLineTool === "NONE" && !isAngleDrawMode && activeSeedTool === "NONE" && !isDraggingRef.current && lineDrawings.length > 0) {
+    if (
+      activeLineTool === "NONE" &&
+      !isAngleDrawMode &&
+      activeSeedTool === "NONE" &&
+      !activeTieredSeedPick &&
+      !isDraggingRef.current &&
+      lineDrawings.length > 0
+    ) {
       const hitLine = hitTestIndependentLines({
         screenX,
         screenY,
@@ -3135,7 +3157,7 @@ export const GannCanvas: React.FC<GannCanvasProps> = ({
     }
 
     // On-Graph Hover Hit-Testing for Drawn Custom Gann Angles (when not drawing, picking seed, or dragging)
-    if (!isAngleDrawMode && activeSeedTool === "NONE" && !isDraggingRef.current && customAngles.length > 0) {
+    if (!isAngleDrawMode && activeSeedTool === "NONE" && !activeTieredSeedPick && !isDraggingRef.current && customAngles.length > 0) {
       const hit = hitTestCustomAngles({
         screenX,
         screenY,
@@ -3254,7 +3276,7 @@ export const GannCanvas: React.FC<GannCanvasProps> = ({
     isDraggingRef.current = false;
 
     // Clean click on empty canvas space (< 4px drag) clears selectedAngleId without interfering with panning
-    if (wasDragging && selectedAngleId && !isAngleDrawMode && activeSeedTool === "NONE") {
+    if (wasDragging && selectedAngleId && !isAngleDrawMode && activeSeedTool === "NONE" && !activeTieredSeedPick) {
       const moved = Math.hypot(
         e.clientX - mouseDownPosRef.current.x,
         e.clientY - mouseDownPosRef.current.y
@@ -3266,7 +3288,7 @@ export const GannCanvas: React.FC<GannCanvasProps> = ({
   };
 
   const handleContextMenu = (e: React.MouseEvent<HTMLDivElement>) => {
-    if (isAngleDrawMode || activeSeedTool !== "NONE" || customAngles.length === 0) return;
+    if (isAngleDrawMode || activeSeedTool !== "NONE" || Boolean(activeTieredSeedPick) || customAngles.length === 0) return;
     const container = containerRef.current;
     if (!container) return;
     const rect = container.getBoundingClientRect();
@@ -3554,7 +3576,7 @@ export const GannCanvas: React.FC<GannCanvasProps> = ({
           onMouseDown={(e) => e.stopPropagation()}
           style={{
             position: "fixed",
-            bottom: "54px",
+            bottom: showBottomAxis ? "62px" : "30px",
             left: "50%",
             transform: "translateX(-50%)",
             zIndex: 93,

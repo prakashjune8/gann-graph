@@ -99,35 +99,41 @@ export async function waitForNativeVaultBridge(timeoutMs = 2500): Promise<boolea
 
   return new Promise((resolve) => {
     let resolved = false;
+    let intervalId: ReturnType<typeof setInterval> | null = null;
+    let timeoutId: ReturnType<typeof setTimeout> | null = null;
 
-    const onReady = () => {
+    const cleanup = () => {
+      if (intervalId !== null) {
+        clearInterval(intervalId);
+        intervalId = null;
+      }
+      if (timeoutId !== null) {
+        clearTimeout(timeoutId);
+        timeoutId = null;
+      }
+      window.removeEventListener("pywebviewready", onReady);
+    };
+
+    const finish = (val: boolean) => {
       if (!resolved) {
         resolved = true;
-        window.removeEventListener("pywebviewready", onReady);
-        resolve(true);
+        cleanup();
+        resolve(val);
       }
     };
 
+    const onReady = () => finish(true);
+
     window.addEventListener("pywebviewready", onReady);
 
-    const interval = setInterval(() => {
+    intervalId = setInterval(() => {
       if (hasNativeApi()) {
-        if (!resolved) {
-          resolved = true;
-          clearInterval(interval);
-          window.removeEventListener("pywebviewready", onReady);
-          resolve(true);
-        }
+        finish(true);
       }
     }, 35);
 
-    setTimeout(() => {
-      if (!resolved) {
-        resolved = true;
-        clearInterval(interval);
-        window.removeEventListener("pywebviewready", onReady);
-        resolve(hasNativeApi());
-      }
+    timeoutId = setTimeout(() => {
+      finish(hasNativeApi());
     }, timeoutMs);
   });
 }

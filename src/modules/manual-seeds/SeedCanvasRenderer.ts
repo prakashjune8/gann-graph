@@ -23,12 +23,71 @@ export interface RenderTieredSeedsParams {
   priceToWorldY: (price: number) => number;
 }
 
+const PILL_FONT = "bold 9px 'Courier New', Courier, monospace";
+const PILL_HEIGHT = 15;
+const PILL_STACK_STEP_PX = 17;
+const LOD_HIDE_PILLS_THRESHOLD_PX = 2.5;
+const MAX_COLLISION_STEPS = 12;
+
+/**
+ * Per-candles-array cache for resolved display columns.
+ * Automatically garbage-collected whenever the candle array reference changes.
+ */
+const displayColCache = new WeakMap<readonly CandleData[], Map<string, number>>();
+
+/**
+ * Bounded cache for measured pill text widths (font is constant PILL_FONT).
+ */
+const pillWidthCache = new Map<string, number>();
+
+function getCachedDisplayCol(
+  seed: TieredSeed,
+  candles: readonly CandleData[],
+  currentTimeframe: string
+): number {
+  let inner = displayColCache.get(candles);
+  if (!inner) {
+    inner = new Map<string, number>();
+    displayColCache.set(candles, inner);
+  }
+  const key = `${seed.id}|${seed.date}|${seed.gridCol}|${currentTimeframe}`;
+  const cached = inner.get(key);
+  if (cached !== undefined) return cached;
+
+  const col = resolveSeedDisplayCol(seed, candles, currentTimeframe);
+  inner.set(key, col);
+  return col;
+}
+
+function getCachedPillWidth(ctx: CanvasRenderingContext2D, text: string): number {
+  const cached = pillWidthCache.get(text);
+  if (cached !== undefined) return cached;
+  const width = Math.ceil(ctx.measureText(text).width) + 10;
+  if (pillWidthCache.size > 512) {
+    pillWidthCache.clear();
+  }
+  pillWidthCache.set(text, width);
+  return width;
+}
+
+interface PillRect {
+  x1: number;
+  y1: number;
+  x2: number;
+  y2: number;
+}
+
+function rectsOverlap(a: PillRect, b: PillRect): boolean {
+  return a.x1 < b.x2 + 2 && a.x2 + 2 > b.x1 && a.y1 < b.y2 + 1 && a.y2 + 1 > b.y1;
+}
+
 /**
  * Renders all visible 3-Tier Manual Seeds clipped cleanly inside Quadrant I (+x >= 0, +y >= 0).
  * - Fixed Bullish Green (#16A34A) for HIGH, Fixed Bearish Red (#DC2626) for LOW
  * - Respects dynamic per-seed timeframe visibility (`visibilityByTimeframe` / `showOnAllTimeframes`)
  * - Active seeds render crisp solid; Inactive seeds render muted dashed so user authority is visually clear
- * - Displays chosen symbol (▲, ▼, ◆, ●, ★, ⬡, ⚑), optional name, and mandatory Date/Time + Price
+ * - Uses WeakMap display-column caching, frustum culling, extreme zoom-out LOD, sub-pixel snapping,
+ *   and 2D AABB collision avoidance so overlapping or adjacent seed pills stay legible at 60 FPS.
  */
 export function renderTieredSeedsOnCanvas(params: RenderTieredSeedsParams): void {
   const {
@@ -58,35 +117,45 @@ export function renderTieredSeedsOnCanvas(params: RenderTieredSeedsParams): void
 
   if (q1ClipW <= 0 || q1ClipH <= 0) return;
 
+  const renderPills = scaledBase >= LOD_HIDE_PILLS_THRESHOLD_PX;
+  const placedPills: PillRect[] = [];
+
   ctx.save();
   ctx.beginPath();
   ctx.rect(q1ClipLeft, topRulerClip, q1ClipW, q1ClipH);
   ctx.clip();
 
-  // Track vertical stacking slots per (displayCol, polarity) so same-bar seeds never overlap
-  const pillSlotCount = new Map<string, number>();
+  // Hoist constant text rendering state outside the per-seed loop
+  if (renderPills) {
+    ctx.font = PILL_FONT;
+    ctx.textAlign = "center";
+    ctx.textBaseline = "middle";
+  }
 
-  for (const seed of seeds) {
+  for (let i = 0; i < seeds.length; i++) {
+    const seed = seeds[i];
     if (!isSeedVisibleOnTimeframe(seed, currentTimeframe)) continue;
 
-    const displayCol = resolveSeedDisplayCol(seed, candles, currentTimeframe);
+    const displayCol = getCachedDisplayCol(seed, candles, currentTimeframe);
     const sx = Math.round(panX + displayCol * scaledBase) + 0.5;
-    const sy = worldToScreen(displayCol * baseUnit, priceToWorldY(seed.price)).y;
+    const rawSy = worldToScreen(displayCol * baseUnit, priceToWorldY(seed.price)).y;
+    if (!Number.isFinite(sx) || !Number.isFinite(rawSy)) continue;
+    const sy = Math.round(rawSy) + 0.5;
 
-    if (sx < q1ClipLeft - 8 || sx > mainRight + 8 || sy < topRulerClip - 8 || sy > q1ClipBottom + 8) {
+    // Frustum culling with 12px horizontal / 32px vertical margin for halo + pills
+    if (
+      sx < q1ClipLeft - 12 ||
+      sx > mainRight + 12 ||
+      sy < topRulerClip - 32 ||
+      sy > q1ClipBottom + 32
+    ) {
       continue;
     }
-
-    const slotKey = `${displayCol}:${seed.polarity}`;
-    const slotIndex = pillSlotCount.get(slotKey) ?? 0;
-    pillSlotCount.set(slotKey, slotIndex + 1);
-    const stackOffsetPx = slotIndex * 17;
 
     const color = seed.color;
     const isHigh = seed.polarity === "HIGH";
     const isHistoric = seed.tier === "HISTORIC";
 
-    ctx.save();
     ctx.globalAlpha = seed.active ? 1.0 : 0.48;
 
     // Outer halo ring (solid when Active, dashed when Inactive)
@@ -107,23 +176,60 @@ export function renderTieredSeedsOnCanvas(params: RenderTieredSeedsParams): void
     ctx.fill();
     ctx.stroke();
 
-    // Mandatory Date/Time + Price pill + Symbol + optional Event/Location name
+    // Extreme zoom-out LOD: render anchor dot/halo only when bars are narrower than 2.5px
+    if (!renderPills) continue;
+
     const shortDt = seed.date ? formatSeedDateLabel(seed.date) : `T+${displayCol}`;
     const namePart = seed.name ? ` ${seed.name} ·` : "";
     const inactiveTag = seed.active ? "" : " [OFF]";
     const priceStr = seed.price.toLocaleString("en-IN", { maximumFractionDigits: 2 });
     const pillText = `${seed.symbol}${namePart} ${shortDt} · ₹${priceStr}${inactiveTag}`;
 
-    ctx.font = "bold 8.5px 'Courier New', Courier, monospace";
-    const tw = ctx.measureText(pillText).width + 10;
-    const th = 15;
-    let bx = sx - tw / 2;
-    if (bx < q1ClipLeft + 4) bx = q1ClipLeft + 4;
-    if (bx + tw > mainRight - 4) bx = Math.max(q1ClipLeft + 4, mainRight - tw - 4);
+    const tw = getCachedPillWidth(ctx, pillText);
+    const th = PILL_HEIGHT;
 
-    let by = isHigh ? sy - 27 - stackOffsetPx : sy + 12 + stackOffsetPx;
-    if (by < topRulerClip + 4) by = Math.min(q1ClipBottom - th - 6, sy + 12 + stackOffsetPx);
-    if (by + th > q1ClipBottom - 6) by = Math.max(topRulerClip + 4, sy - 27 - stackOffsetPx);
+    let bx = Math.round(sx - tw / 2) + 0.5;
+    if (bx < q1ClipLeft + 4) bx = Math.round(q1ClipLeft + 4) + 0.5;
+    if (bx + tw > mainRight - 4) {
+      bx = Math.round(Math.max(q1ClipLeft + 4, mainRight - tw - 4)) + 0.5;
+    }
+
+    // 2D AABB collision avoidance: stack vertically in 17px increments if colliding with any placed pill
+    const dir = isHigh ? -1 : 1;
+    let baseBy = isHigh ? sy - 27 : sy + 12;
+    if (baseBy < topRulerClip + 4) {
+      baseBy = Math.min(q1ClipBottom - th - 6, sy + 12);
+    } else if (baseBy + th > q1ClipBottom - 6) {
+      baseBy = Math.max(topRulerClip + 4, sy - 27);
+    }
+
+    let by = Math.round(baseBy) + 0.5;
+    for (let step = 0; step < MAX_COLLISION_STEPS; step++) {
+      const candidate: PillRect = { x1: bx, y1: by, x2: bx + tw, y2: by + th };
+      let collides = false;
+      for (let j = 0; j < placedPills.length; j++) {
+        if (rectsOverlap(candidate, placedPills[j])) {
+          collides = true;
+          break;
+        }
+      }
+      if (!collides) break;
+
+      const nextBy = by + dir * PILL_STACK_STEP_PX;
+      if (nextBy >= topRulerClip + 4 && nextBy + th <= q1ClipBottom - 6) {
+        by = Math.round(nextBy) + 0.5;
+      } else {
+        // Flip stacking direction if hitting top or bottom edge
+        const flippedBy = baseBy - dir * (step + 1) * PILL_STACK_STEP_PX;
+        if (flippedBy >= topRulerClip + 4 && flippedBy + th <= q1ClipBottom - 6) {
+          by = Math.round(flippedBy) + 0.5;
+        } else {
+          break;
+        }
+      }
+    }
+
+    placedPills.push({ x1: bx, y1: by, x2: bx + tw, y2: by + th });
 
     ctx.fillStyle = "rgba(250, 249, 245, 0.95)";
     ctx.strokeStyle = color;
@@ -137,10 +243,7 @@ export function renderTieredSeedsOnCanvas(params: RenderTieredSeedsParams): void
 
     ctx.setLineDash([]);
     ctx.fillStyle = color;
-    ctx.textAlign = "center";
-    ctx.textBaseline = "middle";
     ctx.fillText(pillText, bx + tw / 2, by + th / 2 + 0.5);
-    ctx.restore();
   }
 
   ctx.restore();

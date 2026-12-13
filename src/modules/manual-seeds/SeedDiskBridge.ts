@@ -8,16 +8,22 @@ type HydrationCallback = (bySymbol: Record<string, TieredSeed[]>) => void;
 
 /**
  * Permanent Disk + localStorage Mirror for 3-Tier Manual Seeds.
- * Persists per-script tieredSeeds AND shared cross-sector Historic seeds to
- * D:\GannMarketVault\tiered_seeds.json via window.pywebview.api so seeds
- * survive PyInstaller --onefile (_MEIxxxxx) restarts reliably.
+ * - Gates all desktop disk writes until hydration completes (zero pre-hydration multi-symbol clobber).
+ * - Coalesces/serializes concurrent writes so PyWebView worker threads never race.
+ * - Cleans up pywebviewready listeners & fallback timers immediately after hydration.
+ * - Reconciles crossSectorHistoric from authoritative bySymbol on hydration.
  */
 class SeedDiskBridgeClass {
   private bySymbol: Record<string, TieredSeed[]> = {};
   private crossSectorHistoric: Record<string, TieredSeed[]> = {};
   private hasHydratedFromDesktop = false;
+  private isHydrating = false;
   private dirtySymbols = new Set<string>();
   private hydrationListeners = new Set<HydrationCallback>();
+  private writeInFlight = false;
+  private pendingWrite = false;
+  private fallbackTimers: ReturnType<typeof setTimeout>[] = [];
+  private readyHandler: (() => void) | null = null;
 
   constructor() {
     this.loadFromLocalStorage();
@@ -26,6 +32,18 @@ class SeedDiskBridgeClass {
 
   private normalizeSymbol(symbol: string): string {
     return (symbol || "").trim().toUpperCase();
+  }
+
+  private rebuildCrossSectorFromBySymbol(): void {
+    const nextCross: Record<string, TieredSeed[]> = {};
+    for (const [sym, list] of Object.entries(this.bySymbol)) {
+      if (!isAllowedIndianInstrument(sym)) continue;
+      const historic = list.filter((s) => s.tier === "HISTORIC");
+      if (historic.length > 0) {
+        nextCross[sym] = historic;
+      }
+    }
+    this.crossSectorHistoric = nextCross;
   }
 
   private loadFromLocalStorage(): void {
@@ -43,20 +61,7 @@ class SeedDiskBridgeClass {
           }
         }
       }
-      const rawCross = window.localStorage.getItem(CROSS_SECTOR_HISTORIC_KEY);
-      if (rawCross) {
-        const parsed = JSON.parse(rawCross);
-        if (parsed && typeof parsed === "object") {
-          for (const [sym, list] of Object.entries(parsed)) {
-            if (isAllowedIndianInstrument(sym)) {
-              const clean = sanitizeTieredSeedsList(list as TieredSeed[]).filter(
-                (s) => s.tier === "HISTORIC"
-              );
-              if (clean.length > 0) this.crossSectorHistoric[this.normalizeSymbol(sym)] = clean;
-            }
-          }
-        }
-      }
+      this.rebuildCrossSectorFromBySymbol();
     } catch {
       // ignore corrupt storage
     }
@@ -75,27 +80,61 @@ class SeedDiskBridgeClass {
     }
   }
 
-  private writeDesktopDisk(): void {
-    if (typeof window === "undefined") return;
-    const saver = window.pywebview?.api?.save_tiered_seeds;
-    if (typeof saver === "function") {
-      void saver({
-        bySymbol: { ...this.bySymbol },
-        crossSectorHistoric: { ...this.crossSectorHistoric },
-      }).catch(() => {
-        // ignore bridge write errors
-      });
+  private cleanupHydrationHooks(): void {
+    if (typeof window !== "undefined" && this.readyHandler) {
+      window.removeEventListener("pywebviewready", this.readyHandler);
+      this.readyHandler = null;
     }
+    for (const t of this.fallbackTimers) {
+      clearTimeout(t);
+    }
+    this.fallbackTimers = [];
+  }
+
+  /**
+   * Serialized, coalesced desktop disk write — strictly gated until hydration settles
+   * so pre-hydration mutations on 1 symbol never overwrite other symbols on disk.
+   */
+  private flushDesktopDiskSerialized(): void {
+    if (!this.hasHydratedFromDesktop || typeof window === "undefined") return;
+    const saver = window.pywebview?.api?.save_tiered_seeds;
+    if (typeof saver !== "function") return;
+
+    if (this.writeInFlight) {
+      this.pendingWrite = true;
+      return;
+    }
+
+    this.writeInFlight = true;
+    this.pendingWrite = false;
+
+    const payload = {
+      bySymbol: { ...this.bySymbol },
+      crossSectorHistoric: { ...this.crossSectorHistoric },
+    };
+
+    void saver(payload)
+      .catch(() => {
+        // ignore transient bridge write errors
+      })
+      .finally(() => {
+        this.writeInFlight = false;
+        if (this.pendingWrite) {
+          this.pendingWrite = false;
+          this.flushDesktopDiskSerialized();
+        }
+      });
   }
 
   private setupDesktopHydration(): void {
     if (typeof window === "undefined") return;
 
     const tryHydrate = async () => {
-      if (this.hasHydratedFromDesktop) return;
+      if (this.hasHydratedFromDesktop || this.isHydrating) return;
       const loader = window.pywebview?.api?.load_tiered_seeds;
       if (typeof loader !== "function") return;
-      this.hasHydratedFromDesktop = true;
+
+      this.isHydrating = true;
       try {
         const res = await loader();
         if (res && res.success) {
@@ -107,36 +146,28 @@ class SeedDiskBridgeClass {
               if (clean.length > 0) diskBySym[this.normalizeSymbol(sym)] = clean;
             }
           }
-          const diskCross: Record<string, TieredSeed[]> = {};
-          if (res.crossSectorHistoric && typeof res.crossSectorHistoric === "object") {
-            for (const [sym, list] of Object.entries(res.crossSectorHistoric)) {
-              if (!isAllowedIndianInstrument(sym)) continue;
-              const clean = sanitizeTieredSeedsList(list as TieredSeed[]).filter(
-                (s) => s.tier === "HISTORIC"
-              );
-              if (clean.length > 0) diskCross[this.normalizeSymbol(sym)] = clean;
-            }
-          }
 
           // Merge disk data underneath any symbols already mutated in this session
           const mergedBySym: Record<string, TieredSeed[]> = { ...diskBySym };
           for (const sym of this.dirtySymbols) {
-            if (this.bySymbol[sym]) mergedBySym[sym] = this.bySymbol[sym];
-            else delete mergedBySym[sym];
-          }
-          const mergedCross: Record<string, TieredSeed[]> = { ...diskCross };
-          for (const sym of this.dirtySymbols) {
-            if (this.crossSectorHistoric[sym]) mergedCross[sym] = this.crossSectorHistoric[sym];
-            else delete mergedCross[sym];
+            if (this.bySymbol[sym] && this.bySymbol[sym].length > 0) {
+              mergedBySym[sym] = this.bySymbol[sym];
+            } else {
+              delete mergedBySym[sym];
+            }
           }
 
           this.bySymbol = mergedBySym;
-          this.crossSectorHistoric = mergedCross;
+          // Reconcile crossSectorHistoric cleanly from authoritative bySymbol
+          this.rebuildCrossSectorFromBySymbol();
+          this.hasHydratedFromDesktop = true;
+          this.cleanupHydrationHooks();
           this.writeLocalStorage();
 
           if (this.dirtySymbols.size > 0) {
-            this.writeDesktopDisk();
+            this.flushDesktopDiskSerialized();
           }
+
           for (const cb of this.hydrationListeners) {
             try {
               cb({ ...this.bySymbol });
@@ -146,19 +177,25 @@ class SeedDiskBridgeClass {
           }
         }
       } catch {
-        this.hasHydratedFromDesktop = false;
+        // Allow future retry if bridge failed transiently
+      } finally {
+        this.isHydrating = false;
       }
     };
 
     void tryHydrate();
-    window.addEventListener("pywebviewready", () => {
+
+    this.readyHandler = () => {
       void tryHydrate();
-      if (this.dirtySymbols.size > 0) {
-        this.writeDesktopDisk();
-      }
-    });
-    setTimeout(() => void tryHydrate(), 350);
-    setTimeout(() => void tryHydrate(), 1400);
+    };
+    window.addEventListener("pywebviewready", this.readyHandler);
+
+    this.fallbackTimers.push(setTimeout(() => void tryHydrate(), 350));
+    this.fallbackTimers.push(setTimeout(() => void tryHydrate(), 1400));
+  }
+
+  public hasHydrated(): boolean {
+    return this.hasHydratedFromDesktop;
   }
 
   public onHydrated(cb: HydrationCallback): () => void {
@@ -194,25 +231,20 @@ class SeedDiskBridgeClass {
       delete this.bySymbol[key];
     }
 
-    const historicOnly = clean.filter((s) => s.tier === "HISTORIC");
-    if (historicOnly.length > 0) {
-      this.crossSectorHistoric[key] = historicOnly;
-    } else {
-      delete this.crossSectorHistoric[key];
-    }
-
+    this.rebuildCrossSectorFromBySymbol();
     this.writeLocalStorage();
-    this.writeDesktopDisk();
+    this.flushDesktopDiskSerialized();
   }
 
   public getCrossSectorHistoricReferences(excludeSymbol: string): TieredSeed[] {
     const ex = this.normalizeSymbol(excludeSymbol);
     const out: TieredSeed[] = [];
     for (const [sym, list] of Object.entries(this.crossSectorHistoric)) {
-      if (sym === ex || !isAllowedIndianInstrument(sym) || !Array.isArray(list)) continue;
+      const normSym = this.normalizeSymbol(sym);
+      if (normSym === ex || !isAllowedIndianInstrument(normSym) || !Array.isArray(list)) continue;
       for (const s of list) {
         if (s && s.tier === "HISTORIC") {
-          out.push({ ...s, originSymbol: sym });
+          out.push({ ...s, originSymbol: normSym });
         }
       }
     }

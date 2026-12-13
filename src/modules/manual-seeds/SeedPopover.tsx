@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from "react";
+import React, { useMemo, useRef, useState } from "react";
 import { useGridState } from "../../store/useGridState";
 import { DataDisplayCoordinator } from "../data-display/DataDisplayCoordinator";
 import {
@@ -58,6 +58,7 @@ export const SeedPopover: React.FC<SeedPopoverProps> = ({
   const [optionalNameDraft, setOptionalNameDraft] = useState("");
   const [editingNameId, setEditingNameId] = useState<string | null>(null);
   const [editingNameValue, setEditingNameValue] = useState("");
+  const cancelInlineEditRef = useRef(false);
   const [openSymbolPickerId, setOpenSymbolPickerId] = useState<string | null>(null);
   const [showCrossSector, setShowCrossSector] = useState(false);
 
@@ -109,6 +110,11 @@ export const SeedPopover: React.FC<SeedPopoverProps> = ({
   };
 
   const commitInlineName = (seed: TieredSeed) => {
+    if (cancelInlineEditRef.current) {
+      cancelInlineEditRef.current = false;
+      setEditingNameId(null);
+      return;
+    }
     const trimmed = editingNameValue.trim();
     if (trimmed !== seed.name) {
       updateTieredSeed(seed.id, { name: trimmed });
@@ -400,8 +406,17 @@ export const SeedPopover: React.FC<SeedPopoverProps> = ({
                           onChange={(e) => setEditingNameValue(e.target.value)}
                           onBlur={() => commitInlineName(seed)}
                           onKeyDown={(e) => {
-                            if (e.key === "Enter") commitInlineName(seed);
-                            if (e.key === "Escape") setEditingNameId(null);
+                            if (e.key === "Enter") {
+                              e.stopPropagation();
+                              commitInlineName(seed);
+                            }
+                            if (e.key === "Escape") {
+                              e.preventDefault();
+                              e.stopPropagation();
+                              e.nativeEvent.stopImmediatePropagation();
+                              cancelInlineEditRef.current = true;
+                              setEditingNameId(null);
+                            }
                           }}
                           placeholder="Event/location name"
                           style={{
