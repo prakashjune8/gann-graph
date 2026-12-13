@@ -8,7 +8,21 @@
 
 import { CandleData, SwingPoint } from "../../types/gann";
 
-export type DisplayTimeframe = "1D" | "1W" | "1M" | "60m" | "15m" | "5m" | "1m";
+export type DisplayTimeframe =
+  | "1D"
+  | "1W"
+  | "1M"
+  | "60m"
+  | "15m"
+  | "10m"
+  | "8m"
+  | "6m"
+  | "5m"
+  | "4m"
+  | "2m"
+  | "1m"
+  | `${number}m`
+  | `${number}H`;
 
 export interface RawMarketBar {
   timestamp: string | number;

@@ -85,7 +85,7 @@ export const FRONTLINE_SHELF_SPECS: FrontlineShelfSpec[] = [
     id: "TIMEFRAME",
     icon: "⏱",
     label: "TF",
-    title: "Timeframe Shelf: Switch Chart Timeframe (1D, 1W, 1M, 15m, 5m, 1m)",
+    title: "Timeframe Shelf: Switch Chart Timeframe (1M, 1W, 1D, 1H, 15m, 10m, 8m, 6m, 5m, 4m, 2m, 1m & Custom)",
     accentColor: "#1B5E20",
     activeBg: "#E8F5E9",
   },

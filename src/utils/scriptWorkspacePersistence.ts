@@ -66,6 +66,7 @@ export function hasMeaningfulScriptWork(snap: ScriptWorkspaceSnapshot): boolean 
   if (snap.master360Circle?.enabled) return true;
   if (snap.showPatterns || snap.showVolumeBars || snap.showGannRay) return true;
   if (snap.customScaleLocked || snap.scaleLockMode !== "AUTO_FIT") return true;
+  if (snap.timeframe && snap.timeframe !== "1D") return true;
   if (Object.values(snap.importantDateToggles || {}).some(Boolean)) return true;
   if (Object.values(snap.shortTermRanges || {}).some(Boolean)) return true;
   return false;

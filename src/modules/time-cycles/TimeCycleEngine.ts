@@ -1,4 +1,5 @@
 import { CandleData, ManualSeedPoint } from "../../types/gann";
+import { getTimeframeMinutes } from "../../utils/indianInstrumentFilter";
 
 export type XAxisTimeMode = "T_PLUS_ONLY" | "CALENDAR_DATES" | "T_PLUS_KEY_DATES";
 
@@ -373,9 +374,36 @@ export function formatCompactDayMonth(dateStr: string): string {
   return `${day} ${moName}`;
 }
 
+function parseWallClockMs(ts: string | undefined): number | null {
+  if (!ts) return null;
+  const trimmed = ts.trim();
+  const ymd = trimmed.match(/^(\d{4})[-/](\d{1,2})[-/](\d{1,2})(?:[ T](\d{1,2}):(\d{1,2})(?::(\d{1,2}))?)?/);
+  if (ymd) {
+    const y = parseInt(ymd[1], 10);
+    const mo = parseInt(ymd[2], 10) - 1;
+    const d = parseInt(ymd[3], 10);
+    const hh = ymd[4] ? parseInt(ymd[4], 10) : 0;
+    const mi = ymd[5] ? parseInt(ymd[5], 10) : 0;
+    const ss = ymd[6] ? parseInt(ymd[6], 10) : 0;
+    const ms = Date.UTC(y, mo, d, hh, mi, ss);
+    return Number.isFinite(ms) ? ms : null;
+  }
+  return parseISODateUTC(trimmed);
+}
+
+function formatWallClockDateTime(ms: number): string {
+  const dt = new Date(ms);
+  const yyyy = dt.getUTCFullYear();
+  const mm = String(dt.getUTCMonth() + 1).padStart(2, "0");
+  const dd = String(dt.getUTCDate()).padStart(2, "0");
+  const hh = String(dt.getUTCHours()).padStart(2, "0");
+  const mi = String(dt.getUTCMinutes()).padStart(2, "0");
+  return `${yyyy}-${mm}-${dd} ${hh}:${mi}`;
+}
+
 /**
- * Resolves the exact Calendar Date string for any grid column >= 0 using O(log n) binary search,
- * extrapolating cleanly into future columns beyond the latest bar if needed.
+ * Resolves the exact Calendar Date (or Date + HH:MM for intraday) string for any grid column >= 0
+ * using O(log n) binary search, extrapolating cleanly into future columns beyond the latest bar.
  */
 export function resolveDateForGridCol(
   candles: CandleData[],
@@ -386,6 +414,9 @@ export function resolveDateForGridCol(
     return `T+${Math.max(0, Math.round(gridCol))}`;
   }
 
+  const tfMinutes = getTimeframeMinutes(timePerUnit) ?? 1440;
+  const isIntraday = tfMinutes < 1440;
+
   let lo = 0;
   let hi = candles.length - 1;
   let bestIdx = 0;
@@ -394,6 +425,10 @@ export function resolveDateForGridCol(
     const mid = (lo + hi) >> 1;
     const cCol = candles[mid].gridCol;
     if (cCol === gridCol) {
+      if (isIntraday) {
+        const wc = parseWallClockMs(candles[mid].timestamp);
+        return wc !== null ? formatWallClockDateTime(wc) : candles[mid].timestamp.slice(0, 16);
+      }
       const ms = parseISODateUTC(candles[mid].timestamp);
       return ms !== null ? formatISODateUTC(ms) : candles[mid].timestamp.slice(0, 10);
     }
@@ -408,21 +443,33 @@ export function resolveDateForGridCol(
   const baseCandle = candles[bestIdx];
   const nextCandle = bestIdx + 1 < candles.length ? candles[bestIdx + 1] : null;
   if (nextCandle && Math.abs(nextCandle.gridCol - gridCol) < Math.abs(baseCandle.gridCol - gridCol)) {
+    if (isIntraday) {
+      const wc = parseWallClockMs(nextCandle.timestamp);
+      return wc !== null ? formatWallClockDateTime(wc) : nextCandle.timestamp.slice(0, 16);
+    }
     const ms = parseISODateUTC(nextCandle.timestamp);
     return ms !== null ? formatISODateUTC(ms) : nextCandle.timestamp.slice(0, 10);
   }
 
   const diffCols = Math.round(gridCol - baseCandle.gridCol);
+  if (isIntraday) {
+    const baseWc = parseWallClockMs(baseCandle.timestamp);
+    if (baseWc === null) return baseCandle.timestamp.slice(0, 16);
+    if (diffCols === 0) return formatWallClockDateTime(baseWc);
+    return formatWallClockDateTime(baseWc + diffCols * tfMinutes * 60_000);
+  }
+
   const baseMs = parseISODateUTC(baseCandle.timestamp);
   if (diffCols === 0 || baseMs === null) {
     return baseMs !== null ? formatISODateUTC(baseMs) : baseCandle.timestamp.slice(0, 10);
   }
 
+  // Exact calendar-column scaling: 1D uses 1.0 calendar day per column (natural calendar grid)
   const daysPerCol = isMonthlyTimeframe(timePerUnit)
     ? 30.4375
     : isWeeklyTimeframe(timePerUnit)
     ? 7
-    : 1.4; // ~1.4 calendar days per trading day for 1D / intraday
+    : 1.0;
 
   return formatISODateUTC(baseMs + Math.round(diffCols * daysPerCol) * MS_PER_DAY);
 }
@@ -485,13 +532,16 @@ export function computeImportantDateMarkers(params: {
     toggles.CUSTOM_PINNED;
   if (!anyEnabled) return [];
 
-  // Build parsed timestamp table once: O(n), sorted chronologically by ms
+  // Build parsed timestamp table once: O(n), deduplicating intraday bars to the session-open bar per day
   const parsedCandles: { col: number; date: string; ms: number }[] = [];
+  let lastAddedDayMs = -1;
   for (let i = 0; i < candles.length; i++) {
     const c = candles[i];
     if (c.gridCol < 0) continue;
     const ms = parseISODateUTC(c.timestamp);
     if (ms !== null) {
+      if (ms === lastAddedDayMs) continue; // Keep session-open bar for each calendar day
+      lastAddedDayMs = ms;
       parsedCandles.push({ col: c.gridCol, date: formatISODateUTC(ms), ms });
     }
   }
@@ -725,22 +775,28 @@ export function computeShortTermCorrectionBands(params: {
   if (enabledSpecs.length === 0) return [];
 
   const parsedCandles: { col: number; date: string; ms: number }[] = [];
+  let lastBandDayMs = -1;
   for (let i = 0; i < candles.length; i++) {
     const c = candles[i];
     if (c.gridCol < 0) continue;
     const ms = parseISODateUTC(c.timestamp);
     if (ms !== null) {
+      if (ms === lastBandDayMs) continue; // Keep session-open bar for each calendar day
+      lastBandDayMs = ms;
       parsedCandles.push({ col: c.gridCol, date: formatISODateUTC(ms), ms });
     }
   }
   if (parsedCandles.length === 0) return [];
 
   const lastBar = parsedCandles[parsedCandles.length - 1];
+  const tfMin = getTimeframeMinutes(timePerUnit || "1D") ?? 1440;
   const daysPerCol = isMonthlyTimeframe(timePerUnit)
     ? 30.4375
     : isWeeklyTimeframe(timePerUnit)
     ? 7
-    : 1.4;
+    : tfMin < 1440
+    ? 1 / Math.max(1, Math.round(375 / tfMin))
+    : 1.0;
 
   // Map any target timestamp (past or future projection) to a non-negative Quadrant I gridCol
   const resolveColForMs = (targetMs: number): { col: number; date: string } => {

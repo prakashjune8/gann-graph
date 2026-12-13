@@ -5,6 +5,7 @@ import { verifyKeEAspectRatio, auditCanvasBackingStore } from "../utils/ratioSen
 import { normalizeWheelEvent } from "../utils/wheelNormalizer";
 import { GridBridge } from "../core-bridge/GridBridge";
 import { DataDisplayCoordinator } from "../modules/data-display/DataDisplayCoordinator";
+import { getTimeframeMinutes } from "../utils/indianInstrumentFilter";
 import {
   computeCustomAngleEndpoint,
   resolveAngleAnchorPreview,
@@ -1215,6 +1216,7 @@ export const GannCanvas: React.FC<GannCanvasProps> = ({
         lowestSeed,
         highestSeed,
         candles,
+        timePerUnit,
         baseUnit,
         pricePerUnit: safePricePerUnit,
         q1ClipLeft: ovLeftClip,
@@ -1234,6 +1236,8 @@ export const GannCanvas: React.FC<GannCanvasProps> = ({
       renderIndependentLineDrawings({
         ctx,
         lines: lineDrawings,
+        candles,
+        currentTimeframe: timePerUnit || "1D",
         selectedLineId,
         hoveredLineId,
         baseUnit,
@@ -1603,8 +1607,33 @@ export const GannCanvas: React.FC<GannCanvasProps> = ({
       }
     }
 
-    // 3. TOP TIME TRACK (X-AXIS - Dual Mode & Collision-Safe)
+    const isIntradayAxis = (getTimeframeMinutes(timePerUnit) ?? 1440) < 1440;
+    const formatAxisCalendarTick = (
+      isoOrDateTime: string,
+      prevDatePart: string | null
+    ): { label: string; datePart: string | null } => {
+      if (!isIntradayAxis) {
+        return { label: formatShortDate(isoOrDateTime), datePart: isoOrDateTime.slice(0, 10) };
+      }
+      const datePart = isoOrDateTime.slice(0, 10);
+      const timeMatch = isoOrDateTime.match(/(\d{2}:\d{2})/);
+      const timePart = timeMatch ? timeMatch[1] : "";
+      if (!timePart) {
+        return { label: formatShortDate(datePart), datePart };
+      }
+      if (datePart !== prevDatePart) {
+        return { label: `${formatCompactDayMonth(datePart)} ${timePart}`, datePart };
+      }
+      return { label: timePart, datePart };
+    };
+
+    // 3. TOP TIME TRACK (X-AXIS - Dual Mode, Clipped & Collision-Safe)
     if (showTopAxis) {
+      ctx.save();
+      ctx.beginPath();
+      ctx.rect(mainLeft, 0, Math.max(0, mainRight - mainLeft), topRulerHeight);
+      ctx.clip();
+
       ctx.fillStyle = rulerBg;
       ctx.fillRect(mainLeft, 0, mainRight - mainLeft, topRulerHeight);
       ctx.strokeStyle = rulerBorder;
@@ -1618,7 +1647,9 @@ export const GannCanvas: React.FC<GannCanvasProps> = ({
       ctx.textBaseline = "middle";
       const effectiveStartCol = Math.max(0, startCol);
       let lastTopLabelX = -Infinity;
-      const minTopGap = xAxisTimeMode === "CALENDAR_DATES" ? 78 : 66;
+      let prevTopDatePart: string | null = null;
+      const minTopGap =
+        xAxisTimeMode === "CALENDAR_DATES" ? (isIntradayAxis ? 86 : 78) : 66;
 
       for (let col = effectiveStartCol; col <= endCol; col++) {
         const sx = Math.round(pan.x + col * scaledBase) + 0.5;
@@ -1639,7 +1670,9 @@ export const GannCanvas: React.FC<GannCanvasProps> = ({
           let colStr = "";
           if (xAxisTimeMode === "CALENDAR_DATES") {
             const iso = resolveDateForGridCol(candles, col, timePerUnit);
-            colStr = formatShortDate(iso);
+            const fmt = formatAxisCalendarTick(iso, prevTopDatePart);
+            colStr = fmt.label;
+            prevTopDatePart = fmt.datePart;
           } else {
             const inchIdx = col / subdivisions;
             colStr = `${inchIdx}" [T+${col}]`;
@@ -1651,10 +1684,16 @@ export const GannCanvas: React.FC<GannCanvasProps> = ({
           lastTopLabelX = sx;
         }
       }
+      ctx.restore();
     }
 
-    // 4. BOTTOM TIME TRACK (X-AXIS - Strictly positive X >= 0, Dual Mode & Color-Coded Key Dates)
+    // 4. BOTTOM TIME TRACK (X-AXIS - Strictly positive X >= 0, Clipped, Dual Mode & Color-Coded Key Dates)
     if (showBottomAxis) {
+      ctx.save();
+      ctx.beginPath();
+      ctx.rect(mainLeft, mainBottom, Math.max(0, mainRight - mainLeft), bottomRulerHeight);
+      ctx.clip();
+
       ctx.fillStyle = rulerBg;
       ctx.fillRect(mainLeft, mainBottom, mainRight - mainLeft, bottomRulerHeight);
       ctx.strokeStyle = rulerBorder;
@@ -1668,7 +1707,9 @@ export const GannCanvas: React.FC<GannCanvasProps> = ({
       ctx.textBaseline = "middle";
       const effectiveStartCol = Math.max(0, startCol);
       let lastBottomLabelX = -Infinity;
-      const minBottomGap = xAxisTimeMode === "CALENDAR_DATES" ? 78 : 66;
+      let prevBottomDatePart: string | null = null;
+      const minBottomGap =
+        xAxisTimeMode === "CALENDAR_DATES" ? (isIntradayAxis ? 86 : 78) : 66;
 
       // Pre-compute priority-ordered, collision-safe X-axis pills for active highlighted Important Dates
       // Shown in both T_PLUS_KEY_DATES and CALENDAR_DATES modes (zero overlap with baseline labels)
@@ -1680,7 +1721,7 @@ export const GannCanvas: React.FC<GannCanvasProps> = ({
         const visibleCandidates: { sx: number; marker: (typeof importantDateMarkers)[number] }[] = [];
         for (const marker of importantDateMarkers) {
           const sx = Math.round(pan.x + marker.gridCol * scaledBase) + 0.5;
-          if (sx < mainLeft + 34 || sx > mainRight - 34) continue;
+          if (sx < mainLeft + 52 || sx > mainRight - 52) continue;
           visibleCandidates.push({ sx, marker });
         }
         visibleCandidates.sort(
@@ -1689,7 +1730,7 @@ export const GannCanvas: React.FC<GannCanvasProps> = ({
             a.sx - b.sx
         );
         for (const cand of visibleCandidates) {
-          if (keyPillPositions.some((p) => Math.abs(p.sx - cand.sx) < 82)) continue;
+          if (keyPillPositions.some((p) => Math.abs(p.sx - cand.sx) < 104)) continue;
           keyPillPositions.push(cand);
         }
         keyPillPositions.sort((a, b) => a.sx - b.sx);
@@ -1712,12 +1753,14 @@ export const GannCanvas: React.FC<GannCanvasProps> = ({
 
         if (isMajor && sx - lastBottomLabelX >= minBottomGap) {
           // Skip baseline T+no or plain calendar text if a color-coded key date pill occupies this X slot
-          const collidesWithPill = keyPillPositions.some((p) => Math.abs(p.sx - sx) < 62);
+          const collidesWithPill = keyPillPositions.some((p) => Math.abs(p.sx - sx) < 92);
           if (!collidesWithPill) {
             let colStr = "";
             if (xAxisTimeMode === "CALENDAR_DATES") {
               const iso = resolveDateForGridCol(candles, col, timePerUnit);
-              colStr = formatShortDate(iso);
+              const fmt = formatAxisCalendarTick(iso, prevBottomDatePart);
+              colStr = fmt.label;
+              prevBottomDatePart = fmt.datePart;
             } else {
               const inchIdx = col / subdivisions;
               colStr = `${inchIdx}" [T+${col}]`;
@@ -1745,7 +1788,7 @@ export const GannCanvas: React.FC<GannCanvasProps> = ({
         ctx.font = "bold 8.5px 'Courier New', Courier, monospace";
         const pw = Math.min(98, ctx.measureText(pillText).width + 9);
         const ph = 15;
-        const px = Math.round(sx - pw / 2);
+        const px = Math.max(mainLeft + 2, Math.min(mainRight - pw - 2, Math.round(sx - pw / 2)));
         const py = mainBottom + 11;
 
         ctx.fillStyle = marker.color;
@@ -1757,8 +1800,9 @@ export const GannCanvas: React.FC<GannCanvasProps> = ({
         ctx.fillStyle = "#FFFFFF";
         ctx.textAlign = "center";
         ctx.textBaseline = "middle";
-        ctx.fillText(pillText, sx, py + ph / 2 + 0.5, pw - 4);
+        ctx.fillText(pillText, px + pw / 2, py + ph / 2 + 0.5, pw - 4);
       }
+      ctx.restore();
     }
 
     // 5. CORNER JUNCTION BOXES
@@ -2093,6 +2137,7 @@ export const GannCanvas: React.FC<GannCanvasProps> = ({
         lowestSeed,
         highestSeed,
         candles,
+        timePerUnit,
         baseUnit,
         pricePerUnit: safePricePerUnit,
         worldToScreen,
@@ -2346,25 +2391,33 @@ export const GannCanvas: React.FC<GannCanvasProps> = ({
 
     if (showTopAxis && cx >= mainLeft && cx <= mainRight) {
       ctx.font = "bold 8.5px 'Courier New', Courier, monospace";
-      const tagW = Math.max(96, Math.ceil(ctx.measureText(axisTimeTag).width) + 12);
+      const tagW = Math.min(
+        Math.max(96, mainRight - mainLeft),
+        Math.max(96, Math.ceil(ctx.measureText(axisTimeTag).width) + 12)
+      );
+      const tagX = Math.max(mainLeft, Math.min(mainRight - tagW, Math.round(cx - tagW / 2)));
       ctx.fillStyle = axisTimeBg;
-      ctx.fillRect(Math.round(cx - tagW / 2), 0, tagW, topRulerHeight);
+      ctx.fillRect(tagX, 0, tagW, topRulerHeight);
       ctx.fillStyle = "#FFFFFF";
       ctx.textAlign = "center";
-      ctx.fillText(axisTimeTag, cx, topRulerHeight / 2);
-      newDirtyRects.push({ x: Math.round(cx - tagW / 2) - 2, y: 0, w: tagW + 4, h: topRulerHeight + 1 });
+      ctx.fillText(axisTimeTag, tagX + tagW / 2, topRulerHeight / 2, tagW - 6);
+      newDirtyRects.push({ x: tagX - 2, y: 0, w: tagW + 4, h: topRulerHeight + 1 });
     }
 
     // Bottom Time Indicator (Always shows T+no, exact Calendar Date, and active cycle tag if present)
     if (showBottomAxis && cx >= mainLeft && cx <= mainRight) {
       ctx.font = "bold 8.5px 'Courier New', Courier, monospace";
-      const tagW = Math.max(96, Math.ceil(ctx.measureText(axisTimeTag).width) + 12);
+      const tagW = Math.min(
+        Math.max(96, mainRight - mainLeft),
+        Math.max(96, Math.ceil(ctx.measureText(axisTimeTag).width) + 12)
+      );
+      const tagX = Math.max(mainLeft, Math.min(mainRight - tagW, Math.round(cx - tagW / 2)));
       ctx.fillStyle = axisTimeBg;
-      ctx.fillRect(Math.round(cx - tagW / 2), mainBottom, tagW, bottomRulerHeight);
+      ctx.fillRect(tagX, mainBottom, tagW, bottomRulerHeight);
       ctx.fillStyle = "#FFFFFF";
       ctx.textAlign = "center";
-      ctx.fillText(axisTimeTag, cx, mainBottom + 19);
-      newDirtyRects.push({ x: Math.round(cx - tagW / 2) - 2, y: mainBottom - 1, w: tagW + 4, h: bottomRulerHeight + 2 });
+      ctx.fillText(axisTimeTag, tagX + tagW / 2, mainBottom + 19, tagW - 6);
+      newDirtyRects.push({ x: tagX - 2, y: mainBottom - 1, w: tagW + 4, h: bottomRulerHeight + 2 });
     }
 
     ctx.restore();
@@ -2832,8 +2885,13 @@ export const GannCanvas: React.FC<GannCanvasProps> = ({
       const world = screenToWorld(screenX, screenY);
       const col = Math.max(0, world.x / baseUnit);
       const price = Math.max(0, worldToPrice(world.y));
-      const nearestCandle = candles.find((c) => Math.abs(c.gridCol - Math.round(col)) === 0);
-      const dateStr = nearestCandle ? nearestCandle.timestamp.slice(0, 10) : undefined;
+      const isIntradayLine = (getTimeframeMinutes(timePerUnit) ?? 1440) < 1440;
+      const resolvedLineDate = resolveDateForGridCol(candles, Math.round(col), timePerUnit);
+      const dateStr = resolvedLineDate.startsWith("T+")
+        ? undefined
+        : isIntradayLine
+        ? resolvedLineDate
+        : resolvedLineDate.slice(0, 10);
 
       if (activeLineTool === "HORIZONTAL") {
         addLineDrawing({
@@ -3112,6 +3170,8 @@ export const GannCanvas: React.FC<GannCanvasProps> = ({
             screenX,
             screenY,
             lines: lineDrawings,
+            candles,
+            currentTimeframe: timePerUnit || "1D",
             baseUnit,
             q1Left: q1L,
             q1Right: q1R,
@@ -3230,15 +3290,16 @@ export const GannCanvas: React.FC<GannCanvasProps> = ({
           const dPrice = Math.max(-minPrice, currPrice - drag.grabPrice);
           const newStartCol = before.startCol + dCol;
           const newEndCol = before.endCol + dCol;
-          const startCandle = candles.find((c) => Math.abs(c.gridCol - Math.round(newStartCol)) === 0);
-          const endCandle = candles.find((c) => Math.abs(c.gridCol - Math.round(newEndCol)) === 0);
+          const isIntradayDrag = (getTimeframeMinutes(timePerUnit) ?? 1440) < 1440;
+          const sDateRaw = resolveDateForGridCol(candles, Math.round(newStartCol), timePerUnit);
+          const eDateRaw = resolveDateForGridCol(candles, Math.round(newEndCol), timePerUnit);
           updateLineDrawingLive(drag.lineId, {
             startCol: newStartCol,
             startPrice: before.startPrice + dPrice,
-            startDate: startCandle ? startCandle.timestamp.slice(0, 10) : undefined,
+            startDate: sDateRaw.startsWith("T+") ? undefined : isIntradayDrag ? sDateRaw : sDateRaw.slice(0, 10),
             endCol: newEndCol,
             endPrice: before.endPrice + dPrice,
-            endDate: endCandle ? endCandle.timestamp.slice(0, 10) : undefined,
+            endDate: eDateRaw.startsWith("T+") ? undefined : isIntradayDrag ? eDateRaw : eDateRaw.slice(0, 10),
           });
         }
       }
@@ -3276,6 +3337,8 @@ export const GannCanvas: React.FC<GannCanvasProps> = ({
         screenX,
         screenY,
         lines: lineDrawings,
+        candles,
+        currentTimeframe: timePerUnit || "1D",
         baseUnit,
         q1Left: Math.max(showLeftAxis ? 84 : 0, Math.round(pan.x)),
         q1Right: Math.round(rect.width - (showRightAxis ? 88 : 0)),
@@ -3440,13 +3503,25 @@ export const GannCanvas: React.FC<GannCanvasProps> = ({
   };
 
   const handleDoubleClick = (e: React.MouseEvent<HTMLDivElement>) => {
+    if (
+      isAngleDrawMode ||
+      activeLineTool !== "NONE" ||
+      activeSeedTool !== "NONE" ||
+      Boolean(activeTieredSeedPick) ||
+      isCustomDatePickMode
+    ) {
+      return;
+    }
     if (timePerUnit === "1M" || timePerUnit === "1W") {
       const container = containerRef.current;
       if (!container) return;
       const rect = container.getBoundingClientRect();
       const screenX = e.clientX - rect.left;
+      const screenY = e.clientY - rect.top;
       const worldX = (screenX - pan.x) / zoom;
+      const worldY = (pan.y - screenY) / zoom;
       const clickedCol = Math.round(worldX / baseUnit);
+      const clickedPrice = worldToPrice(worldY);
 
       let nearestCandle = candles[0];
       let minColDiff = Infinity;
@@ -3459,8 +3534,12 @@ export const GannCanvas: React.FC<GannCanvasProps> = ({
       }
 
       if (nearestCandle && minColDiff <= 4) {
-        const targetDate = nearestCandle.exactLowestDate || nearestCandle.timestamp;
-        DataDisplayCoordinator.drillDownTo1D(targetDate);
+        const midPrice = (nearestCandle.high + nearestCandle.low) / 2;
+        const targetDate =
+          clickedPrice >= midPrice
+            ? nearestCandle.exactHighestDate || nearestCandle.timestamp
+            : nearestCandle.exactLowestDate || nearestCandle.timestamp;
+        void DataDisplayCoordinator.drillDownTo1D(targetDate);
       }
     }
   };
@@ -3871,6 +3950,8 @@ export const GannCanvas: React.FC<GannCanvasProps> = ({
               ? "Click a month bar to drill 1M → 1W"
               : (timePerUnit || "1D").toUpperCase() === "1W"
               ? "Click a week bar to drill 1W → 1D"
+              : (getTimeframeMinutes(timePerUnit) ?? 1440) < 1440
+              ? "Click any intraday bar to pin its date"
               : "Click any 1D candle to pin its exact date"}
           </span>
           <button

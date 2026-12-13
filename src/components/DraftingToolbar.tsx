@@ -118,6 +118,7 @@ export const DraftingToolbar: React.FC<DraftingToolbarProps> = ({
   const [multiDateLines, setMultiDateLines] = useState("");
   const [customPermN, setCustomPermN] = useState("");
   const [customOverlayMult, setCustomOverlayMult] = useState("");
+  const [customTfInput, setCustomTfInput] = useState("");
   type DropdownMenuKey = "NONE" | "TIMEFRAME" | "TOOLS" | "LINES" | "OVERLAYS" | "SHEETS" | "TIME_CYCLES" | "SCALING";
   const isSeedModalOpen = activeToolbarPanel === "SEEDS";
   const openMenu: DropdownMenuKey =
@@ -384,7 +385,6 @@ export const DraftingToolbar: React.FC<DraftingToolbarProps> = ({
         <div style={{ position: "relative" }}>
           <button
             onClick={() => {
-              setIsSeedModalOpen(false);
               setIsMoreMenuOpen(false);
               MenuBarController.toggleFrontline("TIMEFRAME");
             }}
@@ -394,21 +394,26 @@ export const DraftingToolbar: React.FC<DraftingToolbarProps> = ({
               accentColor: "#1B5E20",
               activeBg: "#E8F5E9",
             })}
-            title={`Active Timeframe: ${getLabel(`timeframe.${coordinatorState.activeTimeframe}`, coordinatorState.activeTimeframe)} — Click to switch (1D, 1W, 1M, 15m, 5m, 1m) (Right-click to rename)`}
+            title={`Active Timeframe: ${getLabel(`timeframe.${coordinatorState.activeTimeframe}`, coordinatorState.activeTimeframe === "60m" ? "1H" : coordinatorState.activeTimeframe)} — Click to switch (1M, 1W, 1D, 1H, 15m, 10m, 8m, 6m, 5m, 4m, 2m, 1m, Custom) (Right-click to rename)`}
           >
             {!barLayout.isCompactViewport && (
               <span style={{ opacity: 0.78 }}>{getLabel("frontline.TIMEFRAME", "TF")}</span>
             )}
-            <span>{getLabel(`timeframe.${coordinatorState.activeTimeframe}`, coordinatorState.activeTimeframe)}</span>
+            <span>
+              {getLabel(
+                `timeframe.${coordinatorState.activeTimeframe}`,
+                coordinatorState.activeTimeframe === "60m" ? "1H" : coordinatorState.activeTimeframe
+              )}
+            </span>
             <span style={{ fontSize: "8px", opacity: 0.75 }}>▾</span>
           </button>
 
           {openMenu === "TIMEFRAME" && (
             <div
               style={{
-                ...MenuBarUISupport.getPopoverStyle({ width: "136px" }),
-                gap: "4px",
-                padding: "6px",
+                ...MenuBarUISupport.getPopoverStyle({ width: "212px" }),
+                gap: "5px",
+                padding: "7px",
               }}
             >
               <div
@@ -425,37 +430,151 @@ export const DraftingToolbar: React.FC<DraftingToolbarProps> = ({
               >
                 {getLabel("timeframe.HEADER", "TIMEFRAME")}
               </div>
-              {(["1D", "1W", "1M", "15m", "5m", "1m"] as DisplayTimeframe[]).map((tf) => {
-                const isActive = coordinatorState.activeTimeframe === tf;
-                const tfKey = `timeframe.${tf}`;
-                return (
-                  <button
-                    key={tf}
-                    onClick={() => {
-                      DataDisplayCoordinator.setTimeframe(tf);
-                      MenuBarController.closeAll();
-                    }}
-                    onContextMenu={onRenameContext(tfKey, tf, `Timeframe Option: ${tf}`)}
-                    title={`Switch to ${tf} (Right-click to rename)`}
-                    style={{
-                      ...buttonStyle,
-                      display: "flex",
-                      justifyContent: "space-between",
-                      alignItems: "center",
-                      width: "100%",
-                      padding: "4px 7px",
-                      fontSize: "10px",
-                      backgroundColor: isActive ? "#1B5E20" : "#FFFFFF",
-                      color: isActive ? "#FFFFFF" : "#1E2A24",
-                      borderColor: isActive ? "#0D3311" : "rgba(74, 120, 102, 0.30)",
-                      fontWeight: isActive ? "bold" : "normal",
-                    }}
-                  >
-                    <span>{getLabel(tfKey, tf)}</span>
-                    {isActive && <span style={{ fontSize: "9px" }}>✓</span>}
-                  </button>
-                );
-              })}
+
+              {/* Higher Timeframes (HTF Lane) */}
+              <div style={{ fontSize: "8px", fontWeight: "bold", color: "#546E7A", letterSpacing: "0.3px" }}>
+                HTF (NATURAL CALENDAR)
+              </div>
+              <div style={{ display: "grid", gridTemplateColumns: "repeat(3, 1fr)", gap: "4px" }}>
+                {(["1M", "1W", "1D"] as DisplayTimeframe[]).map((tf) => {
+                  const isActive = coordinatorState.activeTimeframe === tf;
+                  const tfKey = `timeframe.${tf}`;
+                  return (
+                    <button
+                      key={tf}
+                      onClick={() => {
+                        DataDisplayCoordinator.setTimeframe(tf);
+                        MenuBarController.closeAll();
+                      }}
+                      onContextMenu={onRenameContext(tfKey, tf, `Timeframe Option: ${tf}`)}
+                      title={`Switch to ${tf} (Right-click to rename)`}
+                      style={{
+                        ...buttonStyle,
+                        justifyContent: "center",
+                        width: "100%",
+                        padding: "4px 4px",
+                        fontSize: "10px",
+                        backgroundColor: isActive ? "#1B5E20" : "#FFFFFF",
+                        color: isActive ? "#FFFFFF" : "#1E2A24",
+                        borderColor: isActive ? "#0D3311" : "rgba(74, 120, 102, 0.30)",
+                        fontWeight: isActive ? "bold" : "normal",
+                      }}
+                    >
+                      {getLabel(tfKey, tf)}
+                    </button>
+                  );
+                })}
+              </div>
+
+              {/* Intraday Timeframes (INTRADAY Lane — NSE 09:15 IST Aligned) */}
+              <div style={{ fontSize: "8px", fontWeight: "bold", color: "#546E7A", letterSpacing: "0.3px", marginTop: "2px" }}>
+                INTRADAY (STANDARD &amp; GANN)
+              </div>
+              <div style={{ display: "grid", gridTemplateColumns: "repeat(3, 1fr)", gap: "4px" }}>
+                {(["60m", "15m", "10m", "8m", "6m", "5m", "4m", "2m", "1m"] as DisplayTimeframe[]).map((tf) => {
+                  const isActive = coordinatorState.activeTimeframe === tf;
+                  const tfKey = `timeframe.${tf}`;
+                  const defaultText = tf === "60m" ? "1H" : tf;
+                  return (
+                    <button
+                      key={tf}
+                      onClick={() => {
+                        DataDisplayCoordinator.setTimeframe(tf);
+                        MenuBarController.closeAll();
+                      }}
+                      onContextMenu={onRenameContext(tfKey, defaultText, `Timeframe Option: ${defaultText}`)}
+                      title={`Switch to ${tf === "60m" ? "1H (60m)" : tf} (Right-click to rename)`}
+                      style={{
+                        ...buttonStyle,
+                        justifyContent: "center",
+                        width: "100%",
+                        padding: "4px 4px",
+                        fontSize: "9.5px",
+                        backgroundColor: isActive ? "#1B5E20" : "#FFFFFF",
+                        color: isActive ? "#FFFFFF" : "#1E2A24",
+                        borderColor: isActive ? "#0D3311" : "rgba(74, 120, 102, 0.30)",
+                        fontWeight: isActive ? "bold" : "normal",
+                      }}
+                    >
+                      {getLabel(tfKey, defaultText)}
+                    </button>
+                  );
+                })}
+              </div>
+
+              {/* Custom Intraday Minutes / Hours Input */}
+              <div
+                style={{
+                  display: "flex",
+                  alignItems: "center",
+                  gap: "4px",
+                  borderTop: "1px solid rgba(74, 120, 102, 0.22)",
+                  paddingTop: "5px",
+                  marginTop: "2px",
+                }}
+              >
+                <input
+                  type="text"
+                  value={customTfInput}
+                  onChange={(e) => setCustomTfInput(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === "Enter") {
+                      const raw = customTfInput.trim();
+                      const m = raw.match(/^(\d+)\s*(m|h)?$/i);
+                      if (m) {
+                        const val = parseInt(m[1], 10);
+                        const unit = (m[2] || "m").toLowerCase();
+                        const totalMin = unit === "h" ? val * 60 : val;
+                        if (totalMin >= 1 && totalMin < 1440) {
+                          DataDisplayCoordinator.setTimeframe(`${totalMin}m` as DisplayTimeframe);
+                          setCustomTfInput("");
+                          MenuBarController.closeAll();
+                        }
+                      }
+                    }
+                  }}
+                  placeholder="Custom (e.g. 3m, 12m, 30m)"
+                  style={{
+                    flex: 1,
+                    minWidth: 0,
+                    padding: "3px 5px",
+                    fontSize: "9px",
+                    fontFamily: "'Courier New', Courier, monospace",
+                    border: "1px solid rgba(74, 120, 102, 0.40)",
+                    borderRadius: "3px",
+                    backgroundColor: "#FFFFFF",
+                    color: "#1E2A24",
+                  }}
+                />
+                <button
+                  onClick={() => {
+                    const raw = customTfInput.trim();
+                    const m = raw.match(/^(\d+)\s*(m|h)?$/i);
+                    if (m) {
+                      const val = parseInt(m[1], 10);
+                      const unit = (m[2] || "m").toLowerCase();
+                      const totalMin = unit === "h" ? val * 60 : val;
+                      if (totalMin >= 1 && totalMin < 1440) {
+                        DataDisplayCoordinator.setTimeframe(`${totalMin}m` as DisplayTimeframe);
+                        setCustomTfInput("");
+                        MenuBarController.closeAll();
+                      }
+                    }
+                  }}
+                  style={{
+                    ...buttonStyle,
+                    padding: "3px 7px",
+                    fontSize: "9px",
+                    fontWeight: "bold",
+                    backgroundColor: "#1B5E20",
+                    borderColor: "#0D3311",
+                    color: "#FFFFFF",
+                  }}
+                  title="Apply custom intraday minute interval (1m to 1439m)"
+                >
+                  Set
+                </button>
+              </div>
             </div>
           )}
         </div>
@@ -598,7 +717,6 @@ export const DraftingToolbar: React.FC<DraftingToolbarProps> = ({
         <div style={{ position: "relative" }}>
           <button
             onClick={() => {
-              setIsSeedModalOpen(false);
               MenuBarController.toggleFrontline("LINES");
             }}
             onContextMenu={onRenameContext("frontline.LINES", "Lines", "Frontline Lines Menu")}
@@ -2652,7 +2770,7 @@ export const DraftingToolbar: React.FC<DraftingToolbarProps> = ({
                     <div style={{ display: "flex", alignItems: "center", gap: "4px" }}>
                       <span style={{ fontSize: "8.5px", color: "#546E7A", fontWeight: "bold" }}>Step:</span>
                       {(["1M", "1W", "1D"] as const).map((tf) => {
-                        const activeTf = (timePerUnit || "1D").toUpperCase() === tf;
+                        const activeTf = (timePerUnit || "1D").trim() === tf;
                         return (
                           <button
                             key={`pick-tf-${tf}`}

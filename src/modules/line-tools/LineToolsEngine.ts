@@ -1,4 +1,5 @@
-import { Point2D } from "../../types/gann";
+import { CandleData, Point2D } from "../../types/gann";
+import { resolveAngleDisplayCol } from "../custom-angles";
 
 /**
  * Independent Line Tools Engine (SutraScale / W.D. Gann Drafting Desk)
@@ -99,6 +100,8 @@ export function hitTestIndependentLines(params: {
   screenX: number;
   screenY: number;
   lines: IndependentLineDrawing[];
+  candles?: readonly CandleData[];
+  currentTimeframe?: string;
   baseUnit: number;
   q1Left: number;
   q1Right: number;
@@ -112,6 +115,8 @@ export function hitTestIndependentLines(params: {
     screenX,
     screenY,
     lines,
+    candles,
+    currentTimeframe = "1D",
     baseUnit,
     q1Left,
     q1Right,
@@ -127,14 +132,21 @@ export function hitTestIndependentLines(params: {
     return null;
   }
 
+  const resolveCol = (dateStr: string | undefined, fallbackCol: number): number =>
+    candles && candles.length > 0 && dateStr
+      ? resolveAngleDisplayCol(dateStr, fallbackCol, candles, currentTimeframe)
+      : Math.max(0, fallbackCol);
+
   const handleTolerance = Math.max(11, tolerancePx + 2);
 
   // Pass 1: Prioritize Trendline START/END endpoint handles so extending/shortening is always easy
   for (let i = lines.length - 1; i >= 0; i--) {
     const line = lines[i];
     if (line.type !== "TRENDLINE") continue;
-    const p1 = worldToScreen(Math.max(0, line.startCol) * baseUnit, priceToWorldY(Math.max(0, line.startPrice)));
-    const p2 = worldToScreen(Math.max(0, line.endCol) * baseUnit, priceToWorldY(Math.max(0, line.endPrice)));
+    const sCol = resolveCol(line.startDate, line.startCol);
+    const eCol = resolveCol(line.endDate, line.endCol);
+    const p1 = worldToScreen(sCol * baseUnit, priceToWorldY(Math.max(0, line.startPrice)));
+    const p2 = worldToScreen(eCol * baseUnit, priceToWorldY(Math.max(0, line.endPrice)));
     const d1 = Math.hypot(screenX - p1.x, screenY - p1.y);
     const d2 = Math.hypot(screenX - p2.x, screenY - p2.y);
     if (d1 <= handleTolerance || d2 <= handleTolerance) {
@@ -148,21 +160,23 @@ export function hitTestIndependentLines(params: {
 
   for (let i = lines.length - 1; i >= 0; i--) {
     const line = lines[i];
+    const sCol = resolveCol(line.startDate, line.startCol);
+    const eCol = resolveCol(line.endDate, line.endCol);
     let d = Infinity;
 
     if (line.type === "HORIZONTAL") {
-      const p = worldToScreen(Math.max(0, line.startCol) * baseUnit, priceToWorldY(Math.max(0, line.startPrice)));
+      const p = worldToScreen(sCol * baseUnit, priceToWorldY(Math.max(0, line.startPrice)));
       if (p.y >= q1Top - tolerancePx && p.y <= q1Bottom + tolerancePx) {
         d = Math.abs(screenY - p.y);
       }
     } else if (line.type === "VERTICAL") {
-      const p = worldToScreen(Math.max(0, line.startCol) * baseUnit, priceToWorldY(Math.max(0, line.startPrice)));
+      const p = worldToScreen(sCol * baseUnit, priceToWorldY(Math.max(0, line.startPrice)));
       if (p.x >= q1Left - tolerancePx && p.x <= q1Right + tolerancePx) {
         d = Math.abs(screenX - p.x);
       }
     } else {
-      const p1 = worldToScreen(Math.max(0, line.startCol) * baseUnit, priceToWorldY(Math.max(0, line.startPrice)));
-      const p2 = worldToScreen(Math.max(0, line.endCol) * baseUnit, priceToWorldY(Math.max(0, line.endPrice)));
+      const p1 = worldToScreen(sCol * baseUnit, priceToWorldY(Math.max(0, line.startPrice)));
+      const p2 = worldToScreen(eCol * baseUnit, priceToWorldY(Math.max(0, line.endPrice)));
       d = distToSegment(screenX, screenY, p1.x, p1.y, p2.x, p2.y);
     }
 
@@ -182,6 +196,8 @@ export function hitTestIndependentLines(params: {
 export function renderIndependentLineDrawings(params: {
   ctx: CanvasRenderingContext2D;
   lines: IndependentLineDrawing[];
+  candles?: readonly CandleData[];
+  currentTimeframe?: string;
   selectedLineId: string | null;
   hoveredLineId: string | null;
   baseUnit: number;
@@ -195,6 +211,8 @@ export function renderIndependentLineDrawings(params: {
   const {
     ctx,
     lines,
+    candles,
+    currentTimeframe = "1D",
     selectedLineId,
     hoveredLineId,
     baseUnit,
@@ -207,6 +225,11 @@ export function renderIndependentLineDrawings(params: {
   } = params;
 
   if (!lines || lines.length === 0 || q1ClipWidth <= 0 || q1ClipHeight <= 0) return;
+
+  const resolveCol = (dateStr: string | undefined, fallbackCol: number): number =>
+    candles && candles.length > 0 && dateStr
+      ? resolveAngleDisplayCol(dateStr, fallbackCol, candles, currentTimeframe)
+      : Math.max(0, fallbackCol);
 
   const q1ClipRight = q1ClipLeft + q1ClipWidth;
   const q1ClipBottom = q1ClipTop + q1ClipHeight;
@@ -221,13 +244,15 @@ export function renderIndependentLineDrawings(params: {
     const isHovered = line.id === hoveredLineId;
     const strokeColor = line.color || getDefaultLineColor(line.type);
     const width = (line.lineWidth || 1.75) + (isSelected ? 1.1 : isHovered ? 0.6 : 0);
+    const sCol = resolveCol(line.startDate, line.startCol);
+    const eCol = resolveCol(line.endDate, line.endCol);
 
     ctx.save();
     ctx.setLineDash([]);
     ctx.lineCap = "round";
 
     if (line.type === "HORIZONTAL") {
-      const p = worldToScreen(Math.max(0, line.startCol) * baseUnit, priceToWorldY(Math.max(0, line.startPrice)));
+      const p = worldToScreen(sCol * baseUnit, priceToWorldY(Math.max(0, line.startPrice)));
       if (p.y < q1ClipTop - 4 || p.y > q1ClipBottom + 4) {
         ctx.restore();
         continue;
@@ -261,7 +286,7 @@ export function renderIndependentLineDrawings(params: {
         ctx.stroke();
       }
     } else if (line.type === "VERTICAL") {
-      const p = worldToScreen(Math.max(0, line.startCol) * baseUnit, priceToWorldY(Math.max(0, line.startPrice)));
+      const p = worldToScreen(sCol * baseUnit, priceToWorldY(Math.max(0, line.startPrice)));
       if (p.x < q1ClipLeft - 4 || p.x > q1ClipRight + 4) {
         ctx.restore();
         continue;
@@ -296,8 +321,8 @@ export function renderIndependentLineDrawings(params: {
       }
     } else {
       // Standard finite 2-point Trendline segment (no Ray, no Extended Line)
-      const p1 = worldToScreen(Math.max(0, line.startCol) * baseUnit, priceToWorldY(Math.max(0, line.startPrice)));
-      const p2 = worldToScreen(Math.max(0, line.endCol) * baseUnit, priceToWorldY(Math.max(0, line.endPrice)));
+      const p1 = worldToScreen(sCol * baseUnit, priceToWorldY(Math.max(0, line.startPrice)));
+      const p2 = worldToScreen(eCol * baseUnit, priceToWorldY(Math.max(0, line.endPrice)));
 
       if (isSelected) {
         ctx.strokeStyle = "rgba(15, 118, 110, 0.22)";

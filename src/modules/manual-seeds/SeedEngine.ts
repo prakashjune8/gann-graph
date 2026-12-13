@@ -38,9 +38,9 @@ export function normalizeTimeframeKey(tf: string): string {
   const raw = (tf || "1D").trim();
   if (raw === "1m") return "1m";
   const up = raw.toUpperCase();
-  if (raw === "1M" || up === "MONTHLY" || raw === "M") return "1M";
-  if (up === "1W" || up === "WEEKLY" || up === "W") return "1W";
-  if (up === "1D" || up === "DAILY" || up === "D") return "1D";
+  if (raw === "1M" || up === "1 MONTH" || up === "MONTHLY" || raw === "M") return "1M";
+  if (up === "1W" || up === "1 WEEK" || up === "WEEKLY" || up === "W") return "1W";
+  if (up === "1D" || up === "1 DAY" || up === "DAILY" || up === "D") return "1D";
   if (up === "1H" || up === "60M" || up === "HOURLY") return "1H";
   return raw;
 }
@@ -410,7 +410,10 @@ export function resolveSeedDisplayCol(
     if (bestIdx >= 0) {
       return Math.round(clampQ1(candles[bestIdx].gridCol));
     }
-    return Math.round(clampQ1(candles[0].gridCol));
+    if (htfChart) {
+      return Math.round(clampQ1(candles[0].gridCol));
+    }
+    return Math.round(clampQ1(seed.gridCol));
   }
 
   return Math.round(clampQ1(seed.gridCol));
@@ -420,7 +423,7 @@ export function parseIntradayBarMinutes(tf: string): number {
   const norm = normalizeTimeframeKey(tf);
   if (isHTFTimeframe(norm)) return 0;
   if (norm === "1H") return 60;
-  const m = norm.match(/^(\d+)\s*m(?:in(?:s)?)?$/);
+  const m = norm.match(/^(\d+)\s*m(?:in(?:s)?)?$/i);
   if (m) return Math.max(1, parseInt(m[1], 10));
   const h = norm.match(/^(\d+)\s*h(?:r(?:s)?)?$/i);
   if (h) return Math.max(1, parseInt(h[1], 10) * 60);

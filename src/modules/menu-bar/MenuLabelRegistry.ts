@@ -46,8 +46,14 @@ export const MENU_LABEL_DEFINITIONS: readonly MenuLabelDefinition[] = [
   { key: "timeframe.1D", group: "TIMEFRAME", defaultLabel: "1D", description: "Daily timeframe option" },
   { key: "timeframe.1W", group: "TIMEFRAME", defaultLabel: "1W", description: "Weekly timeframe option" },
   { key: "timeframe.1M", group: "TIMEFRAME", defaultLabel: "1M", description: "Monthly timeframe option" },
+  { key: "timeframe.60m", group: "TIMEFRAME", defaultLabel: "1H", description: "1-hour (60m) intraday timeframe option" },
   { key: "timeframe.15m", group: "TIMEFRAME", defaultLabel: "15m", description: "15-minute timeframe option" },
+  { key: "timeframe.10m", group: "TIMEFRAME", defaultLabel: "10m", description: "10-minute timeframe option" },
+  { key: "timeframe.8m", group: "TIMEFRAME", defaultLabel: "8m", description: "8-minute Gann timeframe option" },
+  { key: "timeframe.6m", group: "TIMEFRAME", defaultLabel: "6m", description: "6-minute Gann timeframe option" },
   { key: "timeframe.5m", group: "TIMEFRAME", defaultLabel: "5m", description: "5-minute timeframe option" },
+  { key: "timeframe.4m", group: "TIMEFRAME", defaultLabel: "4m", description: "4-minute Gann timeframe option" },
+  { key: "timeframe.2m", group: "TIMEFRAME", defaultLabel: "2m", description: "2-minute Gann timeframe option" },
   { key: "timeframe.1m", group: "TIMEFRAME", defaultLabel: "1m", description: "1-minute timeframe option" },
 
   // Tools Shelf Components

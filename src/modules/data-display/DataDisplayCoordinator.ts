@@ -19,6 +19,9 @@ import {
   isPermittedIndianInstrument,
   filterPermittedSeries,
   getTimeframeLane,
+  getTimeframeMinutes,
+  isValidTimeframe,
+  normalizeTimeframe,
   makeScriptLaneKey,
   TimeframeLane,
 } from "../../utils/indianInstrumentFilter";
@@ -305,14 +308,6 @@ class DataDisplayCoordinatorEngine {
       }
 
       const resolvedSourceTf = queryRes.sourceTimeframe || timeframe;
-      this.state.rawBars = queryRes.candles;
-
-      // Store in strict per-script, per-lane LRU cache (HTF vs INTRADAY never mix)
-      this.setLaneCacheEntry(laneKey, {
-        lane,
-        sourceTimeframe: resolvedSourceTf,
-        rawBars: queryRes.candles,
-      });
 
       // 1. Multi-timeframe aggregation (strictly blocks 1D -> intraday leakage)
       const aggregatedBars = aggregateMarketBars(queryRes.candles, timeframe);
@@ -325,6 +320,7 @@ class DataDisplayCoordinatorEngine {
           ...this.state,
           activeSymbol: symbol,
           activeTimeframe: timeframe,
+          rawBars: [],
           displayCandles: [],
           displaySwings: [],
           metadata: null,
@@ -344,6 +340,14 @@ class DataDisplayCoordinatorEngine {
           message: `No ${timeframe} bars available for ${symbol}.`,
         };
       }
+
+      // Only commit rawBars & laneCache after aggregation succeeds (prevents empty/poisoned cache)
+      this.state.rawBars = queryRes.candles;
+      this.setLaneCacheEntry(laneKey, {
+        lane,
+        sourceTimeframe: resolvedSourceTf,
+        rawBars: queryRes.candles,
+      });
 
       // 2. K&E 8x8 Grid Formatting with True Natural Calendar Time
       const displayCandles = formatBarsForDisplay(aggregatedBars, timeframe, request.columnSpacing || 2);
@@ -375,6 +379,8 @@ class DataDisplayCoordinatorEngine {
           message: "Superseded request error ignored.",
         };
       }
+      const fallbackTf = (normalizeTimeframe(useGridState.getState().timePerUnit) || "1D") as DisplayTimeframe;
+      this.state.activeTimeframe = fallbackTf;
       this.state.isLoading = false;
       this.state.statusNotice = `Failed to load vault data: ${String(err)}`;
       this.notify();
@@ -431,24 +437,24 @@ class DataDisplayCoordinatorEngine {
       ) {
         symbol = savedSym;
       }
-      const savedTf = localStorage.getItem("gann_active_timeframe") as DisplayTimeframe;
-      if (savedTf && ["1D", "1W", "1M", "60m", "15m", "5m", "1m"].includes(savedTf)) {
-        timeframe = savedTf;
+      const savedTf = localStorage.getItem("gann_active_timeframe");
+      if (savedTf && isValidTimeframe(savedTf)) {
+        timeframe = (normalizeTimeframe(savedTf) || "1D") as DisplayTimeframe;
       }
     }
 
     const savedWorkspace = loadScriptWorkspace(symbol);
-    if (
-      savedWorkspace?.timeframe &&
-      ["1D", "1W", "1M", "60m", "15m", "5m", "1m"].includes(savedWorkspace.timeframe)
-    ) {
-      timeframe = savedWorkspace.timeframe as DisplayTimeframe;
+    if (savedWorkspace?.timeframe && isValidTimeframe(savedWorkspace.timeframe)) {
+      timeframe = (normalizeTimeframe(savedWorkspace.timeframe) || timeframe) as DisplayTimeframe;
     }
 
     this.state.activeSymbol = symbol;
     this.state.activeTimeframe = timeframe;
 
     const res = await this.displayVaultSeries({ symbol, timeframe });
+    if (this.state.activeSymbol !== symbol || this.state.activeTimeframe !== timeframe) {
+      return res;
+    }
     const gridStore = useGridState.getState();
     if (!res.success) {
       // Clear any stale state to preserve a clean empty prompt
@@ -516,9 +522,8 @@ class DataDisplayCoordinatorEngine {
 
     const savedWorkspace = loadScriptWorkspace(symbol);
     const targetTf: DisplayTimeframe =
-      savedWorkspace?.timeframe &&
-      ["1D", "1W", "1M", "60m", "15m", "5m", "1m"].includes(savedWorkspace.timeframe)
-        ? (savedWorkspace.timeframe as DisplayTimeframe)
+      savedWorkspace?.timeframe && isValidTimeframe(savedWorkspace.timeframe)
+        ? ((normalizeTimeframe(savedWorkspace.timeframe) || "1D") as DisplayTimeframe)
         : "1D";
 
     this.state.activeSymbol = symbol;
@@ -535,8 +540,8 @@ class DataDisplayCoordinatorEngine {
     }
 
     const res = await this.displayVaultSeries({ symbol, timeframe: targetTf });
-    // Guard against rapid A -> B symbol switch: discard superseded A response so it never wipes B
-    if (this.state.activeSymbol !== symbol) {
+    // Guard against rapid A -> B symbol or timeframe switch: discard superseded response so it never wipes active view
+    if (this.state.activeSymbol !== symbol || this.state.activeTimeframe !== targetTf) {
       return res;
     }
     if (res.success && savedWorkspace) {
@@ -562,7 +567,8 @@ class DataDisplayCoordinatorEngine {
    * Re-queries DuckDB storage whenever switching into/out of intraday timeframes
    * so daily (1D) data NEVER leaks into 60m / 15m / 5m / 1m charts.
    */
-  public setTimeframe(newTimeframe: DisplayTimeframe): DisplayDispatchResult {
+  public setTimeframe(rawTimeframe: DisplayTimeframe): DisplayDispatchResult {
+    const newTimeframe = (normalizeTimeframe(rawTimeframe) || rawTimeframe) as DisplayTimeframe;
     if (typeof localStorage !== "undefined") {
       localStorage.setItem("gann_active_timeframe", newTimeframe);
     }
@@ -573,22 +579,20 @@ class DataDisplayCoordinatorEngine {
     const cachedLane = this.laneCache.get(laneKey);
 
     // Check whether the isolated per-script lane cache can cleanly serve newTimeframe
-    // (HTF lane serves 1M/1W/1D from 1D; INTRADAY lane serves 15m/5m/1m strictly from intraday bars)
+    // (HTF lane serves 1M/1W/1D from 1D; INTRADAY lane serves any custom/standard intraday TF when divisible)
     const canServeFromLaneCache = (() => {
       if (!cachedLane || cachedLane.rawBars.length === 0) return false;
       if (cachedLane.lane !== targetLane) return false;
       if (targetLane === "HTF") {
         return cachedLane.sourceTimeframe === "1D" || cachedLane.sourceTimeframe === newTimeframe;
       }
-      // Intraday: only aggregate upward (1m -> 1m/5m/15m, 5m -> 5m/15m, 15m -> 15m)
-      const rank: Record<string, number> = { "1m": 1, "5m": 5, "15m": 15, "60m": 60 };
-      const srcRank = rank[cachedLane.sourceTimeframe] ?? 999;
-      const dstRank = rank[newTimeframe] ?? 0;
-      return srcRank <= dstRank;
+      const srcMin = getTimeframeMinutes(cachedLane.sourceTimeframe) ?? 99999;
+      const dstMin = getTimeframeMinutes(newTimeframe) ?? 0;
+      return dstMin > 0 && srcMin <= dstMin && dstMin % srcMin === 0;
     })();
 
     if (!canServeFromLaneCache) {
-      this.displayVaultSeries({ symbol: this.state.activeSymbol, timeframe: newTimeframe });
+      void this.displayVaultSeries({ symbol: this.state.activeSymbol, timeframe: newTimeframe });
       return {
         success: true,
         symbol: this.state.activeSymbol,
@@ -620,6 +624,7 @@ class DataDisplayCoordinatorEngine {
         displayCandles: [],
         displaySwings: [],
         metadata: null,
+        isLoading: false,
         statusNotice: `No ${newTimeframe} data available for ${this.state.activeSymbol}.`,
       };
       this.notify();
@@ -684,16 +689,24 @@ class DataDisplayCoordinatorEngine {
 
   /**
    * Drills down from a high-level swing / candle (1M or 1W) into the exact 1D daily candle
-   * that holds the true extreme (lowest Low for a low seed, highest High for a high seed).
-   * Switches timeframe to 1D, centers viewport on that exact 1D candle, and locks the manual seed.
+   * and centers the viewport horizontally on that bar. Awaits the HTF vault query cleanly
+   * if 1D is not yet cached (e.g., when drilling down from an intraday chart).
    */
-  public drillDownTo1D(
+  public async drillDownTo1D(
     targetDate: string,
-    extremePrice?: number,
-    seedType: "PICK_LOWEST" | "PICK_HIGHEST" | "NONE" = "NONE"
-  ): DisplayDispatchResult {
-    // 1. Switch timeframe to 1D
-    const res = this.setTimeframe("1D");
+    _extremePrice?: number,
+    _seedType: "PICK_LOWEST" | "PICK_HIGHEST" | "NONE" = "NONE"
+  ): Promise<DisplayDispatchResult> {
+    const laneKey = makeScriptLaneKey(this.state.activeSymbol, "1D");
+    const cachedHtf = this.laneCache.get(laneKey);
+    const res =
+      cachedHtf && cachedHtf.lane === "HTF" && cachedHtf.rawBars.length > 0
+        ? this.setTimeframe("1D")
+        : await this.displayVaultSeries({
+            symbol: this.state.activeSymbol,
+            timeframe: "1D",
+            autoJumpToLatest: false,
+          });
 
     const gridStore = useGridState.getState();
     const candles1D = gridStore.candles;
@@ -703,56 +716,22 @@ class DataDisplayCoordinatorEngine {
     // 2. Find matching 1D candle
     let targetCandle = candles1D[0];
     let minDiff = Infinity;
-    const cleanTarget = targetDate.trim();
+    const cleanTarget = targetDate.trim().slice(0, 10);
 
     for (const c of candles1D) {
-      if (c.timestamp === cleanTarget) {
+      const cDate = c.timestamp.slice(0, 10);
+      if (cDate === cleanTarget) {
         targetCandle = c;
         break;
       }
-      if (c.timestamp.startsWith(cleanTarget) || cleanTarget.startsWith(c.timestamp)) {
-        targetCandle = c;
-        break;
-      }
-      const diff = Math.abs(new Date(c.timestamp).getTime() - new Date(cleanTarget).getTime());
-      if (diff < minDiff) {
+      const diff = Math.abs(new Date(cDate).getTime() - new Date(cleanTarget).getTime());
+      if (Number.isFinite(diff) && diff < minDiff) {
         minDiff = diff;
         targetCandle = c;
       }
     }
 
-    // 3. Set manual seed if requested
-    if (seedType === "PICK_LOWEST") {
-      const finalPrice = extremePrice !== undefined && extremePrice > 0 ? extremePrice : targetCandle.low;
-      gridStore.setLowestSeed({
-        date: targetCandle.timestamp,
-        gridCol: targetCandle.gridCol,
-        price: finalPrice,
-        exactTimeframe: "1D",
-      });
-      gridStore.setActiveSeedTool("NONE");
-      gridStore.setVaultSyncBadge({
-        visible: true,
-        text: `🌱 1D Lowest Seed Locked: ${targetCandle.timestamp} @ ₹${finalPrice.toFixed(2)} (Col ${targetCandle.gridCol})`,
-        timestamp: Date.now(),
-      });
-    } else if (seedType === "PICK_HIGHEST") {
-      const finalPrice = extremePrice !== undefined && extremePrice > 0 ? extremePrice : targetCandle.high;
-      gridStore.setHighestSeed({
-        date: targetCandle.timestamp,
-        gridCol: targetCandle.gridCol,
-        price: finalPrice,
-        exactTimeframe: "1D",
-      });
-      gridStore.setActiveSeedTool("NONE");
-      gridStore.setVaultSyncBadge({
-        visible: true,
-        text: `🍁 1D Highest Seed Locked: ${targetCandle.timestamp} @ ₹${finalPrice.toFixed(2)} (Col ${targetCandle.gridCol})`,
-        timestamp: Date.now(),
-      });
-    }
-
-    // 4. Center viewport horizontally on the drilled-down 1D candle
+    // 3. Center viewport horizontally on the drilled-down 1D candle
     const screenW = typeof window !== "undefined" ? window.innerWidth : 1440;
     const targetWorldX = targetCandle.gridCol * gridStore.baseUnit;
     const leftMargin = gridStore.showLeftAxis ? 84 : 0;
@@ -832,12 +811,21 @@ class DataDisplayCoordinatorEngine {
     if (!this.state.isVaultActive && this.state.metadata?.source !== "vault") return;
 
     const symbol = this.state.activeSymbol;
+    const expectedTf = this.state.activeTimeframe;
+    const expectedSeq = this.requestSeq;
     const currentCount = this.state.rawBars.length;
     const currentLatestTs = this.state.metadata?.endDate;
 
     try {
       this.isSyncing = true;
-      const checkRes = await checkVaultUpdate(symbol, currentCount, currentLatestTs, this.state.activeTimeframe);
+      const checkRes = await checkVaultUpdate(symbol, currentCount, currentLatestTs, expectedTf);
+      if (
+        expectedSeq !== this.requestSeq ||
+        this.state.activeSymbol !== symbol ||
+        this.state.activeTimeframe !== expectedTf
+      ) {
+        return;
+      }
       if (checkRes.hasUpdate) {
         console.info(`[AutoSync] New vault data detected for ${symbol}: +${checkRes.newBarsCount} new bars (latest: ${checkRes.latestTimestamp}).`);
         await this.applyLiveVaultUpdate(checkRes);

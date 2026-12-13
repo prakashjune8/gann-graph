@@ -92,7 +92,66 @@ EMAIL_ATTACHMENT_LIMIT_BYTES = 25 * 1024 * 1024  # 25 Megabytes standard limit
 
 # Strict Per-Script Timeframe Lane Separation
 HTF_TIMEFRAMES = ("1M", "1W", "1D")
-INTRADAY_TIMEFRAMES = ("15m", "5m", "1m", "60m")
+INTRADAY_TIMEFRAMES = ("60m", "30m", "15m", "10m", "8m", "6m", "5m", "4m", "2m", "1m")
+
+_TF_HOUR_RE = re.compile(r"^(\d+)\s*(?:h|hr|hrs|hour|hours)$", re.IGNORECASE)
+_TF_MIN_RE = re.compile(r"^(\d+)\s*(?:m|min|mins|minute|minutes)$", re.IGNORECASE)
+
+
+def parse_timeframe_spec(timeframe: str) -> Tuple[str, str, int]:
+    """
+    Canonicalizes any timeframe string while strictly preserving '1m' (1-minute) vs '1M' (1-Month).
+    Returns (canonical_tf, lane, minutes).
+    All < 1440m intervals (1m, 2m, 4m, 5m, 6m, 8m, 10m, 15m, 60m/1H, custom Nm) route strictly to INTRADAY.
+    """
+    raw = (timeframe or "1D").strip()
+    if raw == "1M" or re.match(r"^(?:1\s*(?:mo|mon|month|months)|monthly)$", raw, re.IGNORECASE):
+        return ("1M", "HTF", 43200)
+    if re.match(r"^(?:1\s*(?:w|wk|week|weeks)|weekly)$", raw, re.IGNORECASE):
+        return ("1W", "HTF", 10080)
+    if re.match(r"^(?:1\s*(?:d|day|days)|daily)$", raw, re.IGNORECASE):
+        return ("1D", "HTF", 1440)
+    hm = _TF_HOUR_RE.match(raw)
+    if hm:
+        mins = int(hm.group(1)) * 60
+        if 1 <= mins < 1440:
+            return (f"{mins}m", "INTRADAY", mins)
+    mm = _TF_MIN_RE.match(raw)
+    if mm:
+        mins = int(mm.group(1))
+        if 1 <= mins < 1440:
+            return (f"{mins}m", "INTRADAY", mins)
+    return ("1D", "HTF", 1440)
+
+
+def _resolve_lane_table(conn: Any, is_intraday: bool) -> str:
+    tables = [t[0].lower() for t in conn.execute("SHOW TABLES").fetchall()]
+    dedicated = "market_data_intraday" if is_intraday else "market_data_htf"
+    return dedicated if dedicated in tables else "market_data"
+
+
+def _select_source_timeframe(req_tf: str, lane: str, req_minutes: int, stored_tfs: set) -> Optional[str]:
+    """Selects the best stored timeframe strictly inside the requested lane (never cross-lane)."""
+    if lane == "HTF":
+        htf_candidates = {"1M": ["1M", "1D"], "1W": ["1W", "1D"], "1D": ["1D"]}.get(req_tf, ["1D"])
+        for cand in htf_candidates:
+            for st in stored_tfs:
+                if parse_timeframe_spec(st)[0] == cand:
+                    return st
+        return None
+
+    # INTRADAY: pick the coarsest stored intraday TF whose minute duration divides req_minutes (descending to 1m)
+    scored: List[Tuple[int, str]] = []
+    for st in stored_tfs:
+        _, st_lane, st_mins = parse_timeframe_spec(st)
+        if st_lane != "INTRADAY":
+            continue
+        if st_mins == req_minutes or (st_mins < req_minutes and req_minutes % st_mins == 0):
+            scored.append((st_mins, st))
+    if not scored:
+        return None
+    scored.sort(key=lambda x: x[0], reverse=True)
+    return scored[0][1]
 
 _BULLION_FORBIDDEN_RE = re.compile(
     r"(GOLD|GOLDM|GOLDGUINEA|GOLDPETAL|GOLDTEN|SILVER|SILVERM|SILVERMIC|"
@@ -126,9 +185,9 @@ _PERMITTED_INDIAN_PATTERNS = [
 
 
 def get_timeframe_lane(timeframe: str) -> str:
-    """Classifies a timeframe into its isolated lane: 'HTF' (1M/1W/1D) or 'INTRADAY' (1m/5m/15m)."""
-    tf = (timeframe or "1D").strip()
-    return "INTRADAY" if tf in INTRADAY_TIMEFRAMES else "HTF"
+    """Classifies a timeframe into its isolated lane: 'HTF' (1M/1W/1D) or 'INTRADAY' (<1440m)."""
+    _, lane, _ = parse_timeframe_spec(timeframe)
+    return lane
 
 
 def is_bullion_or_excluded(symbol: str, segment: Optional[str] = None, asset_class: Optional[str] = None) -> bool:
@@ -795,53 +854,31 @@ def query_vault_candles(
             "message": f"Instrument '{symbol}' is outside the permitted Indian market universe (NSE/BSE indices, NIFTY 50 options, MCX energy & base metals).",
         }
 
-    req_tf = (timeframe or "1D").strip()
-    lane = get_timeframe_lane(req_tf)
+    req_tf, lane, req_minutes = parse_timeframe_spec(timeframe or "1D")
     is_intraday_req = lane == "INTRADAY"
-
-    # Strict per-lane source timeframes: HTF (1M/1W/1D) NEVER touches intraday rows;
-    # INTRADAY (15m/5m/1m) NEVER touches daily/HTF rows.
-    allowed_source_tfs: Dict[str, List[str]] = {
-        "1M": ["1M", "1D"],
-        "1W": ["1W", "1D"],
-        "1D": ["1D"],
-        "60m": ["60m", "15m", "5m", "1m"],
-        "15m": ["15m", "5m", "1m"],
-        "5m": ["5m", "1m"],
-        "1m": ["1m"],
-    }
-    candidate_tfs = allowed_source_tfs.get(req_tf, ["1D"])
-    lane_tf_tuple = INTRADAY_TIMEFRAMES if is_intraday_req else HTF_TIMEFRAMES
 
     conn = None
     _DUCKDB_LOCK.acquire()
     try:
         conn = duckdb.connect(str(db_file), read_only=True)
-        tables = [t[0].lower() for t in conn.execute("SHOW TABLES").fetchall()]
-        # Prefer dedicated lane table if provisioned (market_data_htf vs market_data_intraday)
-        dedicated_table = "market_data_intraday" if is_intraday_req else "market_data_htf"
-        target_table = dedicated_table if dedicated_table in tables else "market_data"
+        target_table = _resolve_lane_table(conn, is_intraday_req)
 
         cols = [r[0].lower() for r in conn.execute(f"DESCRIBE {target_table}").fetchall()]
         has_tf_col = "timeframe" in cols
 
         selected_source_tf = None
         if has_tf_col:
-            # Scan ONLY stored timeframes inside the requested lane (HTF vs INTRADAY)
-            placeholders = ", ".join(["?"] * len(lane_tf_tuple))
+            # Scan stored timeframes and strictly isolate HTF vs INTRADAY lane
             stored_tfs_rows = conn.execute(
-                f"SELECT DISTINCT COALESCE(timeframe, '1D') FROM {target_table} "
-                f"WHERE symbol = ? AND COALESCE(timeframe, '1D') IN ({placeholders})",
-                [symbol, *lane_tf_tuple],
+                f"SELECT DISTINCT COALESCE(timeframe, '1D') FROM {target_table} WHERE symbol = ?",
+                [symbol],
             ).fetchall()
             stored_tfs = {str(r[0]) for r in stored_tfs_rows if r[0]}
-            for cand in candidate_tfs:
-                if cand in stored_tfs:
-                    selected_source_tf = cand
-                    break
+            selected_source_tf = _select_source_timeframe(req_tf, lane, req_minutes, stored_tfs)
 
             if selected_source_tf is None:
-                avail_str = ", ".join(sorted(stored_tfs)) if stored_tfs else "none"
+                lane_stored = sorted(st for st in stored_tfs if parse_timeframe_spec(st)[1] == lane)
+                avail_str = ", ".join(lane_stored) if lane_stored else "none"
                 return {
                     "success": True,
                     "symbol": symbol,
@@ -875,13 +912,14 @@ def query_vault_candles(
             query.append("AND timestamp <= ?")
             params.append(end_date)
 
-        query.append("ORDER BY timestamp ASC")
-
         if limit and limit > 0:
-            query.append("LIMIT ?")
+            # Fetch the LATEST N bars (DESC LIMIT) then re-sort ascending for chart rendering
+            inner_sql = " ".join(query) + " ORDER BY timestamp DESC LIMIT ?"
+            sql = f"SELECT * FROM ({inner_sql}) sub ORDER BY timestamp ASC"
             params.append(limit)
-
-        sql = " ".join(query)
+        else:
+            query.append("ORDER BY timestamp ASC")
+            sql = " ".join(query)
         rows = conn.execute(sql, params).fetchall()
 
         if len(rows) == 0:
@@ -1056,8 +1094,8 @@ def list_vault_series(vault_root: Path = DEFAULT_VAULT_ROOT) -> Dict[str, Any]:
             latest_str = latest.strftime("%Y-%m-%d") if hasattr(latest, "strftime") else str(latest)[:10]
             extra_meta = meta_map.get(token_int, {})
             tf_list = list(tfs) if isinstance(tfs, (list, tuple)) else ["1D"]
-            htf_tfs = [tf for tf in tf_list if tf in HTF_TIMEFRAMES]
-            intraday_tfs = [tf for tf in tf_list if tf in INTRADAY_TIMEFRAMES]
+            htf_tfs = [tf for tf in tf_list if get_timeframe_lane(str(tf)) == "HTF"]
+            intraday_tfs = [tf for tf in tf_list if get_timeframe_lane(str(tf)) == "INTRADAY"]
 
             series_list.append({
                 "seriesId": f"{exch}:{sym}",
@@ -1249,15 +1287,14 @@ def get_series_version(
     Returns the latest row count and timestamp for a specific symbol & timeframe in read-only mode.
     Enforces strict bullion exclusion and DuckDB RLock synchronization.
     """
-    sym_upper = (symbol or "").upper()
-    if any(tok in sym_upper for tok in ("GOLD", "SILVER", "BULLION", "XAU", "XAG")):
+    if not is_permitted_indian_instrument(symbol):
         return {
             "success": False,
             "symbol": symbol,
             "timeframe": timeframe,
             "rowCount": 0,
             "latestTimestamp": None,
-            "message": f"Instrument '{symbol}' is excluded under strict bullion exclusion policy."
+            "message": f"Instrument '{symbol}' is excluded under strict Indian market & bullion exclusion policy."
         }
 
     db_file = resolve_vault_db_path(vault_root)
@@ -1271,33 +1308,24 @@ def get_series_version(
             "message": "Vault database offline."
         }
 
-    req_tf = (timeframe or "1D").strip()
-    is_intraday = req_tf in ("60m", "15m", "5m", "1m")
-    allowed_source_tfs: Dict[str, List[str]] = {
-        "1M": ["1M", "1D"],
-        "1W": ["1W", "1D"],
-        "1D": ["1D"],
-        "60m": ["60m", "15m", "5m", "1m"],
-        "15m": ["15m", "5m", "1m"],
-        "5m": ["5m", "1m"],
-        "1m": ["1m"],
-    }
-    candidate_tfs = allowed_source_tfs.get(req_tf, ["1D"])
+    req_tf, lane, req_minutes = parse_timeframe_spec(timeframe or "1D")
+    is_intraday = lane == "INTRADAY"
 
     conn = None
     _DUCKDB_LOCK.acquire()
     try:
         conn = duckdb.connect(str(db_file), read_only=True)
-        cols = [r[0].lower() for r in conn.execute("DESCRIBE market_data").fetchall()]
+        target_table = _resolve_lane_table(conn, is_intraday)
+        cols = [r[0].lower() for r in conn.execute(f"DESCRIBE {target_table}").fetchall()]
         has_tf_col = "timeframe" in cols
 
         if has_tf_col:
             stored_rows = conn.execute(
-                "SELECT DISTINCT COALESCE(timeframe, '1D') FROM market_data WHERE symbol = ?",
+                f"SELECT DISTINCT COALESCE(timeframe, '1D') FROM {target_table} WHERE symbol = ?",
                 [symbol]
             ).fetchall()
             stored_tfs = {str(r[0]) for r in stored_rows if r[0]}
-            sel_tf = next((c for c in candidate_tfs if c in stored_tfs), None)
+            sel_tf = _select_source_timeframe(req_tf, lane, req_minutes, stored_tfs)
             if sel_tf is None:
                 return {
                     "success": True,
@@ -1308,12 +1336,17 @@ def get_series_version(
                     "earliestTimestamp": None,
                 }
             row = conn.execute(
-                "SELECT count(*), max(timestamp), min(timestamp) FROM market_data WHERE symbol = ? AND COALESCE(timeframe, '1D') = ?",
+                f"SELECT count(*), max(timestamp), min(timestamp) FROM {target_table} WHERE symbol = ? AND COALESCE(timeframe, '1D') = ?",
                 [symbol, sel_tf]
             ).fetchone()
         else:
+            lane_clause = (
+                "AND (EXTRACT(HOUR FROM timestamp) != 0 OR EXTRACT(MINUTE FROM timestamp) != 0)"
+                if is_intraday
+                else "AND EXTRACT(HOUR FROM timestamp) = 0 AND EXTRACT(MINUTE FROM timestamp) = 0"
+            )
             row = conn.execute(
-                "SELECT count(*), max(timestamp), min(timestamp) FROM market_data WHERE symbol = ?",
+                f"SELECT count(*), max(timestamp), min(timestamp) FROM {target_table} WHERE symbol = ? {lane_clause}",
                 [symbol]
             ).fetchone()
 

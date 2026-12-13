@@ -13,6 +13,21 @@ import { CandleData, SwingPoint } from "../../types/gann";
 import { RawMarketBar, DisplayTimeframe } from "./DisplayTypes";
 import { identifyCandlestickPatterns } from "../../utils/candlestickPatterns";
 import { detectGannSwings } from "../autoscale-v2/SwingDetector";
+import { getTimeframeMinutes } from "../../utils/indianInstrumentFilter";
+
+const IST_OFFSET_MS = 330 * 60_000;
+
+function formatNumericEpochAsIst(epochMs: number, includeTime: boolean): string {
+  const d = new Date(epochMs + IST_OFFSET_MS);
+  const yyyy = d.getUTCFullYear();
+  const mm = String(d.getUTCMonth() + 1).padStart(2, "0");
+  const dd = String(d.getUTCDate()).padStart(2, "0");
+  if (!includeTime) return `${yyyy}-${mm}-${dd}`;
+  const hh = String(d.getUTCHours()).padStart(2, "0");
+  const mi = String(d.getUTCMinutes()).padStart(2, "0");
+  const ss = String(d.getUTCSeconds()).padStart(2, "0");
+  return `${yyyy}-${mm}-${dd} ${hh}:${mi}:${ss}`;
+}
 
 /**
  * Parses diverse date representations (DD-MM-YYYY, DD/MM/YYYY, YYYY-MM-DD, ISO, epoch ms)
@@ -38,6 +53,10 @@ export function parseDateToEpochMs(dateVal: string | number): number {
     const hours = parseInt(dmyMatch[4], 10);
     const minutes = dmyMatch[5] ? parseInt(dmyMatch[5], 10) : 0;
     const seconds = dmyMatch[6] ? parseInt(dmyMatch[6], 10) : 0;
+    if (hours === 0 && minutes === 0 && seconds === 0) {
+      // Midnight timestamp (e.g. "18-03-2024 00:00:00"): treat as date-only HTF bar (no -5:30 day shift)
+      return Date.UTC(year, month - 1, day, 0, 0, 0);
+    }
     return Date.UTC(year, month - 1, day, hours - 5, minutes - 30, seconds);
   }
 
@@ -54,6 +73,10 @@ export function parseDateToEpochMs(dateVal: string | number): number {
     const hours = parseInt(ymdMatch[4], 10);
     const minutes = ymdMatch[5] ? parseInt(ymdMatch[5], 10) : 0;
     const seconds = ymdMatch[6] ? parseInt(ymdMatch[6], 10) : 0;
+    if (hours === 0 && minutes === 0 && seconds === 0) {
+      // Midnight timestamp (e.g. "2024-03-18 00:00:00"): treat as date-only HTF bar (no -5:30 day shift)
+      return Date.UTC(year, month - 1, day, 0, 0, 0);
+    }
     return Date.UTC(year, month - 1, day, hours - 5, minutes - 30, seconds);
   }
 
@@ -100,21 +123,14 @@ export function normalizeRawMarketBars(rawBars: RawMarketBar[]): RawMarketBar[] 
     });
   }
 
-  // Sort strictly ascending by epoch timestamp
-  parsedBars.sort((a, b) => a.epochMs - b.epochMs);
-
-  // Deduplicate overlapping timestamps
-  const deduplicated: RawMarketBar[] = [];
-  const seenEpochs = new Set<number>();
-
+  // Deduplicate overlapping timestamps with last-write-wins (preserves latest live candle update)
+  const dedupMap = new Map<number, RawMarketBar & { epochMs: number }>();
   for (const bar of parsedBars) {
-    if (!seenEpochs.has(bar.epochMs)) {
-      seenEpochs.add(bar.epochMs);
-      deduplicated.push(bar);
-    }
+    dedupMap.set(bar.epochMs, bar);
   }
 
-  return deduplicated;
+  // Sort strictly ascending by epoch timestamp
+  return Array.from(dedupMap.values()).sort((a, b) => a.epochMs - b.epochMs);
 }
 
 /**
@@ -142,17 +158,17 @@ export function formatBarsForDisplay(
   };
   const anchorMondayMs = hasValidAnchor ? getIsoMondayMs(anchorTime) : 0;
 
-  // Natural calendar interval in milliseconds (used for 1D and intraday timeframes)
-  let intervalMs = 86400000; // 1 Day
-  if (timeframe === "60m") intervalMs = 3600000;
-  else if (timeframe === "15m") intervalMs = 900000;
-  else if (timeframe === "5m") intervalMs = 300000;
-  else if (timeframe === "1m") intervalMs = 60000;
+  const tfMinutes = getTimeframeMinutes(timeframe) ?? 1440;
+  const isIntraday = tfMinutes < 1440;
+  const intervalMs = 86400000; // 1 Day natural calendar interval for 1D HTF
 
   const rawCandles: CandleData[] = normalized.map((bar, idx) => {
     let gridCol = idx * columnSpacing;
 
-    if (hasValidAnchor && anchorDate) {
+    if (isIntraday) {
+      // Intraday session-compressed columns (eliminates 1,065-col overnight / 3,945-col weekend empty voids)
+      gridCol = idx;
+    } else if (hasValidAnchor && anchorDate) {
       const barTime = parseDateToEpochMs(bar.timestamp);
       if (barTime > 0) {
         if (timeframe === "1M") {
@@ -173,7 +189,10 @@ export function formatBarsForDisplay(
       }
     }
 
-    const timeStr = typeof bar.timestamp === "string" ? bar.timestamp : new Date(bar.timestamp).toISOString().slice(0, 10);
+    const timeStr =
+      typeof bar.timestamp === "string"
+        ? bar.timestamp
+        : formatNumericEpochAsIst(bar.timestamp, isIntraday);
 
     return {
       id: `disp-c-${idx}`,

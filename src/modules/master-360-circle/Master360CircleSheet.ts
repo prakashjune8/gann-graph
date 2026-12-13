@@ -1,4 +1,5 @@
 import { CandleData, ManualSeedPoint, Point2D } from "../../types/gann";
+import { resolveAngleDisplayCol } from "../custom-angles";
 
 /**
  * INTEGRATED MASTER SHEET: Master Chart 360 Circle (W.D. Gann Master 360° Square of 12 Chart)
@@ -107,20 +108,27 @@ function resolveMaster360Anchor(params: {
   lowestSeed: ManualSeedPoint | null;
   highestSeed: ManualSeedPoint | null;
   candles: CandleData[];
+  timePerUnit?: string;
 }): { anchorCol: number; anchorPrice: number; anchorLabel: string } | null {
-  const { lowestSeed, highestSeed, candles } = params;
+  const { lowestSeed, highestSeed, candles, timePerUnit = "1D" } = params;
 
   if (lowestSeed) {
+    const col = lowestSeed.date
+      ? resolveAngleDisplayCol(lowestSeed.date, lowestSeed.gridCol, candles, timePerUnit)
+      : Math.max(0, lowestSeed.gridCol);
     return {
-      anchorCol: Math.max(0, lowestSeed.gridCol),
+      anchorCol: Math.max(0, col),
       anchorPrice: Math.max(0, lowestSeed.price),
       anchorLabel: `Low Seed (${lowestSeed.date})`,
     };
   }
 
   if (highestSeed) {
+    const col = highestSeed.date
+      ? resolveAngleDisplayCol(highestSeed.date, highestSeed.gridCol, candles, timePerUnit)
+      : Math.max(0, highestSeed.gridCol);
     return {
-      anchorCol: Math.max(0, highestSeed.gridCol),
+      anchorCol: Math.max(0, col),
       anchorPrice: Math.max(0, highestSeed.price),
       anchorLabel: `High Seed (${highestSeed.date})`,
     };
@@ -154,6 +162,7 @@ export function renderMaster360CircleSheet(params: {
   lowestSeed: ManualSeedPoint | null;
   highestSeed: ManualSeedPoint | null;
   candles: CandleData[];
+  timePerUnit?: string;
   baseUnit: number;
   pricePerUnit: number;
   q1ClipLeft: number;
@@ -169,6 +178,7 @@ export function renderMaster360CircleSheet(params: {
     lowestSeed,
     highestSeed,
     candles,
+    timePerUnit = "1D",
     baseUnit,
     pricePerUnit,
     q1ClipLeft,
@@ -181,7 +191,7 @@ export function renderMaster360CircleSheet(params: {
 
   if (!config.enabled || q1ClipWidth <= 0 || q1ClipHeight <= 0) return;
 
-  const anchor = resolveMaster360Anchor({ lowestSeed, highestSeed, candles });
+  const anchor = resolveMaster360Anchor({ lowestSeed, highestSeed, candles, timePerUnit });
   if (!anchor) return;
 
   const safePpu = Number.isFinite(pricePerUnit) && pricePerUnit > 0 ? pricePerUnit : 25.0;

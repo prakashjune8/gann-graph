@@ -1,5 +1,5 @@
 import { CandleData, ManualSeedPoint, Point2D } from "../../types/gann";
-import { parseRatioSpec, getAngleColor } from "../custom-angles";
+import { parseRatioSpec, getAngleColor, resolveAngleDisplayCol } from "../custom-angles";
 import { resolveDateForGridCol, formatCompactDayMonth } from "../time-cycles";
 
 export type OverlaySheetMode = "GENERAL" | "PERMANENT" | "CUSTOM";
@@ -247,12 +247,18 @@ export function resolveOverlayAnchor(params: {
   lowestSeed: ManualSeedPoint | null;
   highestSeed: ManualSeedPoint | null;
   candles: CandleData[];
+  timePerUnit?: string;
 }): { anchorCol: number; anchorPrice: number; direction: OverlayDirection; anchorLabel: string } | null {
-  const { config, lowestSeed, highestSeed, candles } = params;
+  const { config, lowestSeed, highestSeed, candles, timePerUnit = "1D" } = params;
+
+  const resolveSeedCol = (seed: ManualSeedPoint): number =>
+    seed.date
+      ? Math.max(0, resolveAngleDisplayCol(seed.date, seed.gridCol, candles, timePerUnit))
+      : Math.max(0, seed.gridCol);
 
   if (config.anchorSource === "LOWEST_SEED" && lowestSeed) {
     return {
-      anchorCol: Math.max(0, lowestSeed.gridCol),
+      anchorCol: resolveSeedCol(lowestSeed),
       anchorPrice: Math.max(0, lowestSeed.price),
       direction: config.direction,
       anchorLabel: `Low Seed (${lowestSeed.date})`,
@@ -261,7 +267,7 @@ export function resolveOverlayAnchor(params: {
 
   if (config.anchorSource === "HIGHEST_SEED" && highestSeed) {
     return {
-      anchorCol: Math.max(0, highestSeed.gridCol),
+      anchorCol: resolveSeedCol(highestSeed),
       anchorPrice: Math.max(0, highestSeed.price),
       direction: config.direction,
       anchorLabel: `High Seed (${highestSeed.date})`,
@@ -271,7 +277,7 @@ export function resolveOverlayAnchor(params: {
   // AUTO_SEED: prefer user's manual Lowest Seed, then Highest Seed, then read-only visible low fallback
   if (lowestSeed) {
     return {
-      anchorCol: Math.max(0, lowestSeed.gridCol),
+      anchorCol: resolveSeedCol(lowestSeed),
       anchorPrice: Math.max(0, lowestSeed.price),
       direction: config.direction,
       anchorLabel: `Low Seed (${lowestSeed.date})`,
@@ -280,7 +286,7 @@ export function resolveOverlayAnchor(params: {
 
   if (highestSeed) {
     return {
-      anchorCol: Math.max(0, highestSeed.gridCol),
+      anchorCol: resolveSeedCol(highestSeed),
       anchorPrice: Math.max(0, highestSeed.price),
       direction: config.direction,
       anchorLabel: `High Seed (${highestSeed.date})`,
@@ -400,6 +406,7 @@ export function computeOverlayScreenBounds(params: {
   lowestSeed: ManualSeedPoint | null;
   highestSeed: ManualSeedPoint | null;
   candles: CandleData[];
+  timePerUnit?: string;
   baseUnit: number;
   pricePerUnit: number;
   worldToScreen: (wx: number, wy: number) => Point2D;
@@ -410,6 +417,7 @@ export function computeOverlayScreenBounds(params: {
     lowestSeed,
     highestSeed,
     candles,
+    timePerUnit = "1D",
     baseUnit,
     pricePerUnit,
     worldToScreen,
@@ -417,7 +425,7 @@ export function computeOverlayScreenBounds(params: {
   } = params;
 
   if (!config.enabled) return null;
-  const anchor = resolveOverlayAnchor({ config, lowestSeed, highestSeed, candles });
+  const anchor = resolveOverlayAnchor({ config, lowestSeed, highestSeed, candles, timePerUnit });
   if (!anchor) return null;
 
   const safePpu = Number.isFinite(pricePerUnit) && pricePerUnit > 0 ? pricePerUnit : 25.0;
@@ -534,7 +542,7 @@ export function renderTransparentOverlaySheet(params: {
 
   if (!config.enabled || q1ClipWidth <= 0 || q1ClipHeight <= 0) return;
 
-  const anchor = resolveOverlayAnchor({ config, lowestSeed, highestSeed, candles });
+  const anchor = resolveOverlayAnchor({ config, lowestSeed, highestSeed, candles, timePerUnit });
   if (!anchor) return;
 
   const safePpu = Number.isFinite(pricePerUnit) && pricePerUnit > 0 ? pricePerUnit : 25.0;

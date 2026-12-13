@@ -201,8 +201,11 @@ export function resolveAngleDisplayCol(
         resolved = Math.max(0, candles[bestIdx].gridCol);
       }
     } else if (candles.length > 0 && Number.isFinite(msArr[0]) && targetMs < msArr[0]) {
-      // Anchor predates first visible bar in this timeframe; preserve safeFallback only if non-intraday
-      resolved = Math.max(0, candles[0].gridCol);
+      // Only clamp to first bar when viewing HTF date-only anchors; avoid teleporting off-range intraday angles
+      const isHtfView = isMonthly || isDaily || tf === "1W" || tf === "1 Week";
+      if (isHtfView && !hasTime) {
+        resolved = Math.max(0, candles[0].gridCol);
+      }
     }
   }
 

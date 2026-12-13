@@ -517,7 +517,7 @@ export const useGridState = create<GridState>((set, get) => ({
 
   basePrice: 0,
   pricePerUnit: 25.0,
-  timePerUnit: "1 Day",
+  timePerUnit: "1D",
 
   candles: [],
   swingPoints: [],

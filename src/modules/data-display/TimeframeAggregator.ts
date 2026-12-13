@@ -11,9 +11,26 @@
 
 import { RawMarketBar, DisplayTimeframe } from "./DisplayTypes";
 import { parseDateToEpochMs } from "./DisplaySeriesFormatter";
+import { getTimeframeMinutes, normalizeTimeframe } from "../../utils/indianInstrumentFilter";
+
+const IST_OFFSET_MS = 330 * 60_000;
 
 /**
- * Returns an ISO week key string (e.g. "2024-W12") for a given Date.
+ * Formats a UTC epoch timestamp as an IST string ("YYYY-MM-DD HH:MM:00" or "YYYY-MM-DD").
+ */
+function formatIstTimestamp(utcEpochMs: number, includeTime: boolean): string {
+  const d = new Date(utcEpochMs + IST_OFFSET_MS);
+  const yyyy = d.getUTCFullYear();
+  const mm = String(d.getUTCMonth() + 1).padStart(2, "0");
+  const dd = String(d.getUTCDate()).padStart(2, "0");
+  if (!includeTime) return `${yyyy}-${mm}-${dd}`;
+  const hh = String(d.getUTCHours()).padStart(2, "0");
+  const mi = String(d.getUTCMinutes()).padStart(2, "0");
+  return `${yyyy}-${mm}-${dd} ${hh}:${mi}:00`;
+}
+
+/**
+ * Returns an ISO week key string (e.g. "2024-W12") for a given UTC-projected Date.
  */
 function getIsoWeekKey(d: Date): string {
   const date = new Date(Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate()));
@@ -24,49 +41,43 @@ function getIsoWeekKey(d: Date): string {
   return `${date.getUTCFullYear()}-W${String(weekNo).padStart(2, "0")}`;
 }
 
-const TIMEFRAME_MINUTES: Record<DisplayTimeframe, number> = {
-  "1m": 1,
-  "5m": 5,
-  "15m": 15,
-  "60m": 60,
-  "1D": 1440,
-  "1W": 10080,
-  "1M": 43200,
-};
-
 /**
  * Detects the native granularity (in minutes) of raw bars so coarser data (e.g., 1D)
- * can NEVER leak into finer intraday timeframes (60m, 15m, 5m, 1m).
+ * can NEVER leak into finer intraday timeframes (60m, 15m, 10m, 8m, 6m, 5m, 4m, 2m, 1m, custom).
+ * Handles both ascending and reverse-chronological inputs deterministically.
  */
 export function detectSourceGranularityMinutes(bars: RawMarketBar[]): number {
   if (!bars || bars.length === 0) return 1440;
 
   let hasIntradayClock = false;
   const sampleLimit = Math.min(bars.length, 250);
-  const diffs: number[] = [];
-  let prevMs = 0;
+  const sampleMs: number[] = [];
 
   for (let i = 0; i < sampleLimit; i++) {
     const ts = bars[i].timestamp;
-    if (typeof ts === "string" && /\d{2}:\d{2}/.test(ts) && !/00:00(:00)?$/.test(ts.trim())) {
+    if (typeof ts === "string" && /\d{1,2}:\d{2}/.test(ts) && !/00:00(:00)?$/.test(ts.trim())) {
       hasIntradayClock = true;
     }
     const ms = parseDateToEpochMs(ts);
     if (ms > 0) {
-      const d = new Date(ms);
-      if (d.getUTCHours() !== 0 || d.getUTCMinutes() !== 0) {
+      if (ms % 86400000 !== 0) {
         hasIntradayClock = true;
       }
-      if (prevMs > 0 && ms > prevMs) {
-        const diffMin = Math.round((ms - prevMs) / 60000);
-        if (diffMin > 0) diffs.push(diffMin);
-      }
-      prevMs = ms;
+      sampleMs.push(ms);
     }
   }
 
   if (!hasIntradayClock) {
     return 1440; // Strictly date-only / midnight daily (or higher) bars
+  }
+
+  if (sampleMs.length < 2) return 1440;
+  sampleMs.sort((a, b) => a - b);
+
+  const diffs: number[] = [];
+  for (let i = 1; i < sampleMs.length; i++) {
+    const diffMin = Math.round(Math.abs(sampleMs[i] - sampleMs[i - 1]) / 60000);
+    if (diffMin > 0) diffs.push(diffMin);
   }
 
   if (diffs.length === 0) return 1440;
@@ -78,7 +89,9 @@ export function detectSourceGranularityMinutes(bars: RawMarketBar[]): number {
 
 /**
  * Aggregates a series of daily or intraday raw bars into higher timeframe bars.
- * Strictly blocks downward leakage (e.g., 1D bars requesting 15m returns []).
+ * - Strictly blocks downward leakage (e.g., 1D bars requesting 15m returns []).
+ * - Aligns intraday buckets to NSE/BSE 09:15 IST (or MCX 09:00 IST) session open.
+ * - Sorts ascending before grouping so Open/Close are always chronological.
  */
 export function aggregateMarketBars(
   bars: RawMarketBar[],
@@ -86,56 +99,88 @@ export function aggregateMarketBars(
 ): RawMarketBar[] {
   if (!bars || bars.length === 0) return [];
 
-  const targetMinutes = TIMEFRAME_MINUTES[targetTimeframe] ?? 1440;
+  const canonicalTf = (normalizeTimeframe(targetTimeframe) || targetTimeframe) as DisplayTimeframe;
+  const targetMinutes = getTimeframeMinutes(canonicalTf) ?? 1440;
+  const sourceMinutes = detectSourceGranularityMinutes(bars);
+
   if (targetMinutes < 1440) {
-    const sourceMinutes = detectSourceGranularityMinutes(bars);
     // Reject coarser bars leaking into a finer intraday timeframe
     if (sourceMinutes > targetMinutes) {
       return [];
     }
   }
 
-  if (targetTimeframe === "1D") return bars;
+  // Only short-circuit 1D when source is already daily-or-coarser; aggregate intraday bars into 1D by IST day
+  if (canonicalTf === "1D" && sourceMinutes >= 1440) {
+    return bars;
+  }
 
-  const groups = new Map<string, RawMarketBar[]>();
-
+  // Sort chronologically ascending before grouping so first/last open/close are exact
+  const withEpoch: { bar: RawMarketBar; epochMs: number }[] = [];
   for (let i = 0; i < bars.length; i++) {
     const bar = bars[i];
     const epochMs = parseDateToEpochMs(bar.timestamp);
-    if (epochMs <= 0) continue;
+    if (epochMs > 0) {
+      withEpoch.push({ bar, epochMs });
+    }
+  }
+  if (withEpoch.length === 0) return [];
+  withEpoch.sort((a, b) => a.epochMs - b.epochMs);
 
-    const d = new Date(epochMs);
+  const isIntradayTarget = targetMinutes < 1440;
+  const groups = new Map<string, { bucketUtcMs: number; bars: RawMarketBar[] }>();
+
+  for (let i = 0; i < withEpoch.length; i++) {
+    const { bar, epochMs } = withEpoch[i];
+    // Shift to IST wall-clock Date (safe for date-only UTC midnight too: 00:00 UTC + 5:30 = 05:30 same day)
+    const istDate = new Date(epochMs + IST_OFFSET_MS);
     let groupKey = "";
+    let bucketUtcMs = epochMs;
 
-    if (targetTimeframe === "1W") {
-      groupKey = getIsoWeekKey(d);
-    } else if (targetTimeframe === "1M") {
-      groupKey = `${d.getUTCFullYear()}-${String(d.getUTCMonth() + 1).padStart(2, "0")}`;
-    } else if (targetTimeframe === "60m") {
-      const bucketMs = Math.floor(epochMs / 3600000) * 3600000;
-      groupKey = String(bucketMs);
-    } else if (targetTimeframe === "15m") {
-      const bucketMs = Math.floor(epochMs / 900000) * 900000;
-      groupKey = String(bucketMs);
-    } else if (targetTimeframe === "5m") {
-      const bucketMs = Math.floor(epochMs / 300000) * 300000;
-      groupKey = String(bucketMs);
-    } else if (targetTimeframe === "1m") {
-      const bucketMs = Math.floor(epochMs / 60000) * 60000;
-      groupKey = String(bucketMs);
+    if (canonicalTf === "1W") {
+      groupKey = getIsoWeekKey(istDate);
+    } else if (canonicalTf === "1M") {
+      groupKey = `${istDate.getUTCFullYear()}-${String(istDate.getUTCMonth() + 1).padStart(2, "0")}`;
+    } else if (canonicalTf === "1D") {
+      groupKey = `${istDate.getUTCFullYear()}-${String(istDate.getUTCMonth() + 1).padStart(2, "0")}-${String(
+        istDate.getUTCDate()
+      ).padStart(2, "0")}`;
+    } else if (isIntradayTarget) {
+      // Align intraday buckets to Indian exchange session open:
+      // MCX opens at 09:00 IST (540m); NSE/BSE opens at 09:15 IST (555m).
+      const isMcx = (bar.exchange || "").toUpperCase().includes("MCX");
+      const sessionOpenMin = isMcx ? 540 : 555;
+      const istDayStartMs = Date.UTC(
+        istDate.getUTCFullYear(),
+        istDate.getUTCMonth(),
+        istDate.getUTCDate(),
+        0,
+        0,
+        0
+      );
+      const minutesFromMidnight = istDate.getUTCHours() * 60 + istDate.getUTCMinutes();
+      const relMin = minutesFromMidnight - sessionOpenMin;
+      const bucketIdx = Math.floor(relMin / targetMinutes);
+      const bucketStartMin = sessionOpenMin + bucketIdx * targetMinutes;
+      const bucketStartIstMs = istDayStartMs + bucketStartMin * 60_000;
+      bucketUtcMs = bucketStartIstMs - IST_OFFSET_MS;
+      groupKey = String(bucketUtcMs);
     } else {
       groupKey = String(epochMs);
     }
 
-    if (!groups.has(groupKey)) {
-      groups.set(groupKey, []);
+    let bucket = groups.get(groupKey);
+    if (!bucket) {
+      bucket = { bucketUtcMs, bars: [] };
+      groups.set(groupKey, bucket);
     }
-    groups.get(groupKey)!.push(bar);
+    bucket.bars.push(bar);
   }
 
   const aggregatedBars: RawMarketBar[] = [];
 
-  for (const [, groupBars] of groups.entries()) {
+  for (const [, bucket] of groups.entries()) {
+    const groupBars = bucket.bars;
     if (groupBars.length === 0) continue;
 
     const first = groupBars[0];
@@ -175,13 +220,20 @@ export function aggregateMarketBars(
 
     const lowestDateStr = typeof lowestBar.timestamp === "string"
       ? lowestBar.timestamp
-      : new Date(lowestBar.timestamp).toISOString().slice(0, 10);
+      : formatIstTimestamp(lowestBar.timestamp, isIntradayTarget);
     const highestDateStr = typeof highestBar.timestamp === "string"
       ? highestBar.timestamp
-      : new Date(highestBar.timestamp).toISOString().slice(0, 10);
+      : formatIstTimestamp(highestBar.timestamp, isIntradayTarget);
+
+    // Intraday bars receive canonical bucket-open IST timestamps; 1D aggregated from intraday receives YYYY-MM-DD
+    const barTimestamp = isIntradayTarget
+      ? formatIstTimestamp(bucket.bucketUtcMs, true)
+      : canonicalTf === "1D"
+      ? formatIstTimestamp(bucket.bucketUtcMs, false)
+      : last.timestamp;
 
     aggregatedBars.push({
-      timestamp: last.timestamp,
+      timestamp: barTimestamp,
       open: firstValidOpen,
       high: Number.isFinite(high) ? high : firstValidOpen,
       low: Number.isFinite(low) ? low : firstValidOpen,

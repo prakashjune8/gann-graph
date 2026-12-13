@@ -16,14 +16,77 @@
 export type TimeframeLane = "HTF" | "INTRADAY";
 
 export const HTF_TIMEFRAMES = new Set<string>(["1M", "1W", "1D"]);
-export const INTRADAY_TIMEFRAMES = new Set<string>(["15m", "5m", "1m", "60m"]);
+export const INTRADAY_TIMEFRAMES = new Set<string>([
+  "1m", "2m", "4m", "5m", "6m", "8m", "10m", "15m", "30m", "60m", "1H",
+]);
+
+export interface ParsedTimeframeSpec {
+  canonical: string;
+  lane: TimeframeLane;
+  minutes: number;
+  valid: boolean;
+}
+
+/**
+ * Canonical timeframe parser preserving strict case sensitivity between "1m" (1-minute)
+ * and "1M" (1-Month). Classifies all < 1440m intervals (1m, 2m, 4m, 5m, 6m, 8m, 10m, 15m,
+ * 60m/1H, and custom Nm/NH) strictly into INTRADAY, and 1D/1W/1M strictly into HTF.
+ */
+export function parseTimeframeSpec(timeframe: string): ParsedTimeframeSpec {
+  const raw = (timeframe || "1D").trim();
+  if (!raw) return { canonical: "1D", lane: "HTF", minutes: 1440, valid: true };
+
+  // Strict Monthly (uppercase "1M" / "1 Month" / "Monthly") — NEVER matches lowercase "1m"
+  if (raw === "1M" || /^1\s*(mo|mon|month|months)$/i.test(raw) || /^monthly$/i.test(raw)) {
+    return { canonical: "1M", lane: "HTF", minutes: 43200, valid: true };
+  }
+  // Weekly
+  if (/^1\s*(w|wk|week|weeks)$/i.test(raw) || /^weekly$/i.test(raw)) {
+    return { canonical: "1W", lane: "HTF", minutes: 10080, valid: true };
+  }
+  // Daily
+  if (/^1\s*(d|day|days)$/i.test(raw) || /^daily$/i.test(raw)) {
+    return { canonical: "1D", lane: "HTF", minutes: 1440, valid: true };
+  }
+  // Hourly intraday (e.g. "1H", "1h", "2H", "1 hour") -> canonical minutes (e.g. "60m")
+  const hrMatch = raw.match(/^(\d+)\s*(h|hr|hrs|hour|hours)$/i);
+  if (hrMatch) {
+    const hrs = parseInt(hrMatch[1], 10);
+    const mins = hrs * 60;
+    if (Number.isFinite(mins) && mins >= 1 && mins < 1440) {
+      return { canonical: `${mins}m`, lane: "INTRADAY", minutes: mins, valid: true };
+    }
+  }
+  // Minute intraday (e.g. "1m", "2m", "4m", "5m", "6m", "8m", "10m", "15m", "60m", "5min")
+  // Note: "1M" was already handled above, so case-insensitive minute matching is safe for >1 or explicit min
+  const minMatch = raw.match(/^(\d+)\s*(m|min|mins|minute|minutes)$/i);
+  if (minMatch) {
+    const mins = parseInt(minMatch[1], 10);
+    if (Number.isFinite(mins) && mins >= 1 && mins < 1440) {
+      return { canonical: `${mins}m`, lane: "INTRADAY", minutes: mins, valid: true };
+    }
+  }
+
+  return { canonical: "1D", lane: "HTF", minutes: 1440, valid: false };
+}
+
+export function normalizeTimeframe(timeframe: string): string {
+  return parseTimeframeSpec(timeframe).canonical;
+}
+
+export function getTimeframeMinutes(timeframe: string): number {
+  return parseTimeframeSpec(timeframe).minutes;
+}
+
+export function isValidTimeframe(timeframe: string): boolean {
+  return parseTimeframeSpec(timeframe).valid;
+}
 
 /**
  * Classifies any timeframe into its strict isolated storage/cache lane.
  */
 export function getTimeframeLane(timeframe: string): TimeframeLane {
-  const tf = (timeframe || "1D").trim();
-  return INTRADAY_TIMEFRAMES.has(tf) ? "INTRADAY" : "HTF";
+  return parseTimeframeSpec(timeframe).lane;
 }
 
 /**
