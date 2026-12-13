@@ -1,4 +1,5 @@
 import React, { useEffect, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import {
   MENU_LABEL_DEFINITIONS,
   MENU_LABEL_GROUP_TITLES,
@@ -89,7 +90,7 @@ export const QuickRenameDialog: React.FC<QuickRenameDialogProps> = ({
     onClose();
   };
 
-  return (
+  return createPortal(
     <div
       onMouseDown={(e) => {
         if (e.target === e.currentTarget) onClose();
@@ -372,7 +373,8 @@ export const QuickRenameDialog: React.FC<QuickRenameDialogProps> = ({
           </>
         )}
       </div>
-    </div>
+    </div>,
+    document.body
   );
 };
 
@@ -438,7 +440,7 @@ export const RenameMenuManagerModal: React.FC<RenameManagerModalProps> = ({
   const allItems = [...MENU_LABEL_DEFINITIONS, ...extraItems];
   const groupItems = allItems.filter((item) => item.group === activeGroup);
 
-  return (
+  return createPortal(
     <>
       <div
         onMouseDown={(e) => {
@@ -744,6 +746,7 @@ export const RenameMenuManagerModal: React.FC<RenameManagerModalProps> = ({
         onClose={() => setQuickTarget(null)}
         onConfirmed={onConfirmed}
       />
-    </>
+    </>,
+    document.body
   );
 };

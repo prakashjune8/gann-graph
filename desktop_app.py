@@ -207,6 +207,8 @@ class VaultJsApi:
     def save_menu_labels(self, labels=None):
         path = self._get_menu_labels_path()
         try:
+            if isinstance(labels, str):
+                labels = json.loads(labels)
             clean = {}
             if isinstance(labels, dict):
                 for k, v in labels.items():
