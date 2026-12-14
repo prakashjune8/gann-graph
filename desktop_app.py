@@ -73,6 +73,7 @@ class VaultJsApi:
         self._window = None
         self._seeds_lock = threading.Lock()
         self._lines_lock = threading.Lock()
+        self._workspaces_lock = threading.Lock()
 
     def set_window(self, window):
         self._window = window
@@ -412,6 +413,102 @@ class VaultJsApi:
                 return {"success": True, "symbols": len(by_sym), "scaleSymbols": len(scale_by_sym), "path": path}
             except Exception as e:
                 print(f"[DESKTOP-APP] Failed to save line drawings to {path}: {e}", flush=True)
+                return {"success": False, "path": path, "message": str(e)}
+
+    def _get_script_workspaces_path(self):
+        vault_root = r"D:\GannMarketVault"
+        if os.path.isdir(vault_root):
+            target_dir = vault_root
+        else:
+            local_app = os.environ.get("LOCALAPPDATA") or os.path.expanduser("~")
+            target_dir = os.path.join(local_app, "GannDraftingDesk")
+            os.makedirs(target_dir, exist_ok=True)
+        return os.path.join(target_dir, "script_workspaces.json")
+
+    def _sanitize_chart_mode_map(self, raw_map):
+        clean_map = {}
+        if not isinstance(raw_map, dict):
+            return clean_map
+        valid_modes = {"CANDLESTICK", "OHLC_BAR", "SWING_STEP", "HYBRID_CANDLE_SWING"}
+        for sym, mode in raw_map.items():
+            if not self._is_allowed_indian_symbol(sym) or not isinstance(mode, str):
+                continue
+            m = mode.strip().upper()
+            if m in valid_modes and m != "CANDLESTICK":
+                clean_map[sym.strip().upper()] = m
+        return clean_map
+
+    def _sanitize_workspaces_map(self, raw_map):
+        clean_map = {}
+        if not isinstance(raw_map, dict):
+            return clean_map
+        valid_modes = {"CANDLESTICK", "OHLC_BAR", "SWING_STEP", "HYBRID_CANDLE_SWING"}
+        for sym, snap in raw_map.items():
+            if not self._is_allowed_indian_symbol(sym) or not isinstance(snap, dict):
+                continue
+            sym_key = sym.strip().upper()
+            entry = dict(snap)
+            entry["symbol"] = sym_key
+            raw_cm = entry.get("chartMode")
+            if isinstance(raw_cm, str) and raw_cm.strip().upper() in valid_modes:
+                entry["chartMode"] = raw_cm.strip().upper()
+            else:
+                entry["chartMode"] = "CANDLESTICK"
+            clean_map[sym_key] = entry
+        return clean_map
+
+    def load_script_workspaces(self):
+        path = self._get_script_workspaces_path()
+        with self._workspaces_lock:
+            try:
+                if not os.path.exists(path):
+                    return {"success": True, "bySymbol": {}, "chartModeBySymbol": {}, "path": path}
+                with open(path, "r", encoding="utf-8") as f:
+                    data = json.load(f)
+                if isinstance(data, dict):
+                    by_sym = self._sanitize_workspaces_map(data.get("bySymbol"))
+                    cm_by_sym = self._sanitize_chart_mode_map(data.get("chartModeBySymbol"))
+                    return {
+                        "success": True,
+                        "bySymbol": by_sym,
+                        "chartModeBySymbol": cm_by_sym,
+                        "path": path,
+                    }
+                return {"success": True, "bySymbol": {}, "chartModeBySymbol": {}, "path": path}
+            except json.JSONDecodeError as e:
+                quarantine = f"{path}.corrupt.{int(time.time())}"
+                try:
+                    os.replace(path, quarantine)
+                    print(f"[DESKTOP-APP] Quarantined corrupt script_workspaces.json -> {quarantine}: {e}", flush=True)
+                except Exception:
+                    pass
+                return {"success": True, "bySymbol": {}, "chartModeBySymbol": {}, "path": path, "recovered": True}
+            except Exception as e:
+                print(f"[DESKTOP-APP] Failed to load script workspaces from {path}: {e}", flush=True)
+                return {"success": False, "bySymbol": {}, "chartModeBySymbol": {}, "path": path, "message": str(e)}
+
+    def save_script_workspaces(self, payload=None):
+        path = self._get_script_workspaces_path()
+        with self._workspaces_lock:
+            try:
+                by_sym = {}
+                cm_by_sym = {}
+                if isinstance(payload, dict):
+                    by_sym = self._sanitize_workspaces_map(payload.get("bySymbol"))
+                    cm_by_sym = self._sanitize_chart_mode_map(payload.get("chartModeBySymbol"))
+                tmp_path = f"{path}.{threading.get_ident()}.tmp"
+                with open(tmp_path, "w", encoding="utf-8") as f:
+                    json.dump(
+                        {"bySymbol": by_sym, "chartModeBySymbol": cm_by_sym},
+                        f,
+                        indent=2,
+                        ensure_ascii=False,
+                        allow_nan=False,
+                    )
+                os.replace(tmp_path, path)
+                return {"success": True, "symbols": len(by_sym), "chartModeSymbols": len(cm_by_sym), "path": path}
+            except Exception as e:
+                print(f"[DESKTOP-APP] Failed to save script workspaces to {path}: {e}", flush=True)
                 return {"success": False, "path": path, "message": str(e)}
 
     def _get_tiered_seeds_path(self):

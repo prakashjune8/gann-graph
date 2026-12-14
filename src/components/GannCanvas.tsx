@@ -613,24 +613,33 @@ export const GannCanvas: React.FC<GannCanvasProps> = ({
     ctx.clearRect(0, 0, width, height);
 
     const scaledBase = baseUnit * zoom;
+    const topRulerHeight = showTopAxis ? 30 : 0;
     const leftRulerWidth = showLeftAxis ? 84 : 0;
     const rightRulerWidth = showRightAxis ? 88 : 0;
     const bottomRulerHeight = showBottomAxis ? 32 : 0;
 
+    const mainTop = Math.round(topRulerHeight);
     const mainLeft = Math.round(leftRulerWidth);
     const mainRight = Math.round(width - rightRulerWidth);
     const mainBottom = Math.round(height - bottomRulerHeight);
+    const q1PlotLeft = Math.max(mainLeft, Math.round(pan.x));
+    const q1PlotRight = mainRight;
+    const q1PlotTop = mainTop;
+    const q1PlotBottom = Math.min(mainBottom, Math.round(pan.y));
+    const q1PlotW = Math.max(0, q1PlotRight - q1PlotLeft);
+    const q1PlotH = Math.max(0, q1PlotBottom - q1PlotTop);
+    const pxPerRupee = scaledBase / safePricePerUnit;
+    const basePriceZero = basePrice || 0;
 
-    // Viewport Frustum Culling & Data Virtualization (Pre-Flight Patch 1)
-    // 1. Calculate physical world coordinates of visible viewport edges
+    // Viewport Frustum Culling & Data Virtualization (Zero-Allocation Bounds)
     const visibleWorldLeft = (0 - pan.x) / zoom;
     const visibleWorldRight = (width - pan.x) / zoom;
     const minVisibleCol = visibleWorldLeft / baseUnit;
     const maxVisibleCol = visibleWorldRight / baseUnit;
 
-    // 2. Binary search to slice only candles falling within the visible bounding box (+ 5-candle buffer)
     const BUFFER_CANDLES = 5;
-    let visibleCandles: CandleData[] = [];
+    let visStartIdx = 0;
+    let visEndIdx = 0;
 
     if (candles.length > 0) {
       let low = 0;
@@ -662,36 +671,34 @@ export const GannCanvas: React.FC<GannCanvasProps> = ({
       }
 
       if (firstIdx <= lastIdx) {
-        const startIdx = Math.max(0, firstIdx - BUFFER_CANDLES);
-        const endIdx = Math.min(candles.length, lastIdx + 1 + BUFFER_CANDLES);
-        visibleCandles = candles.slice(startIdx, endIdx);
-      } else {
-        if (lastIdx < 0) {
-          visibleCandles = candles.slice(0, Math.min(candles.length, BUFFER_CANDLES));
-        } else if (firstIdx >= candles.length) {
-          visibleCandles = candles.slice(Math.max(0, candles.length - BUFFER_CANDLES));
-        } else {
-          visibleCandles = [];
-        }
+        visStartIdx = Math.max(0, firstIdx - BUFFER_CANDLES);
+        visEndIdx = Math.min(candles.length, lastIdx + 1 + BUFFER_CANDLES);
+      } else if (lastIdx < 0) {
+        visStartIdx = 0;
+        visEndIdx = Math.min(candles.length, BUFFER_CANDLES);
+      } else if (firstIdx >= candles.length) {
+        visStartIdx = Math.max(0, candles.length - BUFFER_CANDLES);
+        visEndIdx = candles.length;
       }
-      // Strict Quadrant I Culling: Cull any candle with gridCol < 0 or negative price
-      visibleCandles = visibleCandles.filter((c) => c.gridCol >= 0 && c.low >= 0);
     }
 
     // 1. Volume Histogram Bars
-    if (showVolumeBars && visibleCandles.length > 0) {
+    if (showVolumeBars && visEndIdx > visStartIdx) {
       ctx.save();
       let maxVol = 1;
-      for (let i = 0; i < visibleCandles.length; i++) {
-        if (visibleCandles[i].volume > maxVol) maxVol = visibleCandles[i].volume;
+      for (let i = visStartIdx; i < visEndIdx; i++) {
+        const c = candles[i];
+        if (c.gridCol < 0 || c.low < 0) continue;
+        if (c.volume > maxVol) maxVol = c.volume;
       }
       const volumeChartHeight = 60;
       const volumeBaseY = mainBottom - 2;
 
-      visibleCandles.forEach((c) => {
-        const colWorldX = c.gridCol * baseUnit;
-        const colScreenX = worldToScreen(colWorldX, 0).x;
-        if (colScreenX < mainLeft || colScreenX > mainRight) return;
+      for (let i = visStartIdx; i < visEndIdx; i++) {
+        const c = candles[i];
+        if (c.gridCol < 0 || c.low < 0) continue;
+        const colScreenX = pan.x + c.gridCol * scaledBase;
+        if (colScreenX < mainLeft || colScreenX > mainRight) continue;
 
         const barWidth = Math.max(3, scaledBase * 0.7);
         const barHeight = (c.volume / maxVol) * volumeChartHeight;
@@ -712,7 +719,7 @@ export const GannCanvas: React.FC<GannCanvasProps> = ({
           barWidth,
           barHeight
         );
-      });
+      }
 
       ctx.fillStyle = "rgba(74, 120, 102, 0.70)";
       ctx.font = "9px 'Courier New', monospace";
@@ -720,246 +727,349 @@ export const GannCanvas: React.FC<GannCanvasProps> = ({
       ctx.restore();
     }
 
-    // 2. Gann Right-Angle Swing Steps (Rendered behind candlesticks in HYBRID mode so wicks/bodies are never obscured)
-    // Strictly culled to Quadrant I: gridCol >= 0, price >= 0
-    const validSwings = swingPoints.filter((pt) => pt.gridCol >= 0 && pt.price >= 0);
-    if (
-      (chartMode === "SWING_STEP" || chartMode === "HYBRID_CANDLE_SWING") &&
-      validSwings.length > 0
-    ) {
+    // Strict Quadrant I & Active Ruler Clip for All 4 Chart Display Modes (Swing Steps, Hybrid, Candlesticks, OHLC Bars)
+    if (q1PlotW > 0 && q1PlotH > 0) {
       ctx.save();
-      const isHybrid = chartMode === "HYBRID_CANDLE_SWING";
-      ctx.lineWidth = isHybrid ? 1.6 : 2.5;
-      ctx.strokeStyle = isHybrid ? "rgba(139, 30, 30, 0.45)" : DRAFTING_THEME.swingStepStroke;
-      ctx.setLineDash(isHybrid ? [6, 3] : []);
-      ctx.lineJoin = "miter";
-      ctx.lineCap = "square";
       ctx.beginPath();
+      ctx.rect(q1PlotLeft, q1PlotTop, q1PlotW, q1PlotH);
+      ctx.clip();
 
-      const firstPoint = validSwings[0];
-      let currScreen = worldToScreen(
-        firstPoint.gridCol * baseUnit,
-        priceToWorldY(firstPoint.price)
-      );
-      ctx.moveTo(currScreen.x, currScreen.y);
+      // 2. Gann Right-Angle Swing Steps (Rendered behind candlesticks in HYBRID mode so wicks/bodies are never obscured)
+      // Strictly validated, Quadrant I culled, and horizontally frustum-culled
+      if (
+        (chartMode === "SWING_STEP" || chartMode === "HYBRID_CANDLE_SWING") &&
+        swingPoints.length > 0
+      ) {
+        const validSwings = swingPoints.filter(
+          (pt) =>
+            Number.isFinite(pt.gridCol) &&
+            Number.isFinite(pt.price) &&
+            pt.gridCol >= 0 &&
+            pt.price >= 0
+        );
+        if (validSwings.length > 0) {
+          // Binary search visible swing range, keeping 1 flanking vertex on each side for edge-crossing step segments
+          let sLo = 0;
+          let sHi = validSwings.length - 1;
+          let sFirst = validSwings.length;
+          while (sLo <= sHi) {
+            const mid = (sLo + sHi) >> 1;
+            if (validSwings[mid].gridCol >= minVisibleCol) {
+              sFirst = mid;
+              sHi = mid - 1;
+            } else {
+              sLo = mid + 1;
+            }
+          }
+          sLo = 0;
+          sHi = validSwings.length - 1;
+          let sLast = -1;
+          while (sLo <= sHi) {
+            const mid = (sLo + sHi) >> 1;
+            if (validSwings[mid].gridCol <= maxVisibleCol) {
+              sLast = mid;
+              sLo = mid + 1;
+            } else {
+              sHi = mid - 1;
+            }
+          }
+          const swingStart = Math.max(0, Math.min(sFirst, validSwings.length - 1) - 1);
+          const swingEnd = Math.min(validSwings.length - 1, Math.max(sLast, 0) + 1);
 
-      for (let i = 1; i < validSwings.length; i++) {
-        const prevPoint = validSwings[i - 1];
-        const nextPoint = validSwings[i];
+          if (swingStart <= swingEnd) {
+            ctx.save();
+            const isHybrid = chartMode === "HYBRID_CANDLE_SWING";
+            ctx.lineWidth = isHybrid ? 1.6 : 2.5;
+            ctx.strokeStyle = isHybrid ? "rgba(139, 30, 30, 0.45)" : DRAFTING_THEME.swingStepStroke;
+            ctx.setLineDash(isHybrid ? [6, 3] : []);
+            ctx.lineJoin = "miter";
+            ctx.lineCap = "square";
+            ctx.beginPath();
 
-        const nextWorldX = nextPoint.gridCol * baseUnit;
-        const prevWorldY = priceToWorldY(prevPoint.price);
-        const nextWorldY = priceToWorldY(nextPoint.price);
+            const firstPoint = validSwings[swingStart];
+            ctx.moveTo(
+              pan.x + firstPoint.gridCol * scaledBase,
+              pan.y - (firstPoint.price - basePriceZero) * pxPerRupee
+            );
 
-        const cornerScreen = worldToScreen(nextWorldX, prevWorldY);
-        ctx.lineTo(cornerScreen.x, cornerScreen.y);
+            for (let i = swingStart + 1; i <= swingEnd; i++) {
+              const prevPoint = validSwings[i - 1];
+              const nextPoint = validSwings[i];
+              const nextScreenX = pan.x + nextPoint.gridCol * scaledBase;
+              const prevScreenY = pan.y - (prevPoint.price - basePriceZero) * pxPerRupee;
+              const nextScreenY = pan.y - (nextPoint.price - basePriceZero) * pxPerRupee;
 
-        const nextScreen = worldToScreen(nextWorldX, nextWorldY);
-        ctx.lineTo(nextScreen.x, nextScreen.y);
+              ctx.lineTo(nextScreenX, prevScreenY);
+              ctx.lineTo(nextScreenX, nextScreenY);
+            }
+            ctx.stroke();
+            ctx.setLineDash([]);
 
-        currScreen = nextScreen;
+            // Swing Vertex Nodes & Zoom-Gated De-Overlapped Labels
+            const placedSwingLabels: { x: number; y: number; w: number; h: number }[] = [];
+            const showSwingLabels = chartMode === "SWING_STEP" && scaledBase >= 3.0;
+            if (showSwingLabels) {
+              ctx.font = "600 10px 'Courier New', monospace";
+            }
+
+            for (let i = swingStart; i <= swingEnd; i++) {
+              const pt = validSwings[i];
+              const sx = pan.x + pt.gridCol * scaledBase;
+              const sy = pan.y - (pt.price - basePriceZero) * pxPerRupee;
+              if (sx < q1PlotLeft - 12 || sx > q1PlotRight + 12 || sy < q1PlotTop - 12 || sy > q1PlotBottom + 12) {
+                continue;
+              }
+
+              const nodeSize = isHybrid ? 5 : 6;
+              ctx.fillStyle =
+                pt.type === "SWING_HIGH"
+                  ? isHybrid
+                    ? "rgba(46, 125, 50, 0.70)"
+                    : "#2E7D32"
+                  : isHybrid
+                  ? "rgba(198, 40, 40, 0.70)"
+                  : "#C62828";
+              ctx.fillRect(sx - nodeSize / 2, sy - nodeSize / 2, nodeSize, nodeSize);
+              ctx.strokeStyle = "#FFFFFF";
+              ctx.lineWidth = 1;
+              ctx.strokeRect(sx - nodeSize / 2, sy - nodeSize / 2, nodeSize, nodeSize);
+
+              if (showSwingLabels) {
+                const dynamicRow = Math.round((pt.price - basePriceZero) / safePricePerUnit);
+                const tag = `[${pt.gridCol},${dynamicRow}] \u20B9${pt.price.toLocaleString("en-IN")}`;
+                const tagW = ctx.measureText(tag).width + 6;
+                const tagH = 13;
+                const lx = sx + 8;
+                const ly = sy + (pt.type === "SWING_HIGH" ? -10 : 16);
+                const boxTop = ly - 10;
+                const collides = placedSwingLabels.some(
+                  (r) => lx < r.x + r.w && lx + tagW > r.x && boxTop < r.y + r.h && boxTop + tagH > r.y
+                );
+                if (!collides && lx + tagW <= q1PlotRight - 4 && boxTop >= q1PlotTop + 2 && boxTop + tagH <= q1PlotBottom - 2) {
+                  ctx.fillStyle = "#1E2A24";
+                  ctx.fillText(tag, lx, ly);
+                  placedSwingLabels.push({ x: lx, y: boxTop, w: tagW, h: tagH });
+                }
+              }
+            }
+            ctx.restore();
+          }
+        }
       }
-      ctx.stroke();
-      ctx.setLineDash([]);
 
-      // Swing Vertex Nodes (Dynamic continuous price projection)
-      validSwings.forEach((pt) => {
-        const sPos = worldToScreen(pt.gridCol * baseUnit, priceToWorldY(pt.price));
-        if (sPos.x < -50 || sPos.x > width + 50 || sPos.y < -50 || sPos.y > height + 50) return;
-
-        const nodeSize = isHybrid ? 5 : 6;
-        ctx.fillStyle = pt.type === "SWING_HIGH" ? (isHybrid ? "rgba(46, 125, 50, 0.70)" : "#2E7D32") : (isHybrid ? "rgba(198, 40, 40, 0.70)" : "#C62828");
-        ctx.fillRect(sPos.x - nodeSize / 2, sPos.y - nodeSize / 2, nodeSize, nodeSize);
-        ctx.strokeStyle = "#FFFFFF";
-        ctx.lineWidth = 1;
-        ctx.strokeRect(sPos.x - nodeSize / 2, sPos.y - nodeSize / 2, nodeSize, nodeSize);
-
-        if (chartMode === "SWING_STEP") {
-          ctx.fillStyle = "#1E2A24";
-          ctx.font = "600 10px 'Courier New', monospace";
-          const dynamicRow = Math.round((pt.price - (basePrice || 0)) / safePricePerUnit);
-          const tag = `[${pt.gridCol},${dynamicRow}] \u20B9${pt.price.toLocaleString("en-IN")}`;
-          const offsetY = pt.type === "SWING_HIGH" ? -10 : 16;
-          ctx.fillText(tag, sPos.x + 8, sPos.y + offsetY);
-        }
-      });
-      ctx.restore();
-    }
-
-    // 3. Japanese Candlesticks (2-Path Batched LOD when scaledBase < 3.0px)
-    if (
-      (chartMode === "CANDLESTICK" || chartMode === "HYBRID_CANDLE_SWING") &&
-      visibleCandles.length > 0
-    ) {
-      ctx.save();
-      if (scaledBase < 3.0) {
-        // Batched 2-draw-call LOD pass for 8,848+ bars
-        ctx.lineWidth = 1;
-        ctx.strokeStyle = DRAFTING_THEME.bullishCandle;
-        ctx.beginPath();
-        for (let i = 0; i < visibleCandles.length; i++) {
-          const c = visibleCandles[i];
-          if (c.close < c.open) continue;
-          const sx = worldToScreen(c.gridCol * baseUnit, 0).x;
-          if (sx < -60 || sx > width + 60) continue;
-          ctx.moveTo(sx, worldToScreen(0, priceToWorldY(c.high)).y);
-          ctx.lineTo(sx, worldToScreen(0, priceToWorldY(c.low)).y);
-        }
-        ctx.stroke();
-
-        ctx.strokeStyle = DRAFTING_THEME.bearishCandle;
-        ctx.beginPath();
-        for (let i = 0; i < visibleCandles.length; i++) {
-          const c = visibleCandles[i];
-          if (c.close >= c.open) continue;
-          const sx = worldToScreen(c.gridCol * baseUnit, 0).x;
-          if (sx < -60 || sx > width + 60) continue;
-          ctx.moveTo(sx, worldToScreen(0, priceToWorldY(c.high)).y);
-          ctx.lineTo(sx, worldToScreen(0, priceToWorldY(c.low)).y);
-        }
-        ctx.stroke();
-        ctx.restore();
-      } else {
-      const candleBodyWidth = Math.max(4, scaledBase * 0.72);
-
-      visibleCandles.forEach((c) => {
-        const colWorldX = c.gridCol * baseUnit;
-        const screenColX = worldToScreen(colWorldX, 0).x;
-        if (screenColX < -60 || screenColX > width + 60) return;
-
-        const openWorldY = priceToWorldY(c.open);
-        const highWorldY = priceToWorldY(c.high);
-        const lowWorldY = priceToWorldY(c.low);
-        const closeWorldY = priceToWorldY(c.close);
-
-        const openScreenY = worldToScreen(0, openWorldY).y;
-        const highScreenY = worldToScreen(0, highWorldY).y;
-        const lowScreenY = worldToScreen(0, lowWorldY).y;
-        const closeScreenY = worldToScreen(0, closeWorldY).y;
-
-        const isBull = c.close >= c.open;
-
-        const topBodyY = Math.min(openScreenY, closeScreenY);
-        const bodyHeight = Math.max(2, Math.abs(closeScreenY - openScreenY));
-
-        // Candle Wick
-        ctx.strokeStyle = DRAFTING_THEME.wickColor;
-        ctx.lineWidth = 1.2;
-        ctx.beginPath();
-        ctx.moveTo(Math.round(screenColX) + 0.5, Math.round(highScreenY));
-        ctx.lineTo(Math.round(screenColX) + 0.5, Math.round(lowScreenY));
-        ctx.stroke();
-
-        // Real Body
-        const bodyLeft = Math.round(screenColX - candleBodyWidth / 2);
-        if (isBull) {
-          ctx.fillStyle = DRAFTING_THEME.bullishCandleFill;
-          ctx.strokeStyle = DRAFTING_THEME.bullishCandle;
-          ctx.lineWidth = 1.5;
-          ctx.fillRect(bodyLeft, topBodyY, candleBodyWidth, bodyHeight);
-          ctx.strokeRect(bodyLeft, topBodyY, candleBodyWidth, bodyHeight);
-        } else {
-          ctx.fillStyle = DRAFTING_THEME.bearishCandleFill;
-          ctx.strokeStyle = DRAFTING_THEME.bearishCandle;
-          ctx.lineWidth = 1.5;
-          ctx.fillRect(bodyLeft, topBodyY, candleBodyWidth, bodyHeight);
-          ctx.strokeRect(bodyLeft, topBodyY, candleBodyWidth, bodyHeight);
-        }
-
-        // Pattern Badges
-        if (showPatterns && c.pattern) {
-          const isBearishPattern = c.patternType === "BEARISH";
-          const tagY = isBearishPattern ? highScreenY - 14 : lowScreenY + 18;
-
-          ctx.save();
-          ctx.font = "bold 9px 'Courier New', monospace";
-          const textMetrics = ctx.measureText(c.pattern);
-          const badgeWidth = textMetrics.width + 10;
-          const badgeHeight = 15;
-          const badgeX = screenColX - badgeWidth / 2;
-
-          ctx.fillStyle =
-            c.patternType === "BULLISH"
-              ? "rgba(46, 125, 50, 0.90)"
-              : c.patternType === "BEARISH"
-              ? "rgba(198, 40, 40, 0.90)"
-              : "rgba(55, 71, 79, 0.85)";
-
-          ctx.beginPath();
-          if (ctx.roundRect) ctx.roundRect(badgeX, tagY - 11, badgeWidth, badgeHeight, 3);
-          else ctx.rect(badgeX, tagY - 11, badgeWidth, badgeHeight);
-          ctx.fill();
-
-          ctx.fillStyle = "#FFFFFF";
-          ctx.fillText(c.pattern, badgeX + 5, tagY);
-
-          ctx.strokeStyle = ctx.fillStyle;
+      // 3. Japanese Candlesticks (2-Path Batched LOD when scaledBase < 3.0px with Zero-OHL/Doji visibility)
+      if (
+        (chartMode === "CANDLESTICK" || chartMode === "HYBRID_CANDLE_SWING") &&
+        visEndIdx > visStartIdx
+      ) {
+        ctx.save();
+        if (scaledBase < 3.0) {
           ctx.lineWidth = 1;
+          ctx.strokeStyle = DRAFTING_THEME.bullishCandle;
           ctx.beginPath();
-          ctx.moveTo(screenColX, isBearishPattern ? highScreenY : lowScreenY);
-          ctx.lineTo(screenColX, isBearishPattern ? tagY + 4 : tagY - 11);
+          for (let i = visStartIdx; i < visEndIdx; i++) {
+            const c = candles[i];
+            if (c.gridCol < 0 || c.low < 0 || c.close < c.open) continue;
+            const sx = Math.round(pan.x + c.gridCol * scaledBase) + 0.5;
+            if (sx < q1PlotLeft - 4 || sx > q1PlotRight + 4) continue;
+            let highY = pan.y - (c.high - basePriceZero) * pxPerRupee;
+            let lowY = pan.y - (c.low - basePriceZero) * pxPerRupee;
+            if (Math.abs(lowY - highY) < 1.0) {
+              const midY = (highY + lowY) * 0.5;
+              highY = midY - 0.75;
+              lowY = midY + 0.75;
+            }
+            ctx.moveTo(sx, highY);
+            ctx.lineTo(sx, lowY);
+          }
+          ctx.stroke();
+
+          ctx.strokeStyle = DRAFTING_THEME.bearishCandle;
+          ctx.beginPath();
+          for (let i = visStartIdx; i < visEndIdx; i++) {
+            const c = candles[i];
+            if (c.gridCol < 0 || c.low < 0 || c.close >= c.open) continue;
+            const sx = Math.round(pan.x + c.gridCol * scaledBase) + 0.5;
+            if (sx < q1PlotLeft - 4 || sx > q1PlotRight + 4) continue;
+            let highY = pan.y - (c.high - basePriceZero) * pxPerRupee;
+            let lowY = pan.y - (c.low - basePriceZero) * pxPerRupee;
+            if (Math.abs(lowY - highY) < 1.0) {
+              const midY = (highY + lowY) * 0.5;
+              highY = midY - 0.75;
+              lowY = midY + 0.75;
+            }
+            ctx.moveTo(sx, highY);
+            ctx.lineTo(sx, lowY);
+          }
           ctx.stroke();
           ctx.restore();
+        } else {
+          // Odd-integer body width guarantees symmetric sub-pixel alignment around centered wick (Math.round(x) + 0.5)
+          const candleBodyWidth = Math.max(3, Math.floor(scaledBase * 0.72) | 1);
+          const halfBody = (candleBodyWidth - 1) / 2;
+
+          for (let i = visStartIdx; i < visEndIdx; i++) {
+            const c = candles[i];
+            if (c.gridCol < 0 || c.low < 0) continue;
+            const screenColX = pan.x + c.gridCol * scaledBase;
+            if (screenColX < q1PlotLeft - 60 || screenColX > q1PlotRight + 60) continue;
+
+            const openScreenY = pan.y - (c.open - basePriceZero) * pxPerRupee;
+            const highScreenY = pan.y - (c.high - basePriceZero) * pxPerRupee;
+            const lowScreenY = pan.y - (c.low - basePriceZero) * pxPerRupee;
+            const closeScreenY = pan.y - (c.close - basePriceZero) * pxPerRupee;
+
+            const isBull = c.close >= c.open;
+            const wickX = Math.round(screenColX) + 0.5;
+            const bodyLeft = Math.round(screenColX) - halfBody;
+
+            // Candle Wick
+            ctx.strokeStyle = DRAFTING_THEME.wickColor;
+            ctx.lineWidth = 1.2;
+            ctx.beginPath();
+            ctx.moveTo(wickX, Math.round(highScreenY));
+            ctx.lineTo(wickX, Math.round(lowScreenY));
+            ctx.stroke();
+
+            // Real Body (Centered crisp crossbar for Doji / Zero-OHL bars)
+            const rawBodyH = Math.abs(closeScreenY - openScreenY);
+            if (rawBodyH < 1.2) {
+              const dojiY = Math.round(openScreenY) + 0.5;
+              ctx.strokeStyle = isBull ? DRAFTING_THEME.bullishCandle : DRAFTING_THEME.bearishCandle;
+              ctx.lineWidth = 1.6;
+              ctx.beginPath();
+              ctx.moveTo(bodyLeft, dojiY);
+              ctx.lineTo(bodyLeft + candleBodyWidth, dojiY);
+              ctx.stroke();
+            } else {
+              const topBodyY = Math.min(openScreenY, closeScreenY);
+              if (isBull) {
+                ctx.fillStyle = DRAFTING_THEME.bullishCandleFill;
+                ctx.strokeStyle = DRAFTING_THEME.bullishCandle;
+                ctx.lineWidth = 1.5;
+                ctx.fillRect(bodyLeft, topBodyY, candleBodyWidth, rawBodyH);
+                ctx.strokeRect(bodyLeft, topBodyY, candleBodyWidth, rawBodyH);
+              } else {
+                ctx.fillStyle = DRAFTING_THEME.bearishCandleFill;
+                ctx.strokeStyle = DRAFTING_THEME.bearishCandle;
+                ctx.lineWidth = 1.5;
+                ctx.fillRect(bodyLeft, topBodyY, candleBodyWidth, rawBodyH);
+                ctx.strokeRect(bodyLeft, topBodyY, candleBodyWidth, rawBodyH);
+              }
+            }
+
+            // Pattern Badges
+            if (showPatterns && c.pattern) {
+              const isBearishPattern = c.patternType === "BEARISH";
+              const tagY = isBearishPattern ? highScreenY - 14 : lowScreenY + 18;
+
+              ctx.save();
+              ctx.font = "bold 9px 'Courier New', monospace";
+              const textMetrics = ctx.measureText(c.pattern);
+              const badgeWidth = textMetrics.width + 10;
+              const badgeHeight = 15;
+              const badgeX = screenColX - badgeWidth / 2;
+
+              ctx.fillStyle =
+                c.patternType === "BULLISH"
+                  ? "rgba(46, 125, 50, 0.90)"
+                  : c.patternType === "BEARISH"
+                  ? "rgba(198, 40, 40, 0.90)"
+                  : "rgba(55, 71, 79, 0.85)";
+
+              ctx.beginPath();
+              if (ctx.roundRect) ctx.roundRect(badgeX, tagY - 11, badgeWidth, badgeHeight, 3);
+              else ctx.rect(badgeX, tagY - 11, badgeWidth, badgeHeight);
+              ctx.fill();
+
+              ctx.fillStyle = "#FFFFFF";
+              ctx.fillText(c.pattern, badgeX + 5, tagY);
+
+              ctx.strokeStyle = ctx.fillStyle;
+              ctx.lineWidth = 1;
+              ctx.beginPath();
+              ctx.moveTo(screenColX, isBearishPattern ? highScreenY : lowScreenY);
+              ctx.lineTo(screenColX, isBearishPattern ? tagY + 4 : tagY - 11);
+              ctx.stroke();
+              ctx.restore();
+            }
+          }
+          ctx.restore();
         }
-      });
-      ctx.restore();
       }
-    }
 
-    // 3. Western OHLC Bar Graphs (with batched zoom-out LOD when scaledBase < 3.0px)
-    if (chartMode === "OHLC_BAR" && visibleCandles.length > 0) {
-      ctx.save();
-      if (scaledBase < 3.0) {
-        ctx.lineWidth = 1;
-        ctx.strokeStyle = DRAFTING_THEME.bullishCandle;
-        ctx.beginPath();
-        for (let i = 0; i < visibleCandles.length; i++) {
-          const c = visibleCandles[i];
-          if (c.close < c.open) continue;
-          const sx = Math.round(worldToScreen(c.gridCol * baseUnit, 0).x) + 0.5;
-          if (sx < -50 || sx > width + 50) continue;
-          ctx.moveTo(sx, worldToScreen(0, priceToWorldY(c.high)).y);
-          ctx.lineTo(sx, worldToScreen(0, priceToWorldY(c.low)).y);
-        }
-        ctx.stroke();
-
-        ctx.strokeStyle = DRAFTING_THEME.bearishCandle;
-        ctx.beginPath();
-        for (let i = 0; i < visibleCandles.length; i++) {
-          const c = visibleCandles[i];
-          if (c.close >= c.open) continue;
-          const sx = Math.round(worldToScreen(c.gridCol * baseUnit, 0).x) + 0.5;
-          if (sx < -50 || sx > width + 50) continue;
-          ctx.moveTo(sx, worldToScreen(0, priceToWorldY(c.high)).y);
-          ctx.lineTo(sx, worldToScreen(0, priceToWorldY(c.low)).y);
-        }
-        ctx.stroke();
-      } else {
-        const tickWidth = Math.max(3, scaledBase * 0.42);
-        visibleCandles.forEach((c) => {
-          const colWorldX = c.gridCol * baseUnit;
-          const screenColX = Math.round(worldToScreen(colWorldX, 0).x) + 0.5;
-          if (screenColX < -50 || screenColX > width + 50) return;
-
-          const openScreenY = Math.round(worldToScreen(0, priceToWorldY(c.open)).y) + 0.5;
-          const highScreenY = Math.round(worldToScreen(0, priceToWorldY(c.high)).y) + 0.5;
-          const lowScreenY = Math.round(worldToScreen(0, priceToWorldY(c.low)).y) + 0.5;
-          const closeScreenY = Math.round(worldToScreen(0, priceToWorldY(c.close)).y) + 0.5;
-
-          const isBull = c.close >= c.open;
-          ctx.strokeStyle = isBull ? DRAFTING_THEME.bullishCandle : DRAFTING_THEME.bearishCandle;
-          ctx.lineWidth = 1.8;
-
+      // 3b. Western OHLC Bar Graphs (with batched zoom-out LOD and Zero-OHL/Doji visibility when scaledBase < 3.0px)
+      if (chartMode === "OHLC_BAR" && visEndIdx > visStartIdx) {
+        ctx.save();
+        if (scaledBase < 3.0) {
+          ctx.lineWidth = 1;
+          ctx.strokeStyle = DRAFTING_THEME.bullishCandle;
           ctx.beginPath();
-          ctx.moveTo(screenColX, highScreenY);
-          ctx.lineTo(screenColX, lowScreenY);
-          ctx.moveTo(screenColX - tickWidth, openScreenY);
-          ctx.lineTo(screenColX, openScreenY);
-          ctx.moveTo(screenColX, closeScreenY);
-          ctx.lineTo(screenColX + tickWidth, closeScreenY);
+          for (let i = visStartIdx; i < visEndIdx; i++) {
+            const c = candles[i];
+            if (c.gridCol < 0 || c.low < 0 || c.close < c.open) continue;
+            const sx = Math.round(pan.x + c.gridCol * scaledBase) + 0.5;
+            if (sx < q1PlotLeft - 4 || sx > q1PlotRight + 4) continue;
+            let highY = pan.y - (c.high - basePriceZero) * pxPerRupee;
+            let lowY = pan.y - (c.low - basePriceZero) * pxPerRupee;
+            if (Math.abs(lowY - highY) < 1.0) {
+              const midY = (highY + lowY) * 0.5;
+              highY = midY - 0.75;
+              lowY = midY + 0.75;
+            }
+            ctx.moveTo(sx, highY);
+            ctx.lineTo(sx, lowY);
+          }
           ctx.stroke();
-        });
+
+          ctx.strokeStyle = DRAFTING_THEME.bearishCandle;
+          ctx.beginPath();
+          for (let i = visStartIdx; i < visEndIdx; i++) {
+            const c = candles[i];
+            if (c.gridCol < 0 || c.low < 0 || c.close >= c.open) continue;
+            const sx = Math.round(pan.x + c.gridCol * scaledBase) + 0.5;
+            if (sx < q1PlotLeft - 4 || sx > q1PlotRight + 4) continue;
+            let highY = pan.y - (c.high - basePriceZero) * pxPerRupee;
+            let lowY = pan.y - (c.low - basePriceZero) * pxPerRupee;
+            if (Math.abs(lowY - highY) < 1.0) {
+              const midY = (highY + lowY) * 0.5;
+              highY = midY - 0.75;
+              lowY = midY + 0.75;
+            }
+            ctx.moveTo(sx, highY);
+            ctx.lineTo(sx, lowY);
+          }
+          ctx.stroke();
+        } else {
+          const tickWidth = Math.max(3, Math.round(scaledBase * 0.42));
+          for (let i = visStartIdx; i < visEndIdx; i++) {
+            const c = candles[i];
+            if (c.gridCol < 0 || c.low < 0) continue;
+            const screenColX = Math.round(pan.x + c.gridCol * scaledBase) + 0.5;
+            if (screenColX < q1PlotLeft - 50 || screenColX > q1PlotRight + 50) continue;
+
+            const openScreenY = Math.round(pan.y - (c.open - basePriceZero) * pxPerRupee) + 0.5;
+            const highScreenY = Math.round(pan.y - (c.high - basePriceZero) * pxPerRupee) + 0.5;
+            const lowScreenY = Math.round(pan.y - (c.low - basePriceZero) * pxPerRupee) + 0.5;
+            const closeScreenY = Math.round(pan.y - (c.close - basePriceZero) * pxPerRupee) + 0.5;
+
+            const isBull = c.close >= c.open;
+            ctx.strokeStyle = isBull ? DRAFTING_THEME.bullishCandle : DRAFTING_THEME.bearishCandle;
+            ctx.lineWidth = 1.8;
+
+            ctx.beginPath();
+            ctx.moveTo(screenColX, highScreenY);
+            ctx.lineTo(screenColX, lowScreenY);
+            ctx.moveTo(screenColX - tickWidth, openScreenY);
+            ctx.lineTo(screenColX, openScreenY);
+            ctx.moveTo(screenColX, closeScreenY);
+            ctx.lineTo(screenColX + tickWidth, closeScreenY);
+            ctx.stroke();
+          }
+        }
+        ctx.restore();
       }
+
       ctx.restore();
     }
 

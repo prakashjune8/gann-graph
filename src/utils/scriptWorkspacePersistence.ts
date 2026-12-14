@@ -1,4 +1,4 @@
-import { ManualSeedPoint, CustomSeedPoint } from "../types/gann";
+import { ChartDisplayMode, ManualSeedPoint, CustomSeedPoint } from "../types/gann";
 import { CustomGannAngle } from "../modules/custom-angles";
 import {
   ImportantDateCategory,
@@ -34,11 +34,25 @@ function isExcludedSymbol(symbol: string): boolean {
 }
 
 const STORAGE_KEY = "gann_script_workspaces_v1";
+const CHART_MODE_STORAGE_KEY = "gann_chart_mode_by_symbol_v1";
+
+export function sanitizeChartMode(raw: unknown): ChartDisplayMode {
+  if (
+    raw === "CANDLESTICK" ||
+    raw === "OHLC_BAR" ||
+    raw === "SWING_STEP" ||
+    raw === "HYBRID_CANDLE_SWING"
+  ) {
+    return raw;
+  }
+  return "CANDLESTICK";
+}
 
 export interface ScriptWorkspaceSnapshot {
   symbol: string;
   savedAt: number;
   timeframe: string;
+  chartMode?: ChartDisplayMode;
   lowestSeed: ManualSeedPoint | null;
   highestSeed: ManualSeedPoint | null;
   customSeeds: CustomSeedPoint[];
@@ -73,6 +87,7 @@ export function hasMeaningfulScriptWork(snap: ScriptWorkspaceSnapshot): boolean 
   if (snap.transparentOverlay?.enabled) return true;
   if (snap.master360Circle?.enabled) return true;
   if (snap.showPatterns || snap.showVolumeBars || snap.showGannRay) return true;
+  if (snap.chartMode && snap.chartMode !== "CANDLESTICK") return true;
   if (snap.customScaleLocked || snap.scaleLockMode !== "AUTO_FIT") return true;
   if (snap.timeframe && snap.timeframe !== "1D") return true;
   if (Object.values(snap.importantDateToggles || {}).some(Boolean)) return true;
@@ -108,6 +123,192 @@ function writeAllWorkspaces(map: Record<string, ScriptWorkspaceSnapshot>): void 
   }
 }
 
+// Permanent Desktop Disk Mirror for Script Workspaces & Chart Display Mode (D:\GannMarketVault\script_workspaces.json)
+let wsHydratedFromDesktop = false;
+let wsIsHydrating = false;
+let wsWriteInFlight = false;
+let wsPendingWrite = false;
+const wsDirtySymbols = new Set<string>();
+const wsDirtyChartModeSymbols = new Set<string>();
+const wsHydrationListeners = new Set<() => void>();
+let chartModeBySymbolCache: Record<string, ChartDisplayMode> = {};
+
+function loadChartModeLocalStorage(): void {
+  if (typeof window === "undefined" || typeof window.localStorage === "undefined") return;
+  try {
+    const raw = window.localStorage.getItem(CHART_MODE_STORAGE_KEY);
+    if (!raw) return;
+    const parsed = JSON.parse(raw);
+    if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
+      for (const [sym, mode] of Object.entries(parsed)) {
+        const key = normalizeSymbol(sym);
+        if (isExcludedSymbol(key)) continue;
+        const clean = sanitizeChartMode(mode);
+        if (clean !== "CANDLESTICK") {
+          chartModeBySymbolCache[key] = clean;
+        }
+      }
+    }
+  } catch {
+    // Ignore corrupt storage
+  }
+}
+
+function writeChartModeLocalStorage(): void {
+  if (typeof window === "undefined" || typeof window.localStorage === "undefined") return;
+  try {
+    window.localStorage.setItem(CHART_MODE_STORAGE_KEY, JSON.stringify(chartModeBySymbolCache));
+  } catch {
+    // Ignore quota errors
+  }
+}
+
+function flushWorkspacesToDesktopDisk(): void {
+  if (!wsHydratedFromDesktop || typeof window === "undefined") return;
+  const saver = (window as any)?.pywebview?.api?.save_script_workspaces;
+  if (typeof saver !== "function") return;
+  if (wsWriteInFlight) {
+    wsPendingWrite = true;
+    return;
+  }
+  wsWriteInFlight = true;
+  wsPendingWrite = false;
+  const payload = {
+    bySymbol: readAllWorkspaces(),
+    chartModeBySymbol: { ...chartModeBySymbolCache },
+  };
+  void saver(payload)
+    .catch(() => {
+      // Non-fatal in browser/dev mode
+    })
+    .finally(() => {
+      wsWriteInFlight = false;
+      if (wsPendingWrite) {
+        flushWorkspacesToDesktopDisk();
+      }
+    });
+}
+
+async function hydrateWorkspacesFromDesktopDisk(): Promise<void> {
+  if (wsHydratedFromDesktop || wsIsHydrating || typeof window === "undefined") return;
+  const loader = (window as any)?.pywebview?.api?.load_script_workspaces;
+  if (typeof loader !== "function") return;
+  wsIsHydrating = true;
+  try {
+    const res = await loader();
+    if (res && res.success) {
+      const localMap = readAllWorkspaces();
+      const mergedWorkspaces: Record<string, ScriptWorkspaceSnapshot> = {};
+      if (res.bySymbol && typeof res.bySymbol === "object") {
+        for (const [sym, snap] of Object.entries(res.bySymbol)) {
+          const key = normalizeSymbol(sym);
+          if (isExcludedSymbol(key) || !snap || typeof snap !== "object") continue;
+          mergedWorkspaces[key] = {
+            ...(snap as ScriptWorkspaceSnapshot),
+            symbol: key,
+            chartMode: sanitizeChartMode((snap as ScriptWorkspaceSnapshot).chartMode),
+          };
+        }
+      }
+      for (const dirtySym of wsDirtySymbols) {
+        if (localMap[dirtySym]) {
+          mergedWorkspaces[dirtySym] = localMap[dirtySym];
+        } else {
+          delete mergedWorkspaces[dirtySym];
+        }
+      }
+      writeAllWorkspaces(mergedWorkspaces);
+
+      const mergedModes: Record<string, ChartDisplayMode> = {};
+      if (res.chartModeBySymbol && typeof res.chartModeBySymbol === "object") {
+        for (const [sym, mode] of Object.entries(res.chartModeBySymbol)) {
+          const key = normalizeSymbol(sym);
+          if (isExcludedSymbol(key)) continue;
+          const clean = sanitizeChartMode(mode);
+          if (clean !== "CANDLESTICK") {
+            mergedModes[key] = clean;
+          }
+        }
+      }
+      for (const dirtySym of wsDirtyChartModeSymbols) {
+        const localMode = chartModeBySymbolCache[dirtySym];
+        if (localMode && localMode !== "CANDLESTICK") {
+          mergedModes[dirtySym] = localMode;
+        } else {
+          delete mergedModes[dirtySym];
+        }
+      }
+      chartModeBySymbolCache = mergedModes;
+      writeChartModeLocalStorage();
+
+      const hadDirty = wsDirtySymbols.size > 0 || wsDirtyChartModeSymbols.size > 0;
+      wsDirtySymbols.clear();
+      wsDirtyChartModeSymbols.clear();
+      wsHydratedFromDesktop = true;
+      if (hadDirty) {
+        flushWorkspacesToDesktopDisk();
+      }
+      wsHydrationListeners.forEach((cb) => {
+        try {
+          cb();
+        } catch {
+          // Ignore listener errors
+        }
+      });
+    }
+  } catch {
+    // Non-fatal in browser/dev mode
+  } finally {
+    wsIsHydrating = false;
+  }
+}
+
+if (typeof window !== "undefined") {
+  loadChartModeLocalStorage();
+  const tryHydrate = () => {
+    void hydrateWorkspacesFromDesktopDisk();
+  };
+  window.addEventListener("pywebviewready", tryHydrate, { once: true });
+  setTimeout(tryHydrate, 300);
+  setTimeout(tryHydrate, 1200);
+}
+
+export function onWorkspacesHydrated(cb: () => void): () => void {
+  wsHydrationListeners.add(cb);
+  if (wsHydratedFromDesktop) {
+    try {
+      cb();
+    } catch {
+      // Ignore
+    }
+  }
+  return () => {
+    wsHydrationListeners.delete(cb);
+  };
+}
+
+export function getChartModeForSymbol(symbol: string): ChartDisplayMode {
+  const key = normalizeSymbol(symbol);
+  if (isExcludedSymbol(key)) return "CANDLESTICK";
+  return chartModeBySymbolCache[key] || "CANDLESTICK";
+}
+
+export function saveChartModeForSymbol(symbol: string, mode: ChartDisplayMode): void {
+  const key = normalizeSymbol(symbol);
+  if (isExcludedSymbol(key)) return;
+  const clean = sanitizeChartMode(mode);
+  if (clean === "CANDLESTICK") {
+    delete chartModeBySymbolCache[key];
+  } else {
+    chartModeBySymbolCache[key] = clean;
+  }
+  if (!wsHydratedFromDesktop) {
+    wsDirtyChartModeSymbols.add(key);
+  }
+  writeChartModeLocalStorage();
+  flushWorkspacesToDesktopDisk();
+}
+
 export function saveScriptWorkspace(symbol: string, snap: ScriptWorkspaceSnapshot): void {
   const key = normalizeSymbol(symbol);
   if (isExcludedSymbol(key)) return;
@@ -116,15 +317,18 @@ export function saveScriptWorkspace(symbol: string, snap: ScriptWorkspaceSnapsho
   const cleanTiered = sanitizeTieredSeedsList(snap.tieredSeeds);
   const cleanLines = sanitizeLineDrawingsList(snap.lineDrawings);
   const cleanScaleMode = sanitizeMeasurementScaleMode(snap.measurementScaleMode);
+  const cleanChartMode = sanitizeChartMode(snap.chartMode);
   SeedDiskBridge.saveSeedsForSymbol(key, cleanTiered);
   LineDiskBridge.saveLinesForSymbol(key, cleanLines);
   LineDiskBridge.saveMeasurementScaleForSymbol(key, cleanScaleMode);
+  saveChartModeForSymbol(key, cleanChartMode);
   const isLocked =
     Boolean(snap.customScaleLocked) || snap.scaleLockMode === "CUSTOM" || snap.autoFitY === false;
   const sanitizedSnap: ScriptWorkspaceSnapshot = {
     ...snap,
     symbol: key,
     savedAt: Date.now(),
+    chartMode: cleanChartMode,
     pricePerUnit: clampPersistedScale(snap.pricePerUnit),
     autoFitY: !isLocked,
     customScaleLocked: isLocked,
@@ -142,7 +346,11 @@ export function saveScriptWorkspace(symbol: string, snap: ScriptWorkspaceSnapsho
     // Untouched script: never store an empty snapshot so it stays a pristine pure bar graph
     delete all[key];
   }
+  if (!wsHydratedFromDesktop) {
+    wsDirtySymbols.add(key);
+  }
   writeAllWorkspaces(all);
+  flushWorkspacesToDesktopDisk();
 }
 
 export function loadScriptWorkspace(symbol: string): ScriptWorkspaceSnapshot | null {
@@ -154,7 +362,16 @@ export function loadScriptWorkspace(symbol: string): ScriptWorkspaceSnapshot | n
   const diskSeeds = SeedDiskBridge.getSeedsForSymbol(key);
   const diskLines = LineDiskBridge.getLinesForSymbol(key);
   const diskScaleMode = LineDiskBridge.getMeasurementScaleForSymbol(key);
-  if (!snap && diskSeeds.length === 0 && diskLines.length === 0 && diskScaleMode === "PRICE_TIME") return null;
+  const diskChartMode = getChartModeForSymbol(key);
+  if (
+    !snap &&
+    diskSeeds.length === 0 &&
+    diskLines.length === 0 &&
+    diskScaleMode === "PRICE_TIME" &&
+    diskChartMode === "CANDLESTICK"
+  ) {
+    return null;
+  }
 
   const cleanTiered = SeedDiskBridge.hasHydrated()
     ? diskSeeds
@@ -171,6 +388,10 @@ export function loadScriptWorkspace(symbol: string): ScriptWorkspaceSnapshot | n
     : diskScaleMode !== "PRICE_TIME"
     ? diskScaleMode
     : sanitizeMeasurementScaleMode(snap?.measurementScaleMode);
+  const cleanChartMode: ChartDisplayMode =
+    diskChartMode !== "CANDLESTICK"
+      ? diskChartMode
+      : sanitizeChartMode(snap?.chartMode);
   const derivedAnchors = deriveLegacyAnchorsFromTieredSeeds(cleanTiered);
   const rawLockMode = (snap as { scaleLockMode?: string } | null)?.scaleLockMode;
   const isLocked =
@@ -224,6 +445,7 @@ export function loadScriptWorkspace(symbol: string): ScriptWorkspaceSnapshot | n
       customScaleLocked: false,
       scaleLockMode: "AUTO_FIT",
     }),
+    chartMode: cleanChartMode,
     pricePerUnit: safePricePerUnit,
     autoFitY: migratedAutoFitY,
     customScaleLocked: migratedCustomScaleLocked,
@@ -249,9 +471,14 @@ export function clearScriptWorkspace(symbol: string): void {
   SeedDiskBridge.saveSeedsForSymbol(key, []);
   LineDiskBridge.saveLinesForSymbol(key, []);
   LineDiskBridge.saveMeasurementScaleForSymbol(key, "PRICE_TIME");
+  saveChartModeForSymbol(key, "CANDLESTICK");
   const all = readAllWorkspaces();
   if (key in all) {
     delete all[key];
+    if (!wsHydratedFromDesktop) {
+      wsDirtySymbols.add(key);
+    }
     writeAllWorkspaces(all);
+    flushWorkspacesToDesktopDisk();
   }
 }

@@ -2,7 +2,14 @@ import { create } from "zustand";
 import { Point2D, GridCoord, SwingPoint, CandleData, ChartDisplayMode, ManualSeedPoint, CustomSeedPoint, ActiveCustomSeedPick } from "../types/gann";
 import { identifyCandlestickPatterns } from "../utils/candlestickPatterns";
 import { verifyKeEAspectRatio, SentinelAuditResult } from "../utils/ratioSentinel";
-import { ScriptWorkspaceSnapshot, saveScriptWorkspace } from "../utils/scriptWorkspacePersistence";
+import {
+  ScriptWorkspaceSnapshot,
+  saveScriptWorkspace,
+  sanitizeChartMode,
+  saveChartModeForSymbol,
+  getChartModeForSymbol,
+  onWorkspacesHydrated,
+} from "../utils/scriptWorkspacePersistence";
 import {
   CustomGannAngle,
   CustomAngleTrend,
@@ -1661,7 +1668,12 @@ export const useGridState = create<GridState>((set, get) => ({
 
   setHovered: (hovered) => set({ isHovered: hovered }),
 
-  setChartMode: (mode) => set({ chartMode: mode }),
+  setChartMode: (mode) =>
+    set((s) => {
+      const cleanMode = sanitizeChartMode(mode);
+      saveChartModeForSymbol(s.activeSymbol, cleanMode);
+      return { chartMode: cleanMode };
+    }),
   setShowPatterns: (show) => set({ showPatterns: show }),
   setShowVolumeBars: (show) => set({ showVolumeBars: show }),
   setShowGannRay: (show) => set({ showGannRay: show }),
@@ -1694,6 +1706,7 @@ export const useGridState = create<GridState>((set, get) => ({
       showPatterns: false,
       showVolumeBars: false,
       showGannRay: false,
+      chartMode: "CANDLESTICK",
       autoFitY: true,
       customScaleLocked: false,
       scaleLockMode: "AUTO_FIT",
@@ -1777,6 +1790,7 @@ export const useGridState = create<GridState>((set, get) => ({
       showPatterns: Boolean(snap.showPatterns),
       showVolumeBars: Boolean(snap.showVolumeBars),
       showGannRay: Boolean(snap.showGannRay),
+      chartMode: sanitizeChartMode(snap.chartMode),
       pricePerUnit:
         Number.isFinite(snap.pricePerUnit) && snap.pricePerUnit > 0
           ? Math.min(10000, Math.max(0.01, Math.round(snap.pricePerUnit * 10000) / 10000))
@@ -1820,6 +1834,7 @@ export const useGridState = create<GridState>((set, get) => ({
       showPatterns: s.showPatterns,
       showVolumeBars: s.showVolumeBars,
       showGannRay: s.showGannRay,
+      chartMode: s.chartMode,
       pricePerUnit: s.pricePerUnit,
       autoFitY: s.autoFitY,
       customScaleLocked: s.customScaleLocked,
@@ -2280,5 +2295,17 @@ LineDiskBridge.onHydrated(() => {
 
   if (Object.keys(updates).length > 0) {
     useGridState.setState(updates);
+  }
+});
+
+// Hydrate permanent desktop disk chartMode for the active symbol once PyWebView bridge settles
+onWorkspacesHydrated(() => {
+  const s = useGridState.getState();
+  const sym = (s.activeSymbol || "NIFTY 50").trim().toUpperCase();
+  if (s.chartMode === "CANDLESTICK") {
+    const diskMode = getChartModeForSymbol(sym);
+    if (diskMode !== "CANDLESTICK") {
+      useGridState.setState({ chartMode: diskMode });
+    }
   }
 });

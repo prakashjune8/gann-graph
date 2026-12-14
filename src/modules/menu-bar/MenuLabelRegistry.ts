@@ -79,6 +79,10 @@ export const MENU_LABEL_DEFINITIONS: readonly MenuLabelDefinition[] = [
 
   // Overlays Shelf Components
   { key: "overlays.sec.CHART_MODE", group: "OVERLAYS", defaultLabel: "CHART DISPLAY MODE", description: "Chart Display Mode section header" },
+  { key: "overlays.mode.HYBRID_CANDLE_SWING", group: "OVERLAYS", defaultLabel: "Hybrid", description: "Hybrid Chart Display Mode button" },
+  { key: "overlays.mode.CANDLESTICK", group: "OVERLAYS", defaultLabel: "Candlesticks", description: "Candlesticks Chart Display Mode button" },
+  { key: "overlays.mode.OHLC_BAR", group: "OVERLAYS", defaultLabel: "OHLC Bars", description: "OHLC Bars Chart Display Mode button" },
+  { key: "overlays.mode.SWING_STEP", group: "OVERLAYS", defaultLabel: "Swing Steps", description: "Swing Steps Chart Display Mode button" },
   { key: "overlays.sec.GANN_OVERLAYS", group: "OVERLAYS", defaultLabel: "GANN & CHART OVERLAYS", description: "Gann & Chart Overlays section header" },
   { key: "overlays.PATTERNS", group: "OVERLAYS", defaultLabel: "Candlestick Patterns", description: "Candlestick Patterns toggle" },
   { key: "overlays.VOLUME", group: "OVERLAYS", defaultLabel: "Volume Histogram", description: "Volume Histogram toggle" },

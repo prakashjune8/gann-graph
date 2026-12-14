@@ -1373,10 +1373,14 @@ export const DraftingToolbar: React.FC<DraftingToolbarProps> = ({
               <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: "4px" }}>
                 {modes.map((m) => {
                   const isActive = chartMode === m.id;
+                  const modeKey = `overlays.mode.${m.id}`;
+                  const defaultLabel = m.id === "HYBRID_CANDLE_SWING" ? "Hybrid" : m.label;
                   return (
                     <button
                       key={m.id}
                       onClick={() => setChartMode(m.id)}
+                      onContextMenu={onRenameContext(modeKey, defaultLabel, `Chart Display Mode: ${defaultLabel}`)}
+                      title={`Switch chart display to ${defaultLabel} (Right-click to rename)`}
                       style={{
                         ...buttonStyle,
                         padding: "4px 6px",
@@ -1389,7 +1393,7 @@ export const DraftingToolbar: React.FC<DraftingToolbarProps> = ({
                       }}
                     >
                       <span style={{ marginRight: 4 }}>{m.icon}</span>
-                      {m.id === "HYBRID_CANDLE_SWING" ? "Hybrid" : m.label}
+                      {getLabel(modeKey, defaultLabel)}
                     </button>
                   );
                 })}
