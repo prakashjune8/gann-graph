@@ -1461,104 +1461,165 @@ export const GannCanvas: React.FC = () => {
     const rulerBorder = "rgba(74, 120, 102, 0.50)";
     const charcoal = "#2C2C2C";
     const gannGreen = "rgba(74, 120, 102, 0.85)";
+    const minorTickStroke = "rgba(74, 120, 102, 0.60)";
+    // Dynamic tick stride eliminates 200k+ draw calls at extreme zoom-out (P0-1)
+    const tickStep =
+      scaledBase < 2
+        ? subdivisions * Math.max(1, Math.ceil(4 / Math.max(0.05, scaledBase * subdivisions)))
+        : scaledBase < 4
+        ? subdivisions
+        : 1;
+    const majorStep = Math.max(subdivisions, tickStep);
 
-    // 1. LEFT PRICE TRACK (Y-AXIS - Strictly positive Y >= 0, no negative Y axis)
+    // 1. LEFT PRICE TRACK (Y-AXIS - Strictly positive Y >= 0, Clipped to [mainTop, mainBottom], Batched Ticks, Spaced Labels)
     if (showLeftAxis) {
       const axisY = Math.round(pan.y);
       const rulerBottom = axisY >= 0 ? Math.min(mainBottom, axisY) : 0;
-      if (mainBottom > 0) {
+      const trackHeight = Math.max(0, mainBottom - mainTop);
+      if (trackHeight > 0) {
+        ctx.save();
+        ctx.beginPath();
+        ctx.rect(0, mainTop, leftRulerWidth, trackHeight);
+        ctx.clip();
+
         ctx.fillStyle = rulerBg;
-        ctx.fillRect(0, 0, leftRulerWidth, mainBottom);
+        ctx.fillRect(0, mainTop, leftRulerWidth, trackHeight);
         ctx.strokeStyle = rulerBorder;
         ctx.lineWidth = 1.2;
         ctx.beginPath();
-        ctx.moveTo(Math.round(leftRulerWidth) + 0.5, 0);
+        ctx.moveTo(Math.round(leftRulerWidth) + 0.5, mainTop);
         ctx.lineTo(Math.round(leftRulerWidth) + 0.5, mainBottom);
         ctx.stroke();
 
-        ctx.textBaseline = "middle";
         const effectiveStartRow = Math.max(0, startRow);
-        for (let row = effectiveStartRow; row <= endRow; row++) {
-          const sy = Math.round(pan.y - row * scaledBase) + 0.5;
-          if (sy < mainTop || sy > mainBottom || sy > rulerBottom) continue;
+        const firstStepRow = Math.ceil(effectiveStartRow / tickStep) * tickStep;
+        const firstMajorRow = Math.ceil(effectiveStartRow / majorStep) * majorStep;
 
-          const isMajor = row % subdivisions === 0;
-          const isIntermediate = row % 2 === 0;
-          const tickLength = isMajor ? 8 : isIntermediate ? 5 : 3;
-
-          ctx.strokeStyle = isMajor ? charcoal : "rgba(74, 120, 102, 0.60)";
-          ctx.lineWidth = isMajor ? 1.2 : 0.8;
+        if (tickStep < subdivisions) {
+          ctx.strokeStyle = minorTickStroke;
+          ctx.lineWidth = 0.8;
           ctx.beginPath();
-          ctx.moveTo(leftRulerWidth, sy);
-          ctx.lineTo(leftRulerWidth - tickLength, sy);
-          ctx.stroke();
-
-          if (isMajor) {
-            const priceVal = Math.max(0, (basePrice || 0) + row * safePricePerUnit);
-            const priceStr = `\u20B9${priceVal.toLocaleString("en-IN")}`;
-            const inchStr = `${row / subdivisions}"`;
-
-            ctx.fillStyle = charcoal;
-            ctx.font = "bold 10px 'Courier New', Courier, monospace";
-            ctx.textAlign = "left";
-            ctx.fillText(priceStr, 6, sy);
-
-            ctx.fillStyle = "rgba(74, 120, 102, 0.70)";
-            ctx.font = "8px 'Courier New', Courier, monospace";
-            ctx.textAlign = "right";
-            ctx.fillText(inchStr, leftRulerWidth - 10, sy);
+          for (let row = firstStepRow; row <= endRow; row += tickStep) {
+            if (row % subdivisions === 0) continue;
+            const sy = Math.round(pan.y - row * scaledBase) + 0.5;
+            if (sy < mainTop || sy > mainBottom || sy > rulerBottom) continue;
+            const tickLength = row % 2 === 0 ? 5 : 3;
+            ctx.moveTo(leftRulerWidth, sy);
+            ctx.lineTo(leftRulerWidth - tickLength, sy);
           }
+          ctx.stroke();
         }
-      }
-    }
 
-    // 2. RIGHT PRICE TRACK (Y-AXIS - Strictly positive Y >= 0, no negative Y axis)
-    if (showRightAxis) {
-      const axisY = Math.round(pan.y);
-      const rulerBottom = axisY >= 0 ? Math.min(mainBottom, axisY) : 0;
-      if (mainBottom > 0) {
-        ctx.fillStyle = rulerBg;
-        ctx.fillRect(mainRight, 0, rightRulerWidth, mainBottom);
-        ctx.strokeStyle = rulerBorder;
+        ctx.strokeStyle = charcoal;
         ctx.lineWidth = 1.2;
         ctx.beginPath();
-        ctx.moveTo(Math.round(mainRight) + 0.5, 0);
-        ctx.lineTo(Math.round(mainRight) + 0.5, mainBottom);
+        for (let row = firstMajorRow; row <= endRow; row += majorStep) {
+          const sy = Math.round(pan.y - row * scaledBase) + 0.5;
+          if (sy < mainTop || sy > mainBottom || sy > rulerBottom) continue;
+          ctx.moveTo(leftRulerWidth, sy);
+          ctx.lineTo(leftRulerWidth - 8, sy);
+        }
         ctx.stroke();
 
         ctx.textBaseline = "middle";
+        let lastLeftLabelY = Infinity;
+        for (let row = firstMajorRow; row <= endRow; row += majorStep) {
+          const sy = Math.round(pan.y - row * scaledBase) + 0.5;
+          if (sy < mainTop + 6 || sy > mainBottom - 6 || sy > rulerBottom) continue;
+          if (Math.abs(lastLeftLabelY - sy) < 16) continue;
+          lastLeftLabelY = sy;
+
+          const priceVal = Math.max(0, (basePrice || 0) + row * safePricePerUnit);
+          const priceStr = `\u20B9${priceVal.toLocaleString("en-IN")}`;
+          const inchStr = `${row / subdivisions}"`;
+
+          ctx.fillStyle = charcoal;
+          ctx.font = "bold 10px 'Courier New', Courier, monospace";
+          ctx.textAlign = "left";
+          ctx.fillText(priceStr, 6, sy);
+
+          ctx.fillStyle = "rgba(74, 120, 102, 0.70)";
+          ctx.font = "8px 'Courier New', Courier, monospace";
+          ctx.textAlign = "right";
+          ctx.fillText(inchStr, leftRulerWidth - 10, sy);
+        }
+        ctx.restore();
+      }
+    }
+
+    // 2. RIGHT PRICE TRACK (Y-AXIS - Strictly positive Y >= 0, Clipped to [mainTop, mainBottom], Batched Ticks, Spaced Labels)
+    if (showRightAxis) {
+      const axisY = Math.round(pan.y);
+      const rulerBottom = axisY >= 0 ? Math.min(mainBottom, axisY) : 0;
+      const trackHeight = Math.max(0, mainBottom - mainTop);
+      if (trackHeight > 0) {
+        ctx.save();
+        ctx.beginPath();
+        ctx.rect(mainRight, mainTop, rightRulerWidth, trackHeight);
+        ctx.clip();
+
+        ctx.fillStyle = rulerBg;
+        ctx.fillRect(mainRight, mainTop, rightRulerWidth, trackHeight);
+        ctx.strokeStyle = rulerBorder;
+        ctx.lineWidth = 1.2;
+        ctx.beginPath();
+        ctx.moveTo(Math.round(mainRight) + 0.5, mainTop);
+        ctx.lineTo(Math.round(mainRight) + 0.5, mainBottom);
+        ctx.stroke();
+
         const effectiveStartRow = Math.max(0, startRow);
-        for (let row = effectiveStartRow; row <= endRow; row++) {
+        const firstStepRow = Math.ceil(effectiveStartRow / tickStep) * tickStep;
+        const firstMajorRow = Math.ceil(effectiveStartRow / majorStep) * majorStep;
+
+        if (tickStep < subdivisions) {
+          ctx.strokeStyle = minorTickStroke;
+          ctx.lineWidth = 0.8;
+          ctx.beginPath();
+          for (let row = firstStepRow; row <= endRow; row += tickStep) {
+            if (row % subdivisions === 0) continue;
+            const sy = Math.round(pan.y - row * scaledBase) + 0.5;
+            if (sy < mainTop || sy > mainBottom || sy > rulerBottom) continue;
+            const tickLength = row % 2 === 0 ? 5 : 3;
+            ctx.moveTo(mainRight, sy);
+            ctx.lineTo(mainRight + tickLength, sy);
+          }
+          ctx.stroke();
+        }
+
+        ctx.strokeStyle = charcoal;
+        ctx.lineWidth = 1.2;
+        ctx.beginPath();
+        for (let row = firstMajorRow; row <= endRow; row += majorStep) {
           const sy = Math.round(pan.y - row * scaledBase) + 0.5;
           if (sy < mainTop || sy > mainBottom || sy > rulerBottom) continue;
-
-          const isMajor = row % subdivisions === 0;
-          const isIntermediate = row % 2 === 0;
-          const tickLength = isMajor ? 8 : isIntermediate ? 5 : 3;
-
-          ctx.strokeStyle = isMajor ? charcoal : "rgba(74, 120, 102, 0.60)";
-          ctx.lineWidth = isMajor ? 1.2 : 0.8;
-          ctx.beginPath();
           ctx.moveTo(mainRight, sy);
-          ctx.lineTo(mainRight + tickLength, sy);
-          ctx.stroke();
-
-          if (isMajor) {
-            const priceVal = Math.max(0, (basePrice || 0) + row * safePricePerUnit);
-            const priceStr = `\u20B9${priceVal.toLocaleString("en-IN")}`;
-            const inchStr = `${row / subdivisions}"`;
-
-            ctx.fillStyle = charcoal;
-            ctx.font = "bold 10px 'Courier New', Courier, monospace";
-            ctx.textAlign = "left";
-            ctx.fillText(priceStr, mainRight + 10, sy);
-
-            ctx.fillStyle = "rgba(74, 120, 102, 0.70)";
-            ctx.font = "8px 'Courier New', Courier, monospace";
-            ctx.textAlign = "right";
-            ctx.fillText(inchStr, width - 8, sy);
-          }
+          ctx.lineTo(mainRight + 8, sy);
         }
+        ctx.stroke();
+
+        ctx.textBaseline = "middle";
+        let lastRightLabelY = Infinity;
+        for (let row = firstMajorRow; row <= endRow; row += majorStep) {
+          const sy = Math.round(pan.y - row * scaledBase) + 0.5;
+          if (sy < mainTop + 6 || sy > mainBottom - 6 || sy > rulerBottom) continue;
+          if (Math.abs(lastRightLabelY - sy) < 16) continue;
+          lastRightLabelY = sy;
+
+          const priceVal = Math.max(0, (basePrice || 0) + row * safePricePerUnit);
+          const priceStr = `\u20B9${priceVal.toLocaleString("en-IN")}`;
+          const inchStr = `${row / subdivisions}"`;
+
+          ctx.fillStyle = charcoal;
+          ctx.font = "bold 10px 'Courier New', Courier, monospace";
+          ctx.textAlign = "left";
+          ctx.fillText(priceStr, mainRight + 10, sy);
+
+          ctx.fillStyle = "rgba(74, 120, 102, 0.70)";
+          ctx.font = "8px 'Courier New', Courier, monospace";
+          ctx.textAlign = "right";
+          ctx.fillText(inchStr, width - 8, sy);
+        }
+        ctx.restore();
       }
     }
 
@@ -1601,43 +1662,59 @@ export const GannCanvas: React.FC = () => {
       ctx.textAlign = "center";
       ctx.textBaseline = "middle";
       const effectiveStartCol = Math.max(0, startCol);
+      const firstStepCol = Math.ceil(effectiveStartCol / tickStep) * tickStep;
+      const firstMajorCol = Math.ceil(effectiveStartCol / majorStep) * majorStep;
       let lastTopLabelX = -Infinity;
       let prevTopDatePart: string | null = null;
       const minTopGap =
         xAxisTimeMode === "CALENDAR_DATES" ? (isIntradayAxis ? 86 : 78) : 66;
 
-      for (let col = effectiveStartCol; col <= endCol; col++) {
+      if (tickStep < subdivisions) {
+        ctx.strokeStyle = minorTickStroke;
+        ctx.lineWidth = 0.8;
+        ctx.beginPath();
+        for (let col = firstStepCol; col <= endCol; col += tickStep) {
+          if (col % subdivisions === 0) continue;
+          const sx = Math.round(pan.x + col * scaledBase) + 0.5;
+          if (sx < mainLeft || sx > mainRight) continue;
+          const tickLength = col % 2 === 0 ? 5 : 3;
+          ctx.moveTo(sx, topRulerHeight);
+          ctx.lineTo(sx, topRulerHeight - tickLength);
+        }
+        ctx.stroke();
+      }
+
+      ctx.strokeStyle = charcoal;
+      ctx.lineWidth = 1.2;
+      ctx.beginPath();
+      for (let col = firstMajorCol; col <= endCol; col += majorStep) {
         const sx = Math.round(pan.x + col * scaledBase) + 0.5;
         if (sx < mainLeft || sx > mainRight) continue;
-
-        const isMajor = col % subdivisions === 0;
-        const isIntermediate = col % 2 === 0;
-        const tickLength = isMajor ? 8 : isIntermediate ? 5 : 3;
-
-        ctx.strokeStyle = isMajor ? charcoal : "rgba(74, 120, 102, 0.60)";
-        ctx.lineWidth = isMajor ? 1.2 : 0.8;
-        ctx.beginPath();
         ctx.moveTo(sx, topRulerHeight);
-        ctx.lineTo(sx, topRulerHeight - tickLength);
-        ctx.stroke();
+        ctx.lineTo(sx, topRulerHeight - 8);
+      }
+      ctx.stroke();
 
-        if (isMajor && sx - lastTopLabelX >= minTopGap) {
-          let colStr = "";
-          if (xAxisTimeMode === "CALENDAR_DATES") {
-            const iso = resolveDateForGridCol(candles, col, timePerUnit);
-            const fmt = formatAxisCalendarTick(iso, prevTopDatePart);
-            colStr = fmt.label;
-            prevTopDatePart = fmt.datePart;
-          } else {
-            const inchIdx = col / subdivisions;
-            colStr = `${inchIdx}" [T+${col}]`;
-          }
+      ctx.fillStyle = charcoal;
+      ctx.font = "bold 9px 'Courier New', Courier, monospace";
+      for (let col = firstMajorCol; col <= endCol; col += majorStep) {
+        const sx = Math.round(pan.x + col * scaledBase) + 0.5;
+        if (sx < mainLeft || sx > mainRight) continue;
+        if (sx - lastTopLabelX < minTopGap) continue;
 
-          ctx.fillStyle = charcoal;
-          ctx.font = "bold 9px 'Courier New', Courier, monospace";
-          ctx.fillText(colStr, sx, topRulerHeight / 2);
-          lastTopLabelX = sx;
+        let colStr = "";
+        if (xAxisTimeMode === "CALENDAR_DATES") {
+          const iso = resolveDateForGridCol(candles, col, timePerUnit);
+          const fmt = formatAxisCalendarTick(iso, prevTopDatePart);
+          colStr = fmt.label;
+          prevTopDatePart = fmt.datePart;
+        } else {
+          const inchIdx = col / subdivisions;
+          colStr = `${inchIdx}" [T+${col}]`;
         }
+
+        ctx.fillText(colStr, sx, topRulerHeight / 2);
+        lastTopLabelX = sx;
       }
       ctx.restore();
     }
@@ -1691,41 +1768,58 @@ export const GannCanvas: React.FC = () => {
         keyPillPositions.sort((a, b) => a.sx - b.sx);
       }
 
-      for (let col = effectiveStartCol; col <= endCol; col++) {
+      const firstStepColBtm = Math.ceil(effectiveStartCol / tickStep) * tickStep;
+      const firstMajorColBtm = Math.ceil(effectiveStartCol / majorStep) * majorStep;
+
+      if (tickStep < subdivisions) {
+        ctx.strokeStyle = minorTickStroke;
+        ctx.lineWidth = 0.8;
+        ctx.beginPath();
+        for (let col = firstStepColBtm; col <= endCol; col += tickStep) {
+          if (col % subdivisions === 0) continue;
+          const sx = Math.round(pan.x + col * scaledBase) + 0.5;
+          if (sx < mainLeft || sx > mainRight) continue;
+          const tickLength = col % 2 === 0 ? 5 : 3;
+          ctx.moveTo(sx, mainBottom);
+          ctx.lineTo(sx, mainBottom + tickLength);
+        }
+        ctx.stroke();
+      }
+
+      ctx.strokeStyle = charcoal;
+      ctx.lineWidth = 1.2;
+      ctx.beginPath();
+      for (let col = firstMajorColBtm; col <= endCol; col += majorStep) {
         const sx = Math.round(pan.x + col * scaledBase) + 0.5;
         if (sx < mainLeft || sx > mainRight) continue;
-
-        const isMajor = col % subdivisions === 0;
-        const isIntermediate = col % 2 === 0;
-        const tickLength = isMajor ? 8 : isIntermediate ? 5 : 3;
-
-        ctx.strokeStyle = isMajor ? charcoal : "rgba(74, 120, 102, 0.60)";
-        ctx.lineWidth = isMajor ? 1.2 : 0.8;
-        ctx.beginPath();
         ctx.moveTo(sx, mainBottom);
-        ctx.lineTo(sx, mainBottom + tickLength);
-        ctx.stroke();
+        ctx.lineTo(sx, mainBottom + 8);
+      }
+      ctx.stroke();
 
-        if (isMajor && sx - lastBottomLabelX >= minBottomGap) {
-          // Skip baseline T+no or plain calendar text if a color-coded key date pill occupies this X slot
-          const collidesWithPill = keyPillPositions.some((p) => Math.abs(p.sx - sx) < 92);
-          if (!collidesWithPill) {
-            let colStr = "";
-            if (xAxisTimeMode === "CALENDAR_DATES") {
-              const iso = resolveDateForGridCol(candles, col, timePerUnit);
-              const fmt = formatAxisCalendarTick(iso, prevBottomDatePart);
-              colStr = fmt.label;
-              prevBottomDatePart = fmt.datePart;
-            } else {
-              const inchIdx = col / subdivisions;
-              colStr = `${inchIdx}" [T+${col}]`;
-            }
+      ctx.fillStyle = charcoal;
+      ctx.font = "bold 9px 'Courier New', Courier, monospace";
+      for (let col = firstMajorColBtm; col <= endCol; col += majorStep) {
+        const sx = Math.round(pan.x + col * scaledBase) + 0.5;
+        if (sx < mainLeft || sx > mainRight) continue;
+        if (sx - lastBottomLabelX < minBottomGap) continue;
 
-            ctx.fillStyle = charcoal;
-            ctx.font = "bold 9px 'Courier New', Courier, monospace";
-            ctx.fillText(colStr, sx, mainBottom + 19);
-            lastBottomLabelX = sx;
+        // Skip baseline T+no or plain calendar text if a color-coded key date pill occupies this X slot
+        const collidesWithPill = keyPillPositions.some((p) => Math.abs(p.sx - sx) < 92);
+        if (!collidesWithPill) {
+          let colStr = "";
+          if (xAxisTimeMode === "CALENDAR_DATES") {
+            const iso = resolveDateForGridCol(candles, col, timePerUnit);
+            const fmt = formatAxisCalendarTick(iso, prevBottomDatePart);
+            colStr = fmt.label;
+            prevBottomDatePart = fmt.datePart;
+          } else {
+            const inchIdx = col / subdivisions;
+            colStr = `${inchIdx}" [T+${col}]`;
           }
+
+          ctx.fillText(colStr, sx, mainBottom + 19);
+          lastBottomLabelX = sx;
         }
       }
 

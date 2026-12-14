@@ -85,6 +85,12 @@ export const MENU_LABEL_DEFINITIONS: readonly MenuLabelDefinition[] = [
   { key: "overlays.mode.SWING_STEP", group: "OVERLAYS", defaultLabel: "Swing Steps", description: "Swing Steps Chart Display Mode button" },
   { key: "overlays.sec.GANN_OVERLAYS", group: "OVERLAYS", defaultLabel: "GANN & CHART OVERLAYS", description: "Gann & Chart Overlays section header" },
   { key: "overlays.sec.AXIS_RULERS", group: "OVERLAYS", defaultLabel: "AXIS RULERS", description: "Axis Rulers section header" },
+  { key: "overlays.axis.TOP", group: "OVERLAYS", defaultLabel: "Top", description: "Top Axis Ruler toggle" },
+  { key: "overlays.axis.BTM", group: "OVERLAYS", defaultLabel: "Btm", description: "Bottom Axis Ruler toggle" },
+  { key: "overlays.axis.LEFT", group: "OVERLAYS", defaultLabel: "Left", description: "Left Axis Ruler toggle" },
+  { key: "overlays.axis.RIGHT", group: "OVERLAYS", defaultLabel: "Right", description: "Right Axis Ruler toggle" },
+  { key: "overlays.axis.SOLID", group: "OVERLAYS", defaultLabel: "Solid Axes", description: "Solid Axes state label" },
+  { key: "overlays.axis.TRANSPARENT", group: "OVERLAYS", defaultLabel: "Transparent Axes", description: "Transparent Axes state label" },
 
   // Transparent Sheet Components
   { key: "sheets.sec.GENERAL", group: "SHEETS", defaultLabel: "GENERAL OVERLAY SHEETS", description: "General Overlay Sheets section header" },

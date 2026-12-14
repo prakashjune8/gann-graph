@@ -66,6 +66,11 @@ export interface ScriptWorkspaceSnapshot {
   importantDateToggles: Record<ImportantDateCategory, boolean>;
   shortTermRanges: Record<ShortTermRangeId, boolean>;
   showSwingVisualizer?: boolean;
+  showTopAxis?: boolean;
+  showBottomAxis?: boolean;
+  showLeftAxis?: boolean;
+  showRightAxis?: boolean;
+  isAxisTransparent?: boolean;
   pricePerUnit: number;
   autoFitY: boolean;
   customScaleLocked: boolean;
@@ -85,6 +90,15 @@ export function hasMeaningfulScriptWork(snap: ScriptWorkspaceSnapshot): boolean 
   if (snap.transparentOverlay?.enabled) return true;
   if (snap.master360Circle?.enabled) return true;
   if (snap.showSwingVisualizer) return true;
+  if (
+    snap.showTopAxis === false ||
+    snap.showBottomAxis === false ||
+    snap.showLeftAxis === false ||
+    snap.showRightAxis === false ||
+    snap.isAxisTransparent === true
+  ) {
+    return true;
+  }
   if (snap.chartMode && snap.chartMode !== "CANDLESTICK") return true;
   if (snap.customScaleLocked || snap.scaleLockMode !== "AUTO_FIT") return true;
   if (snap.timeframe && snap.timeframe !== "1D") return true;
@@ -436,6 +450,11 @@ export function loadScriptWorkspace(symbol: string): ScriptWorkspaceSnapshot | n
       },
       shortTermRanges: { D7_14: false, D21_28: false, D28_34: false },
       showSwingVisualizer: false,
+      showTopAxis: true,
+      showBottomAxis: true,
+      showLeftAxis: true,
+      showRightAxis: true,
+      isAxisTransparent: false,
       pricePerUnit: 25,
       autoFitY: true,
       customScaleLocked: false,

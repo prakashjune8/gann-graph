@@ -1487,6 +1487,8 @@ export const DraftingToolbar: React.FC<DraftingToolbarProps> = ({
               <div style={{ display: "grid", gridTemplateColumns: "repeat(4, 1fr)", gap: "4px" }}>
                 <button
                   onClick={toggleTopAxis}
+                  onContextMenu={onRenameContext("overlays.axis.TOP", "Top", "Top Axis Ruler Toggle")}
+                  title="Toggle Top Axis Ruler (Right-click to rename)"
                   style={{
                     ...buttonStyle,
                     padding: "4px 4px",
@@ -1498,10 +1500,12 @@ export const DraftingToolbar: React.FC<DraftingToolbarProps> = ({
                     fontWeight: showTopAxis ? "bold" : "normal",
                   }}
                 >
-                  Top
+                  {getLabel("overlays.axis.TOP", "Top")}
                 </button>
                 <button
                   onClick={toggleBottomAxis}
+                  onContextMenu={onRenameContext("overlays.axis.BTM", "Btm", "Bottom Axis Ruler Toggle")}
+                  title="Toggle Bottom Axis Ruler (Right-click to rename)"
                   style={{
                     ...buttonStyle,
                     padding: "4px 4px",
@@ -1513,10 +1517,12 @@ export const DraftingToolbar: React.FC<DraftingToolbarProps> = ({
                     fontWeight: showBottomAxis ? "bold" : "normal",
                   }}
                 >
-                  Btm
+                  {getLabel("overlays.axis.BTM", "Btm")}
                 </button>
                 <button
                   onClick={toggleLeftAxis}
+                  onContextMenu={onRenameContext("overlays.axis.LEFT", "Left", "Left Axis Ruler Toggle")}
+                  title="Toggle Left Axis Ruler (Right-click to rename)"
                   style={{
                     ...buttonStyle,
                     padding: "4px 4px",
@@ -1528,10 +1534,12 @@ export const DraftingToolbar: React.FC<DraftingToolbarProps> = ({
                     fontWeight: showLeftAxis ? "bold" : "normal",
                   }}
                 >
-                  Left
+                  {getLabel("overlays.axis.LEFT", "Left")}
                 </button>
                 <button
                   onClick={toggleRightAxis}
+                  onContextMenu={onRenameContext("overlays.axis.RIGHT", "Right", "Right Axis Ruler Toggle")}
+                  title="Toggle Right Axis Ruler (Right-click to rename)"
                   style={{
                     ...buttonStyle,
                     padding: "4px 4px",
@@ -1543,11 +1551,17 @@ export const DraftingToolbar: React.FC<DraftingToolbarProps> = ({
                     fontWeight: showRightAxis ? "bold" : "normal",
                   }}
                 >
-                  Right
+                  {getLabel("overlays.axis.RIGHT", "Right")}
                 </button>
               </div>
               <button
                 onClick={toggleAxisTransparency}
+                onContextMenu={onRenameContext(
+                  isAxisTransparent ? "overlays.axis.TRANSPARENT" : "overlays.axis.SOLID",
+                  isAxisTransparent ? "Transparent Axes" : "Solid Axes",
+                  isAxisTransparent ? "Transparent Axes Label" : "Solid Axes Label"
+                )}
+                title="Toggle Solid / Transparent Axis Rulers (Right-click to rename)"
                 style={{
                   ...buttonStyle,
                   display: "flex",
@@ -1562,7 +1576,11 @@ export const DraftingToolbar: React.FC<DraftingToolbarProps> = ({
                   fontWeight: isAxisTransparent ? "bold" : "normal",
                 }}
               >
-                <span>{isAxisTransparent ? "🌓 Transparent Axes" : "🌔 Solid Axes"}</span>
+                <span>
+                  {isAxisTransparent
+                    ? `🌓 ${getLabel("overlays.axis.TRANSPARENT", "Transparent Axes")}`
+                    : `🌔 ${getLabel("overlays.axis.SOLID", "Solid Axes")}`}
+                </span>
                 <span>Toggle</span>
               </button>
 

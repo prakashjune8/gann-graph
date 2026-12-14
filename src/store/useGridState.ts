@@ -1698,6 +1698,11 @@ export const useGridState = create<GridState>((set, get) => ({
       },
       shortTermRanges: { D7_14: false, D21_28: false, D28_34: false },
       showSwingVisualizer: false,
+      showTopAxis: true,
+      showBottomAxis: true,
+      showLeftAxis: true,
+      showRightAxis: true,
+      isAxisTransparent: false,
       chartMode: "CANDLESTICK",
       autoFitY: true,
       customScaleLocked: false,
@@ -1780,6 +1785,11 @@ export const useGridState = create<GridState>((set, get) => ({
         D28_34: Boolean(snap.shortTermRanges?.D28_34),
       },
       showSwingVisualizer: Boolean(snap.showSwingVisualizer),
+      showTopAxis: snap.showTopAxis !== undefined ? Boolean(snap.showTopAxis) : true,
+      showBottomAxis: snap.showBottomAxis !== undefined ? Boolean(snap.showBottomAxis) : true,
+      showLeftAxis: snap.showLeftAxis !== undefined ? Boolean(snap.showLeftAxis) : true,
+      showRightAxis: snap.showRightAxis !== undefined ? Boolean(snap.showRightAxis) : true,
+      isAxisTransparent: Boolean(snap.isAxisTransparent),
       chartMode: sanitizeChartMode(snap.chartMode),
       pricePerUnit:
         Number.isFinite(snap.pricePerUnit) && snap.pricePerUnit > 0
@@ -1822,6 +1832,11 @@ export const useGridState = create<GridState>((set, get) => ({
       importantDateToggles: s.importantDateToggles,
       shortTermRanges: s.shortTermRanges,
       showSwingVisualizer: s.showSwingVisualizer,
+      showTopAxis: s.showTopAxis,
+      showBottomAxis: s.showBottomAxis,
+      showLeftAxis: s.showLeftAxis,
+      showRightAxis: s.showRightAxis,
+      isAxisTransparent: s.isAxisTransparent,
       chartMode: s.chartMode,
       pricePerUnit: s.pricePerUnit,
       autoFitY: s.autoFitY,
@@ -1829,11 +1844,31 @@ export const useGridState = create<GridState>((set, get) => ({
       scaleLockMode: s.scaleLockMode,
     });
   },
-  toggleTopAxis: () => set((s) => ({ showTopAxis: !s.showTopAxis })),
-  toggleBottomAxis: () => set((s) => ({ showBottomAxis: !s.showBottomAxis })),
-  toggleLeftAxis: () => set((s) => ({ showLeftAxis: !s.showLeftAxis })),
-  toggleRightAxis: () => set((s) => ({ showRightAxis: !s.showRightAxis })),
-  toggleAxisTransparency: () => set((s) => ({ isAxisTransparent: !s.isAxisTransparent })),
+  toggleTopAxis: () => {
+    set((s) => ({ showTopAxis: !s.showTopAxis }));
+    const s = get();
+    s.saveCurrentScriptWorkspace(s.activeSymbol, s.timePerUnit);
+  },
+  toggleBottomAxis: () => {
+    set((s) => ({ showBottomAxis: !s.showBottomAxis }));
+    const s = get();
+    s.saveCurrentScriptWorkspace(s.activeSymbol, s.timePerUnit);
+  },
+  toggleLeftAxis: () => {
+    set((s) => ({ showLeftAxis: !s.showLeftAxis }));
+    const s = get();
+    s.saveCurrentScriptWorkspace(s.activeSymbol, s.timePerUnit);
+  },
+  toggleRightAxis: () => {
+    set((s) => ({ showRightAxis: !s.showRightAxis }));
+    const s = get();
+    s.saveCurrentScriptWorkspace(s.activeSymbol, s.timePerUnit);
+  },
+  toggleAxisTransparency: () => {
+    set((s) => ({ isAxisTransparent: !s.isAxisTransparent }));
+    const s = get();
+    s.saveCurrentScriptWorkspace(s.activeSymbol, s.timePerUnit);
+  },
   toggleCrosshair: () => set((s) => ({ showCrosshair: !s.showCrosshair })),
 
   setTimePerUnit: (timePerUnit) => set({ timePerUnit }),
@@ -2297,6 +2332,13 @@ onWorkspacesHydrated(() => {
   const snap = loadScriptWorkspace(sym);
   if (snap && !s.showSwingVisualizer && snap.showSwingVisualizer) {
     updates.showSwingVisualizer = true;
+  }
+  if (snap) {
+    if (snap.showTopAxis === false && s.showTopAxis) updates.showTopAxis = false;
+    if (snap.showBottomAxis === false && s.showBottomAxis) updates.showBottomAxis = false;
+    if (snap.showLeftAxis === false && s.showLeftAxis) updates.showLeftAxis = false;
+    if (snap.showRightAxis === false && s.showRightAxis) updates.showRightAxis = false;
+    if (snap.isAxisTransparent === true && !s.isAxisTransparent) updates.isAxisTransparent = true;
   }
   if (Object.keys(updates).length > 0) {
     useGridState.setState(updates);
