@@ -3,6 +3,7 @@ import { resolveAngleDisplayCol } from "../custom-angles";
 import {
   CalloutRect,
   MeasurementScaleMode,
+  sanitizeMeasurementScaleMode,
   formatInrPrice,
   formatCoordDateTime,
   formatAnchorCoordinate,
@@ -37,6 +38,8 @@ export interface IndependentLineDrawing {
   color: string;
   lineWidth: number;
   createdAt: number;
+  /** Optional retained measurement mode captured when this line was drawn. */
+  measurementMode?: MeasurementScaleMode;
 }
 
 export interface PendingLinePreview {
@@ -190,6 +193,13 @@ export function sanitizeLineDrawing(raw: unknown, fallbackIndex = 0): Independen
     typeof r.endDate === "string" && r.endDate.trim().length > 0 ? r.endDate.trim() : undefined;
   const createdAt =
     typeof r.createdAt === "number" && Number.isFinite(r.createdAt) ? r.createdAt : Date.now();
+  const measurementMode =
+    typeof r.measurementMode === "string" &&
+    (r.measurementMode === "PRICE" ||
+      r.measurementMode === "TIME" ||
+      r.measurementMode === "PRICE_TIME")
+      ? sanitizeMeasurementScaleMode(r.measurementMode)
+      : undefined;
 
   return {
     id,
@@ -203,6 +213,7 @@ export function sanitizeLineDrawing(raw: unknown, fallbackIndex = 0): Independen
     color,
     lineWidth,
     createdAt,
+    ...(measurementMode ? { measurementMode } : {}),
   };
 }
 
@@ -465,8 +476,8 @@ export function renderIndependentLineDrawings(params: {
       ctx.lineTo(q1ClipRight, ySnap);
       ctx.stroke();
 
+      const handleX = Math.max(q1ClipLeft + 14, Math.min(q1ClipRight - 14, p.x));
       if (isSelected || isHovered) {
-        const handleX = Math.max(q1ClipLeft + 14, Math.min(q1ClipRight - 14, p.x));
         ctx.fillStyle = "#FFFFFF";
         ctx.strokeStyle = strokeColor;
         ctx.lineWidth = 1.6;
@@ -474,20 +485,21 @@ export function renderIndependentLineDrawings(params: {
         ctx.arc(handleX, ySnap, isSelected ? 4.5 : 3.5, 0, Math.PI * 2);
         ctx.fill();
         ctx.stroke();
-
-        // Compact Price (₹) callout pill for active/hovered/selected Horizontal Line
-        drawClampedCalloutPill({
-          ctx,
-          text: `─ ${formatInrPrice(line.startPrice)}`,
-          anchorX: handleX,
-          anchorY: ySnap,
-          color: strokeColor,
-          bounds: { left: q1ClipLeft, right: q1ClipRight, top: q1ClipTop, bottom: q1ClipBottom },
-          offsetY: -15,
-          hasOverlayHud,
-          occupiedRects,
-        });
       }
+
+      // Retain compact Price (₹) callout pill on all visible Horizontal Lines
+      drawClampedCalloutPill({
+        ctx,
+        text: `─ ${formatInrPrice(line.startPrice)}`,
+        anchorX: handleX,
+        anchorY: ySnap,
+        color: strokeColor,
+        bounds: { left: q1ClipLeft, right: q1ClipRight, top: q1ClipTop, bottom: q1ClipBottom },
+        offsetY: -15,
+        bgAlpha: isSelected || isHovered ? 0.94 : 0.86,
+        hasOverlayHud,
+        occupiedRects,
+      });
     } else if (line.type === "VERTICAL") {
       const p = worldToScreen(sCol * baseUnit, priceToWorldY(Math.max(0, line.startPrice)));
       if (p.x < q1ClipLeft - 4 || p.x > q1ClipRight + 4) {
@@ -512,8 +524,8 @@ export function renderIndependentLineDrawings(params: {
       ctx.lineTo(xSnap, q1ClipBottom);
       ctx.stroke();
 
+      const handleY = Math.max(q1ClipTop + 14, Math.min(q1ClipBottom - 14, p.y));
       if (isSelected || isHovered) {
-        const handleY = Math.max(q1ClipTop + 14, Math.min(q1ClipBottom - 14, p.y));
         ctx.fillStyle = "#FFFFFF";
         ctx.strokeStyle = strokeColor;
         ctx.lineWidth = 1.6;
@@ -521,21 +533,22 @@ export function renderIndependentLineDrawings(params: {
         ctx.arc(xSnap, handleY, isSelected ? 4.5 : 3.5, 0, Math.PI * 2);
         ctx.fill();
         ctx.stroke();
-
-        // Compact Date/Time callout pill for active/hovered/selected Vertical Line
-        const dtLabel = formatCoordDateTime(line.startDate, sCol, candles, currentTimeframe);
-        drawClampedCalloutPill({
-          ctx,
-          text: `│ ${dtLabel}`,
-          anchorX: xSnap,
-          anchorY: handleY,
-          color: strokeColor,
-          bounds: { left: q1ClipLeft, right: q1ClipRight, top: q1ClipTop, bottom: q1ClipBottom },
-          offsetY: -16,
-          hasOverlayHud,
-          occupiedRects,
-        });
       }
+
+      // Retain compact Date/Time callout pill on all visible Vertical Lines
+      const dtLabel = formatCoordDateTime(line.startDate, sCol, candles, currentTimeframe);
+      drawClampedCalloutPill({
+        ctx,
+        text: `│ ${dtLabel}`,
+        anchorX: xSnap,
+        anchorY: handleY,
+        color: strokeColor,
+        bounds: { left: q1ClipLeft, right: q1ClipRight, top: q1ClipTop, bottom: q1ClipBottom },
+        offsetY: -16,
+        bgAlpha: isSelected || isHovered ? 0.94 : 0.86,
+        hasOverlayHud,
+        occupiedRects,
+      });
     } else {
       // 2-Point Line Drawing: TRENDLINE (finite), RAY (A -> B forward), or EXTENDED (bidirectional)
       const p1 = worldToScreen(sCol * baseUnit, priceToWorldY(safeNonNeg(line.startPrice)));
@@ -589,21 +602,28 @@ export function renderIndependentLineDrawings(params: {
         ctx.stroke();
       }
 
-      // Compact Start/End & span pills ONLY when hovered or selected (skip off-screen anchors, prevent pill collisions)
-      if (isSelected || isHovered) {
-        const bounds = { left: q1ClipLeft, right: q1ClipRight, top: q1ClipTop, bottom: q1ClipBottom };
-        const inView = (pt: Point2D) =>
-          pt.x >= bounds.left - 8 &&
-          pt.x <= bounds.right + 8 &&
-          pt.y >= bounds.top - 8 &&
-          pt.y <= bounds.bottom + 8;
+      // Retain measurement readouts on all committed Trendlines (even when a 2nd consecutive line is drawn)
+      // and retain compact span pill on unselected Ray/Extended lines; each line keeps its own captured measurementMode.
+      const lineMode = line.measurementMode ?? measurementScaleMode;
+      const showAnchorPills = mode === "TRENDLINE" || isSelected || isHovered;
+      const pillAlpha = isSelected || isHovered ? 0.94 : 0.86;
+      const bounds = { left: q1ClipLeft, right: q1ClipRight, top: q1ClipTop, bottom: q1ClipBottom };
+      const inView = (pt: Point2D) =>
+        pt.x >= bounds.left - 8 &&
+        pt.x <= bounds.right + 8 &&
+        pt.y >= bounds.top - 8 &&
+        pt.y <= bounds.bottom + 8;
+      const segLen = Math.hypot(p2.x - p1.x, p2.y - p1.y);
+      const p1Above = p1.y <= p2.y;
+
+      if (showAnchorPills) {
         const startText = formatAnchorCoordinate(
           line.startDate,
           sCol,
           line.startPrice,
           candles,
           currentTimeframe,
-          measurementScaleMode
+          lineMode
         );
         const endText = formatAnchorCoordinate(
           line.endDate,
@@ -611,10 +631,8 @@ export function renderIndependentLineDrawings(params: {
           line.endPrice,
           candles,
           currentTimeframe,
-          measurementScaleMode
+          lineMode
         );
-        const segLen = Math.hypot(p2.x - p1.x, p2.y - p1.y);
-        const p1Above = p1.y <= p2.y;
 
         if (inView(p1)) {
           drawClampedCalloutPill({
@@ -625,6 +643,7 @@ export function renderIndependentLineDrawings(params: {
             color: strokeColor,
             bounds,
             offsetY: p1Above ? -16 : 16,
+            bgAlpha: pillAlpha,
             hasOverlayHud,
             occupiedRects,
           });
@@ -639,34 +658,35 @@ export function renderIndependentLineDrawings(params: {
             color: strokeColor,
             bounds,
             offsetY: p1Above ? 16 : -16,
+            bgAlpha: pillAlpha,
             hasOverlayHud,
             occupiedRects,
           });
         }
+      }
 
-        const midPt = { x: (clipped.a.x + clipped.b.x) / 2, y: (clipped.a.y + clipped.b.y) / 2 };
-        if (segLen >= 72 || (!inView(p1) && !inView(p2))) {
-          const spanText = formatTrendlineSpan(
-            sCol,
-            line.startPrice,
-            eCol,
-            line.endPrice,
-            currentTimeframe,
-            measurementScaleMode
-          );
-          drawClampedCalloutPill({
-            ctx,
-            text: spanText,
-            anchorX: inView(p1) && inView(p2) ? (p1.x + p2.x) / 2 : midPt.x,
-            anchorY: inView(p1) && inView(p2) ? (p1.y + p2.y) / 2 : midPt.y,
-            color: strokeColor,
-            bounds,
-            offsetY: -15,
-            bgAlpha: 0.92,
-            hasOverlayHud,
-            occupiedRects,
-          });
-        }
+      const midPt = { x: (clipped.a.x + clipped.b.x) / 2, y: (clipped.a.y + clipped.b.y) / 2 };
+      if (segLen >= 72 || (!inView(p1) && !inView(p2))) {
+        const spanText = formatTrendlineSpan(
+          sCol,
+          line.startPrice,
+          eCol,
+          line.endPrice,
+          currentTimeframe,
+          lineMode
+        );
+        drawClampedCalloutPill({
+          ctx,
+          text: spanText,
+          anchorX: inView(p1) && inView(p2) ? (p1.x + p2.x) / 2 : midPt.x,
+          anchorY: inView(p1) && inView(p2) ? (p1.y + p2.y) / 2 : midPt.y,
+          color: strokeColor,
+          bounds,
+          offsetY: -15,
+          bgAlpha: isSelected || isHovered ? 0.94 : 0.88,
+          hasOverlayHud,
+          occupiedRects,
+        });
       }
     }
 

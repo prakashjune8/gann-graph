@@ -100,13 +100,14 @@ const LineDrawingsPopoverList: React.FC<{
         } else if (ln.type === "VERTICAL") {
           coordSummary = formatCoordDateTime(ln.startDate, sCol, candles, activeTf);
         } else {
+          const lineMode = ln.measurementMode ?? measurementScaleMode;
           const sCoord = formatAnchorCoordinate(
             ln.startDate,
             sCol,
             ln.startPrice,
             candles,
             activeTf,
-            measurementScaleMode
+            lineMode
           );
           const eCoord = formatAnchorCoordinate(
             ln.endDate,
@@ -114,7 +115,7 @@ const LineDrawingsPopoverList: React.FC<{
             ln.endPrice,
             candles,
             activeTf,
-            measurementScaleMode
+            lineMode
           );
           const span = formatTrendlineSpan(
             sCol,
@@ -122,7 +123,7 @@ const LineDrawingsPopoverList: React.FC<{
             eCol,
             ln.endPrice,
             activeTf,
-            measurementScaleMode
+            lineMode
           );
           coordSummary = `${sCoord} → ${eCoord} · ${span}`;
         }

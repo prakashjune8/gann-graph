@@ -339,6 +339,9 @@ class VaultJsApi:
                     entry["startDate"] = s_date.strip()
                 if isinstance(e_date, str) and e_date.strip():
                     entry["endDate"] = e_date.strip()
+                raw_mm = item.get("measurementMode")
+                if isinstance(raw_mm, str) and raw_mm.strip().upper() in {"PRICE", "TIME", "PRICE_TIME"}:
+                    entry["measurementMode"] = raw_mm.strip().upper()
                 clean_list.append(entry)
             if clean_list:
                 clean_map[sym_key] = clean_list

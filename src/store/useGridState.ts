@@ -757,6 +757,7 @@ export const useGridState = create<GridState>((set, get) => ({
         color: typeof line.color === "string" && line.color.trim() ? line.color.trim() : getDefaultLineColor(line.type),
         lineWidth: Math.max(0.5, Math.min(8, rawLw)),
         createdAt: Date.now(),
+        measurementMode: line.measurementMode ?? s.measurementScaleMode,
       };
       const nextLines = [...s.lineDrawings, nextLine];
       LineDiskBridge.saveLinesForSymbol(s.activeSymbol, nextLines);
