@@ -11,7 +11,7 @@ import webview
 from webview import settings as webview_settings
 
 _BULLION_RE = re.compile(
-    r"(?:^|[^A-Z])(GOLD(?:M|MINI|GUINEA|PETAL|TEN|BEES)?|SILVER(?:M|MIC|MINI|BEES)?|BULLION|XAU|XAG)",
+    r"(?:GOLD(?:M|MINI|GUINEA|PETAL|TEN|BEES)?|SILVER(?:M|MIC|MINI|BEES)?|BULLION|BULLDEX|MCXBULLDEX|XAU(?:USD)?|XAG(?:USD)?|PLATINUM|PALLADIUM)",
     re.IGNORECASE,
 )
 

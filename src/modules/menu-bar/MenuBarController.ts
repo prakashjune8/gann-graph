@@ -374,6 +374,8 @@ class MenuBarControllerClass {
     const handleOutsideClick = (e: MouseEvent) => {
       const active = useGridState.getState().activeToolbarPanel;
       if (active === "NONE") return;
+      const targetEl = e.target as HTMLElement | null;
+      if (targetEl?.closest?.("[data-rename-dialog]")) return;
       if (
         DROPDOWN_SHELVES.has(active) &&
         containerRef.current &&
@@ -386,6 +388,7 @@ class MenuBarControllerClass {
     const handleEsc = (e: KeyboardEvent) => {
       const active = useGridState.getState().activeToolbarPanel;
       if (active === "NONE") return;
+      if (document.querySelector("[data-rename-dialog] input")) return;
       if (e.key === "Escape") {
         e.preventDefault();
         this.closeAll();

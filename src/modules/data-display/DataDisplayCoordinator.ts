@@ -450,6 +450,7 @@ class DataDisplayCoordinatorEngine {
 
     this.state.activeSymbol = symbol;
     this.state.activeTimeframe = timeframe;
+    useGridState.getState().setActiveSymbol(symbol);
 
     const res = await this.displayVaultSeries({ symbol, timeframe });
     if (this.state.activeSymbol !== symbol || this.state.activeTimeframe !== timeframe) {
@@ -530,6 +531,7 @@ class DataDisplayCoordinatorEngine {
 
     this.state.activeSymbol = symbol;
     this.state.activeTimeframe = targetTf;
+    gridStore.setActiveSymbol(symbol);
     if (typeof localStorage !== "undefined") {
       localStorage.setItem("gann_active_timeframe", targetTf);
     }

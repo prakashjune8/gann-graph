@@ -1307,14 +1307,14 @@ export const DraftingToolbar: React.FC<DraftingToolbarProps> = ({
         <div style={{ position: "relative" }}>
           <button
             onClick={() => {
-              setIsSeedModalOpen(false);
-              setOpenMenu((prev) => (prev === "OVERLAYS" ? "NONE" : "OVERLAYS"));
+              setIsMoreMenuOpen(false);
+              MenuBarController.toggleFrontline("OVERLAYS");
             }}
             onContextMenu={onRenameContext("frontline.OVERLAYS", "Overlays", "Frontline Overlays Menu")}
             style={MenuBarUISupport.getFrontlinePillStyle({
               active: openMenu === "OVERLAYS" || activeOverlayCount > 0,
             })}
-            title="Overlays Shelf: Chart Mode, Patterns, Volume, 1x1 Ray, Genesis Nodes, 3-Day Swings, Octave Levels & Axis Rulers (Right-click to rename)"
+            title="Overlays Shelf: Hybrid, Candlesticks, OHLC Bars, Swing Steps, 3-Day Swings & Axis Rulers (Right-click to rename)"
           >
             <span>🗂</span>
             {!barLayout.isCompactViewport && <span>{getLabel("frontline.OVERLAYS", "Overlays")}</span>}
@@ -1328,23 +1328,9 @@ export const DraftingToolbar: React.FC<DraftingToolbarProps> = ({
           {openMenu === "OVERLAYS" && (
             <div
               style={{
-                position: "absolute",
-                top: "100%",
-                left: 0,
-                marginTop: "6px",
-                width: "312px",
-                maxHeight: "calc(100vh - 110px)",
-                overflowY: "auto",
-                backgroundColor: "#FAF9F5",
-                border: "1.5px solid #2E7D32",
-                borderRadius: "6px",
+                ...MenuBarUISupport.getPopoverStyle({ width: "312px", borderColor: "#2E7D32" }),
                 padding: "9px",
-                boxShadow: "0 8px 24px rgba(30, 42, 36, 0.20)",
-                zIndex: 1000,
-                display: "flex",
-                flexDirection: "column",
                 gap: "7px",
-                fontFamily: "'Courier New', Courier, monospace",
               }}
             >
               {/* Sub-group A: Chart Display Style */}
@@ -1451,7 +1437,8 @@ export const DraftingToolbar: React.FC<DraftingToolbarProps> = ({
                     }
                     setOverlayVersion((v) => v + 1);
                   }}
-                  title="Delete / clear all active Gann & chart overlays at once"
+                  onContextMenu={onRenameContext("overlays.DELETE_ALL", "Delete All Overlays", "Delete All Overlays Button")}
+                  title="Delete / clear all active overlays at once (Right-click to rename)"
                   style={{
                     ...buttonStyle,
                     width: "100%",
@@ -1465,7 +1452,7 @@ export const DraftingToolbar: React.FC<DraftingToolbarProps> = ({
                     fontWeight: "bold",
                   }}
                 >
-                  🗑 Delete All Overlays
+                  🗑 {getLabel("overlays.DELETE_ALL", "Delete All Overlays")}
                 </button>
               )}
 
@@ -3387,11 +3374,13 @@ export const DraftingToolbar: React.FC<DraftingToolbarProps> = ({
       )}
 
       {/* Quick Rename Dialog (Right-Click any frontline menu or shelf component) */}
-      <QuickRenameDialog
-        target={quickRenameTarget}
-        onClose={() => setQuickRenameTarget(null)}
-        onConfirmed={(msg) => MenuBarController.showToast(msg)}
-      />
+      <div data-rename-dialog="true">
+        <QuickRenameDialog
+          target={quickRenameTarget}
+          onClose={() => setQuickRenameTarget(null)}
+          onConfirmed={(msg) => MenuBarController.showToast(msg)}
+        />
+      </div>
 
       {/* Full Rename Menus & Components Manager Modal */}
       <RenameMenuManagerModal
