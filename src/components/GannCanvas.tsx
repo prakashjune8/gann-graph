@@ -682,48 +682,100 @@ export const GannCanvas: React.FC<GannCanvasProps> = ({
       }
     }
 
-    // 1. Volume Histogram Bars
-    if (showVolumeBars && visEndIdx > visStartIdx) {
+    // 1. Volume Histogram Bars (Quadrant I & Active Ruler Clipped, Zero-Volume Guarded, Batched LOD)
+    if (showVolumeBars && visEndIdx > visStartIdx && q1PlotW > 0 && q1PlotH > 0) {
       ctx.save();
-      let maxVol = 1;
-      for (let i = visStartIdx; i < visEndIdx; i++) {
-        const c = candles[i];
-        if (c.gridCol < 0 || c.low < 0) continue;
-        if (c.volume > maxVol) maxVol = c.volume;
-      }
-      const volumeChartHeight = 60;
-      const volumeBaseY = mainBottom - 2;
+      ctx.beginPath();
+      ctx.rect(q1PlotLeft, q1PlotTop, q1PlotW, q1PlotH);
+      ctx.clip();
 
+      // Compute peak volume strictly across visible on-screen Quadrant I bars
+      let maxVol = 0;
       for (let i = visStartIdx; i < visEndIdx; i++) {
         const c = candles[i];
         if (c.gridCol < 0 || c.low < 0) continue;
         const colScreenX = pan.x + c.gridCol * scaledBase;
-        if (colScreenX < mainLeft || colScreenX > mainRight) continue;
-
-        const barWidth = Math.max(3, scaledBase * 0.7);
-        const barHeight = (c.volume / maxVol) * volumeChartHeight;
-        const isBull = c.close >= c.open;
-
-        ctx.fillStyle = isBull ? DRAFTING_THEME.volumeBull : DRAFTING_THEME.volumeBear;
-        ctx.fillRect(
-          colScreenX - barWidth / 2,
-          volumeBaseY - barHeight,
-          barWidth,
-          barHeight
-        );
-        ctx.strokeStyle = isBull ? "rgba(46, 125, 50, 0.6)" : "rgba(198, 40, 40, 0.6)";
-        ctx.lineWidth = 0.8;
-        ctx.strokeRect(
-          colScreenX - barWidth / 2,
-          volumeBaseY - barHeight,
-          barWidth,
-          barHeight
-        );
+        if (colScreenX < q1PlotLeft || colScreenX > q1PlotRight) continue;
+        if (Number.isFinite(c.volume) && c.volume > maxVol) {
+          maxVol = c.volume;
+        }
       }
 
-      ctx.fillStyle = "rgba(74, 120, 102, 0.70)";
-      ctx.font = "9px 'Courier New', monospace";
-      ctx.fillText("VOLUME HISTOGRAM", mainLeft + 20, volumeBaseY - volumeChartHeight - 4);
+      const volumeBaseY = Math.min(mainBottom - 2, Math.round(pan.y));
+      const volumeChartHeight = Math.max(20, Math.min(60, Math.floor(q1PlotH * 0.22)));
+
+      if (maxVol <= 0) {
+        // Zero-volume index/series (e.g. NIFTY 50 Spot): skip drawing bars to prevent bottom streaks
+        if (volumeBaseY - 6 >= q1PlotTop + 10) {
+          ctx.fillStyle = "rgba(74, 120, 102, 0.72)";
+          ctx.font = "9px 'Courier New', monospace";
+          ctx.fillText("VOLUME: N/A", q1PlotLeft + 10, volumeBaseY - 6);
+        }
+      } else {
+        if (scaledBase < 3.0) {
+          // Batched 2-draw-call zoom-out LOD with per-pixel max-height bucketing (zero 3px overdraw)
+          const pixelBuckets = new Map<number, { h: number; isBull: boolean }>();
+          for (let i = visStartIdx; i < visEndIdx; i++) {
+            const c = candles[i];
+            if (c.gridCol < 0 || c.low < 0) continue;
+            if (!Number.isFinite(c.volume) || c.volume <= 0) continue;
+            const px = Math.round(pan.x + c.gridCol * scaledBase);
+            if (px < q1PlotLeft || px > q1PlotRight) continue;
+            const h = Math.max(1, (c.volume / maxVol) * volumeChartHeight);
+            const prev = pixelBuckets.get(px);
+            if (!prev || h > prev.h) {
+              pixelBuckets.set(px, { h, isBull: c.close >= c.open });
+            }
+          }
+
+          ctx.fillStyle = DRAFTING_THEME.volumeBull;
+          ctx.beginPath();
+          pixelBuckets.forEach((b, px) => {
+            if (b.isBull) ctx.rect(px, volumeBaseY - b.h, 1, b.h);
+          });
+          ctx.fill();
+
+          ctx.fillStyle = DRAFTING_THEME.volumeBear;
+          ctx.beginPath();
+          pixelBuckets.forEach((b, px) => {
+            if (!b.isBull) ctx.rect(px, volumeBaseY - b.h, 1, b.h);
+          });
+          ctx.fill();
+        } else {
+          const barWidth = Math.max(2, Math.round(scaledBase * 0.68));
+          const halfW = barWidth / 2;
+          for (let i = visStartIdx; i < visEndIdx; i++) {
+            const c = candles[i];
+            if (c.gridCol < 0 || c.low < 0) continue;
+            if (!Number.isFinite(c.volume) || c.volume <= 0) continue;
+            const colScreenX = pan.x + c.gridCol * scaledBase;
+            if (colScreenX < q1PlotLeft - halfW || colScreenX > q1PlotRight + halfW) continue;
+
+            const barHeight = Math.max(1, (c.volume / maxVol) * volumeChartHeight);
+            const isBull = c.close >= c.open;
+            const x = Math.round(colScreenX - halfW);
+            const y = volumeBaseY - barHeight;
+
+            ctx.fillStyle = isBull ? DRAFTING_THEME.volumeBull : DRAFTING_THEME.volumeBear;
+            ctx.fillRect(x, y, barWidth, barHeight);
+            ctx.strokeStyle = isBull ? "rgba(46, 125, 50, 0.55)" : "rgba(198, 40, 40, 0.55)";
+            ctx.lineWidth = 0.8;
+            ctx.strokeRect(x, y, barWidth, barHeight);
+          }
+        }
+
+        const peakLabel =
+          maxVol >= 1_000_000
+            ? `${(maxVol / 1_000_000).toFixed(2)}M`
+            : maxVol >= 1_000
+            ? `${(maxVol / 1_000).toFixed(1)}K`
+            : Math.round(maxVol).toLocaleString("en-IN");
+        const labelY = Math.max(q1PlotTop + 12, volumeBaseY - volumeChartHeight - 4);
+        ctx.fillStyle = "rgba(74, 120, 102, 0.78)";
+        ctx.font = "9px 'Courier New', monospace";
+        ctx.fillText(`VOLUME \u00B7 Peak ${peakLabel}`, q1PlotLeft + 10, labelY);
+      }
+
       ctx.restore();
     }
 

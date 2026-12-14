@@ -1680,7 +1680,11 @@ export const useGridState = create<GridState>((set, get) => ({
     const s = get();
     s.saveCurrentScriptWorkspace(s.activeSymbol, s.timePerUnit);
   },
-  setShowVolumeBars: (show) => set({ showVolumeBars: show }),
+  setShowVolumeBars: (show) => {
+    set({ showVolumeBars: show });
+    const s = get();
+    s.saveCurrentScriptWorkspace(s.activeSymbol, s.timePerUnit);
+  },
   setShowGannRay: (show) => set({ showGannRay: show }),
   resetWorkspaceToPureBarGraph: () =>
     set({
@@ -2317,6 +2321,9 @@ onWorkspacesHydrated(() => {
   const snap = loadScriptWorkspace(sym);
   if (snap && !s.showPatterns && snap.showPatterns) {
     updates.showPatterns = true;
+  }
+  if (snap && !s.showVolumeBars && snap.showVolumeBars) {
+    updates.showVolumeBars = true;
   }
   if (Object.keys(updates).length > 0) {
     useGridState.setState(updates);

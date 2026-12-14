@@ -103,7 +103,8 @@ export function normalizeRawMarketBars(rawBars: RawMarketBar[]): RawMarketBar[] 
     let high = Number(b.high);
     let low = Number(b.low);
     const close = Number(b.close);
-    const volume = Number(b.volume || 0);
+    const rawVolume = Number(b.volume);
+    const volume = Number.isFinite(rawVolume) && rawVolume > 0 ? rawVolume : 0;
 
     if (!Number.isFinite(close) || close <= 0) continue;
 
@@ -118,7 +119,7 @@ export function normalizeRawMarketBars(rawBars: RawMarketBar[]): RawMarketBar[] 
       high,
       low,
       close,
-      volume: Math.max(0, volume),
+      volume,
       epochMs,
     });
   }
