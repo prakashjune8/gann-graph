@@ -548,8 +548,9 @@ class DataDisplayCoordinatorEngine {
     if (this.state.activeSymbol !== symbol || this.state.activeTimeframe !== targetTf) {
       return res;
     }
-    if (res.success && savedWorkspace) {
-      gridStore.applyScriptWorkspaceSnapshot(savedWorkspace);
+    const latestWorkspace = loadScriptWorkspace(symbol) || savedWorkspace;
+    if (res.success && latestWorkspace) {
+      gridStore.applyScriptWorkspaceSnapshot(latestWorkspace);
       const updated = useGridState.getState();
       updated.jumpToLatest(
         updated.screenWidth || window.innerWidth,

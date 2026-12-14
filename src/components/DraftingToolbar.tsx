@@ -309,6 +309,14 @@ export const DraftingToolbar: React.FC<DraftingToolbarProps> = ({
     });
   }, []);
 
+  // Clear transient sheet validation errors whenever the SHEETS popover closes (P2-3)
+  useEffect(() => {
+    if (openMenu !== "SHEETS") {
+      setCustomGenError(null);
+      setCustomPermError(null);
+    }
+  }, [openMenu]);
+
   const { getLabel, getDefaultLabel, hasCustomLabel, customCount: customLabelCount } = useMenuLabels();
 
   const onRenameContext = (key: string, fallbackDefault?: string, contextTitle?: string) => (
@@ -1589,8 +1597,8 @@ export const DraftingToolbar: React.FC<DraftingToolbarProps> = ({
         <div style={{ position: "relative" }}>
           <button
             onClick={() => {
-              setIsSeedModalOpen(false);
-              setOpenMenu((prev) => (prev === "SHEETS" ? "NONE" : "SHEETS"));
+              setIsMoreMenuOpen(false);
+              MenuBarController.toggleFrontline("SHEETS");
             }}
             onContextMenu={onRenameContext("frontline.SHEETS", "Sheet", "Frontline Transparent Sheet Menu")}
             style={MenuBarUISupport.getFrontlinePillStyle({
@@ -1639,6 +1647,13 @@ export const DraftingToolbar: React.FC<DraftingToolbarProps> = ({
                       onClick={(e) => {
                         e.stopPropagation();
                         OverlaySheetRegistry.resetGeneralSheets();
+                        if (
+                          transparentOverlay.enabled &&
+                          transparentOverlay.mode === "GENERAL" &&
+                          !OverlaySheetRegistry.getGeneralSheetById(transparentOverlay.generalType)
+                        ) {
+                          updateTransparentOverlay({ enabled: false });
+                        }
                         setCustomGenError(null);
                       }}
                       title="Restore default General Overlay Sheets (Sq 52, 90, 144, Circle 360)"
@@ -1837,6 +1852,14 @@ export const DraftingToolbar: React.FC<DraftingToolbarProps> = ({
                       onClick={(e) => {
                         e.stopPropagation();
                         OverlaySheetRegistry.resetPermanentSizes();
+                        const nextPerms = OverlaySheetRegistry.getState().permanentSizes;
+                        if (
+                          transparentOverlay.enabled &&
+                          transparentOverlay.mode === "PERMANENT" &&
+                          !nextPerms.includes(transparentOverlay.permanentSize)
+                        ) {
+                          updateTransparentOverlay({ enabled: false });
+                        }
                         setCustomPermError(null);
                       }}
                       title="Restore default Permanent Chart buttons (8, 9, 10, 12, 16, 19)"
@@ -3608,6 +3631,16 @@ export const DraftingToolbar: React.FC<DraftingToolbarProps> = ({
               description: `Overlay Plugin (${t.moduleId})`,
             })
           ),
+          ...sheetRegistryState.generalSheets
+            .filter((g) => g.isCustom)
+            .map(
+              (g): MenuLabelDefinition => ({
+                key: `sheets.${g.id}`,
+                group: "SHEETS",
+                defaultLabel: g.label,
+                description: `Custom General Overlay Sheet (${g.units}×${g.units})`,
+              })
+            ),
         ]}
         onConfirmed={(msg) => MenuBarController.showToast(msg)}
       />

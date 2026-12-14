@@ -229,6 +229,9 @@ export function resolveAngleDisplayCol(
         resolved = Math.max(0, candles[0].gridCol - diffDays);
       } else if ((isMonthly || isWeekly) && !hasTime) {
         resolved = Math.max(0, candles[0].gridCol);
+      } else if (isIntraday) {
+        // Clamp pre-window timestamps on intraday charts to first visible intraday bar instead of drifting to stale HTF col (P1-7)
+        resolved = Math.max(0, candles[0].gridCol);
       }
     }
   }

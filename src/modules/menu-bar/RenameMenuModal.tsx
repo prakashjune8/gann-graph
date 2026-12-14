@@ -92,6 +92,7 @@ export const QuickRenameDialog: React.FC<QuickRenameDialogProps> = ({
 
   return createPortal(
     <div
+      data-rename-dialog="true"
       onMouseDown={(e) => {
         if (e.target === e.currentTarget) onClose();
       }}

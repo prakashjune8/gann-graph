@@ -34,10 +34,30 @@ import {
   DEFAULT_TRANSPARENT_OVERLAY_CONFIG,
   loadSavedOverlayPresets,
   persistOverlayPresets,
-  clampOverlayOpacity,
-  clampPriceMultiplier,
-  clampRepeatCount,
+  sanitizeTransparentOverlayConfig,
 } from "../modules/transparent-overlay";
+
+let userTouchedTransparentOverlay = false;
+let overlaySaveDebounceTimer: ReturnType<typeof setTimeout> | null = null;
+function scheduleTransparentOverlayWorkspaceSave(
+  saveFn: (sym: string, tf: string) => void,
+  symbol: string,
+  timeframe: string,
+  debounced: boolean
+): void {
+  if (overlaySaveDebounceTimer) {
+    clearTimeout(overlaySaveDebounceTimer);
+    overlaySaveDebounceTimer = null;
+  }
+  if (debounced) {
+    overlaySaveDebounceTimer = setTimeout(() => {
+      overlaySaveDebounceTimer = null;
+      saveFn(symbol, timeframe);
+    }, 180);
+  } else {
+    saveFn(symbol, timeframe);
+  }
+}
 import {
   Master360CircleConfig,
   DEFAULT_MASTER_360_CIRCLE_CONFIG,
@@ -613,41 +633,37 @@ export const useGridState = create<GridState>((set, get) => ({
       },
     })),
 
-  toggleTransparentOverlay: () =>
+  toggleTransparentOverlay: () => {
+    userTouchedTransparentOverlay = true;
     set((s) => ({
       transparentOverlay: {
         ...s.transparentOverlay,
         enabled: !s.transparentOverlay.enabled,
       },
-    })),
-  updateTransparentOverlay: (partial) =>
+    }));
+    const st = get();
+    scheduleTransparentOverlayWorkspaceSave(st.saveCurrentScriptWorkspace, st.activeSymbol, st.timePerUnit, false);
+  },
+  updateTransparentOverlay: (partial) => {
+    userTouchedTransparentOverlay = true;
+    const keys = Object.keys(partial);
+    const isOpacitySliderOnly = keys.length === 1 && keys[0] === "opacity";
     set((s) => ({
-      transparentOverlay: {
+      transparentOverlay: sanitizeTransparentOverlayConfig({
         ...s.transparentOverlay,
         ...partial,
-        opacity:
-          partial.opacity !== undefined
-            ? clampOverlayOpacity(partial.opacity)
-            : s.transparentOverlay.opacity,
-        priceMultiplier:
-          partial.priceMultiplier !== undefined
-            ? clampPriceMultiplier(partial.priceMultiplier)
-            : s.transparentOverlay.priceMultiplier,
-        permanentSize:
-          partial.permanentSize !== undefined
-            ? Math.max(4, Math.min(500, Math.round(partial.permanentSize)))
-            : s.transparentOverlay.permanentSize,
-        timeRepeat:
-          partial.timeRepeat !== undefined
-            ? clampRepeatCount(partial.timeRepeat)
-            : s.transparentOverlay.timeRepeat,
-        priceRepeat:
-          partial.priceRepeat !== undefined
-            ? clampRepeatCount(partial.priceRepeat)
-            : s.transparentOverlay.priceRepeat,
-      },
-    })),
-  toggleCustomOverlayRay: (rayKey) =>
+      }),
+    }));
+    const st = get();
+    scheduleTransparentOverlayWorkspaceSave(
+      st.saveCurrentScriptWorkspace,
+      st.activeSymbol,
+      st.timePerUnit,
+      isOpacitySliderOnly
+    );
+  },
+  toggleCustomOverlayRay: (rayKey) => {
+    userTouchedTransparentOverlay = true;
     set((s) => {
       const curr = s.transparentOverlay.customRays || [];
       const next = curr.includes(rayKey)
@@ -659,7 +675,10 @@ export const useGridState = create<GridState>((set, get) => ({
           customRays: next,
         },
       };
-    }),
+    });
+    const st = get();
+    scheduleTransparentOverlayWorkspaceSave(st.saveCurrentScriptWorkspace, st.activeSymbol, st.timePerUnit, false);
+  },
   saveCustomOverlayPreset: (name) =>
     set((s) => {
       const cleanName = name.trim();
@@ -680,12 +699,15 @@ export const useGridState = create<GridState>((set, get) => ({
       persistOverlayPresets(updated);
       return { customOverlayPresets: updated };
     }),
-  applyCustomOverlayPreset: (id) =>
+  applyCustomOverlayPreset: (id) => {
+    let applied = false;
     set((s) => {
       const preset = s.customOverlayPresets.find((p) => p.id === id);
       if (!preset) return s;
+      applied = true;
+      userTouchedTransparentOverlay = true;
       return {
-        transparentOverlay: {
+        transparentOverlay: sanitizeTransparentOverlayConfig({
           ...s.transparentOverlay,
           enabled: true,
           mode: "CUSTOM",
@@ -696,9 +718,14 @@ export const useGridState = create<GridState>((set, get) => ({
           direction: preset.direction,
           priceMultiplier: preset.priceMultiplier ?? 1,
           showSixteenths: preset.showSixteenths ?? false,
-        },
+        }),
       };
-    }),
+    });
+    if (applied) {
+      const st = get();
+      scheduleTransparentOverlayWorkspaceSave(st.saveCurrentScriptWorkspace, st.activeSymbol, st.timePerUnit, false);
+    }
+  },
   deleteCustomOverlayPreset: (id) =>
     set((s) => {
       const updated = s.customOverlayPresets.filter((p) => p.id !== id);
@@ -1758,9 +1785,7 @@ export const useGridState = create<GridState>((set, get) => ({
       selectedLineId: null,
       hoveredLineId: null,
       measurementScaleMode: sanitizeMeasurementScaleMode(snap.measurementScaleMode),
-      transparentOverlay: snap.transparentOverlay
-        ? { ...DEFAULT_TRANSPARENT_OVERLAY_CONFIG, ...snap.transparentOverlay }
-        : { ...DEFAULT_TRANSPARENT_OVERLAY_CONFIG, enabled: false },
+      transparentOverlay: sanitizeTransparentOverlayConfig(snap.transparentOverlay),
       master360Circle: snap.master360Circle
         ? {
             ...DEFAULT_MASTER_360_CIRCLE_CONFIG,
@@ -2339,6 +2364,9 @@ onWorkspacesHydrated(() => {
     if (snap.showLeftAxis === false && s.showLeftAxis) updates.showLeftAxis = false;
     if (snap.showRightAxis === false && s.showRightAxis) updates.showRightAxis = false;
     if (snap.isAxisTransparent === true && !s.isAxisTransparent) updates.isAxisTransparent = true;
+    if (snap.transparentOverlay?.enabled && !s.transparentOverlay.enabled && !userTouchedTransparentOverlay) {
+      updates.transparentOverlay = sanitizeTransparentOverlayConfig(snap.transparentOverlay);
+    }
   }
   if (Object.keys(updates).length > 0) {
     useGridState.setState(updates);

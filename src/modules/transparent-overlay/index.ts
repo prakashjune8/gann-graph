@@ -11,6 +11,7 @@ export {
   clampOverlayOpacity,
   clampPriceMultiplier,
   clampRepeatCount,
+  sanitizeTransparentOverlayConfig,
   computeCircle360SqrtLevels,
   computeOverlayScreenBounds,
   resolveOverlayAnchor,

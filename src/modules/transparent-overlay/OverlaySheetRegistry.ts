@@ -152,9 +152,11 @@ class OverlaySheetRegistryClass {
     const trimmed = (rawInput || "").trim();
     if (!trimmed) return { ok: false, error: "Enter a square size (e.g. 72, 120, 240)" };
 
-    const numMatch = trimmed.match(/(\d+)/);
-    if (!numMatch) return { ok: false, error: "Enter a number between 4 and 1000" };
-    const units = parseInt(numMatch[1], 10);
+    const strictMatch = trimmed.match(/^(?:sq(?:uare)?\s*(?:of\s*)?|circle\s*(?:of\s*)?)?(\d+)$/i);
+    if (!strictMatch) {
+      return { ok: false, error: "Enter a whole number 4–1000 (e.g. 72, Sq 120, Circle 360)" };
+    }
+    const units = parseInt(strictMatch[1], 10);
     if (!Number.isFinite(units) || units < 4 || units > 1000) {
       return { ok: false, error: "Square size must be between 4 and 1000" };
     }
@@ -273,6 +275,9 @@ class OverlaySheetRegistryClass {
   private persist(): void {
     if (!this.hasHydratedFromDesktop) {
       this.isDirty = true;
+      if (!this.isHydrating) {
+        void this.hydrateFromDesktopDisk();
+      }
     }
     this.writeLocalStorage();
     this.flushDesktopDiskSerialized();

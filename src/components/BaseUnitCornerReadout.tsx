@@ -35,10 +35,11 @@ export const BaseUnitCornerReadout: React.FC = () => {
   const isTransparent = useGridState((s) => s.isBaseUnitCardTransparent);
   const toggleTransparent = useGridState((s) => s.toggleBaseUnitCardTransparent);
 
-  // Active Transparent Sheet Overlay state for the stacked overlay scale readout (gated when overlay is OFF)
-  const transparentOverlay = useGridState((s) => s.transparentOverlay);
+  // Active Transparent Sheet Overlay state for the stacked overlay scale readout (gated when overlay is OFF — P2-5)
+  const transparentOverlay = useGridState((s) => (s.transparentOverlay.enabled ? s.transparentOverlay : null));
   const lowestSeed = useGridState((s) => (s.transparentOverlay.enabled ? s.lowestSeed : null));
   const highestSeed = useGridState((s) => (s.transparentOverlay.enabled ? s.highestSeed : null));
+  const tieredSeeds = useGridState((s) => (s.transparentOverlay.enabled ? s.tieredSeeds : EMPTY_CANDLES));
   const candles = useGridState((s) => (s.transparentOverlay.enabled ? s.candles : EMPTY_CANDLES));
 
   // Dynamic collision guard: ensures K&E 8×8 toolbar never overlaps this scale stack even on narrow screens
@@ -79,7 +80,7 @@ export const BaseUnitCornerReadout: React.FC = () => {
   }, [showTopAxis, showRightAxis]);
 
   // Format cleanly up to 4 decimals without noisy trailing zeros (e.g. 25, 12.5, 3.125, 33.3333)
-  const safePpu = Number.isFinite(pricePerUnit) && pricePerUnit > 0 ? pricePerUnit : 25;
+  const safePpu = Number.isFinite(pricePerUnit) && pricePerUnit > 0 && pricePerUnit <= 10000 ? pricePerUnit : 25;
   const formattedPrice = String(Number(safePpu.toFixed(4)));
   const cleanTime = timePerUnit || "1D";
 
@@ -109,12 +110,14 @@ export const BaseUnitCornerReadout: React.FC = () => {
     accentColor: string;
   } | null = null;
 
-  if (transparentOverlay.enabled) {
+  if (transparentOverlay) {
     const anchor = resolveOverlayAnchor({
       config: transparentOverlay,
       lowestSeed,
       highestSeed,
+      tieredSeeds,
       candles,
+      timePerUnit: cleanTime,
     });
     if (anchor) {
       const opacity = clampOverlayOpacity(transparentOverlay.opacity);
@@ -123,14 +126,14 @@ export const BaseUnitCornerReadout: React.FC = () => {
       let timeCols = 144;
       let priceSpan = 144 * safePpu * mult;
       let sheetTitle = "SQ 144";
-      let accentColor = "#0F766E";
+      let accentColor = "#047857";
 
       if (transparentOverlay.mode === "GENERAL") {
         const spec = resolveGeneralSheetSpec(transparentOverlay.generalType);
         timeCols = spec.units;
         priceSpan = Math.max(safePpu * 2, spec.units * safePpu * mult);
         sheetTitle = spec.shortLabel.toUpperCase();
-        accentColor = transparentOverlay.generalType === "CIRCLE360" ? "#0E7490" : "#0F766E";
+        accentColor = spec.id === "CIRCLE360" ? "#0E7490" : "#047857";
       } else if (transparentOverlay.mode === "PERMANENT") {
         const permN = Math.max(4, Math.min(500, Math.round(transparentOverlay.permanentSize || 19)));
         timeCols = permN;
@@ -161,10 +164,12 @@ export const BaseUnitCornerReadout: React.FC = () => {
         if (priceHigh - priceLow < safePpu * 2) {
           priceHigh = priceLow + safePpu * 2;
         }
-        actualPRep = Math.max(1, Math.min(pRep, Math.ceil((priceHigh - priceLow) / Math.max(1e-6, priceSpan)))) as 1 | 2 | 3;
+        actualPRep = Math.max(1, Math.min(pRep, Math.ceil((priceHigh - priceLow) / Math.max(1e-6, priceSpan))));
       }
       const totalPriceSpan = Math.max(0, priceHigh - priceLow);
-      const effPpuNum = Math.round(safePpu * mult * 10000) / 10000;
+      const rawEffPpu = priceSpan / Math.max(1, timeCols);
+      const effPpuNum = Math.round(rawEffPpu * 10000) / 10000;
+      const yUnitsAligned = Math.round((totalPriceSpan / Math.max(1e-6, rawEffPpu)) * 100) / 100;
       const repTag = tRep > 1 || actualPRep > 1 ? ` [${tRep}×${actualPRep}]` : "";
 
       overlaySummary = {
@@ -172,7 +177,7 @@ export const BaseUnitCornerReadout: React.FC = () => {
         opacityPct: Math.round(opacity * 100),
         anchorLabel: anchor.anchorLabel,
         xUnits: timeCols * tRep,
-        yUnits: timeCols * actualPRep,
+        yUnits: yUnitsAligned,
         effectivePpu: String(effPpuNum),
         deltaPriceStr: Math.round(totalPriceSpan).toLocaleString("en-IN"),
         accentColor,
@@ -373,16 +378,17 @@ export const BaseUnitCornerReadout: React.FC = () => {
           }}
           title={`${overlaySummary.title} | ${overlaySummary.opacityPct}% | ${overlaySummary.anchorLabel} | X: 0..${overlaySummary.xUnits}, Y: 0..${overlaySummary.yUnits} (₹${overlaySummary.effectivePpu}/sq) | ΔP ₹${overlaySummary.deltaPriceStr}`}
         >
-          <span style={{ color: overlaySummary.accentColor, overflow: "hidden", textOverflow: "ellipsis" }}>
+          <span style={{ color: overlaySummary.accentColor, overflow: "hidden", textOverflow: "ellipsis", minWidth: 0 }}>
             🪟 {overlaySummary.title}
           </span>
-          <span style={{ color: "#1E2A24" }}>
-            {overlaySummary.xUnits}×{overlaySummary.yUnits}
+          <span style={{ color: "#1E2A24", flexShrink: 0 }}>
+            {overlaySummary.xUnits >= 10000 ? `${Math.round(overlaySummary.xUnits / 100) / 10}k` : overlaySummary.xUnits}×
+            {overlaySummary.yUnits >= 10000 ? `${Math.round(overlaySummary.yUnits / 100) / 10}k` : overlaySummary.yUnits}
           </span>
-          <span style={{ color: overlaySummary.accentColor }}>
+          <span style={{ color: overlaySummary.accentColor, flexShrink: 0 }}>
             ₹{overlaySummary.effectivePpu}/sq
           </span>
-          <span style={{ color: "#546E7A", fontSize: "8.5px" }}>
+          <span style={{ color: "#546E7A", fontSize: "8.5px", flexShrink: 0 }}>
             {overlaySummary.opacityPct}%
           </span>
         </div>

@@ -540,8 +540,11 @@ class VaultJsApi:
                 if sid in seen_ids:
                     continue
                 try:
-                    units = int(round(float(item.get("units", 0))))
-                except (TypeError, ValueError):
+                    raw_units = float(item.get("units", 0))
+                    if not math.isfinite(raw_units):
+                        continue
+                    units = int(round(raw_units))
+                except (TypeError, ValueError, OverflowError):
                     continue
                 if units < 4 or units > 1000:
                     continue
@@ -555,15 +558,18 @@ class VaultJsApi:
                     "shortLabel": slbl.strip()[:16] if isinstance(slbl, str) and slbl.strip() else f"Sq {units}",
                     "units": units,
                     "desc": desc.strip() if isinstance(desc, str) and desc.strip() else f"{units}x{units} Custom Gann Master Square",
-                    "isCustom": bool(item.get("isCustom", False)),
+                    "isCustom": sid not in {"SQ52", "SQ90", "SQ144", "CIRCLE360"},
                 })
         raw_perm = payload.get("permanentSizes")
         if isinstance(raw_perm, list):
             seen_n = set()
             for item in raw_perm:
                 try:
-                    n = int(round(float(item)))
-                except (TypeError, ValueError):
+                    raw_n = float(item)
+                    if not math.isfinite(raw_n):
+                        continue
+                    n = int(round(raw_n))
+                except (TypeError, ValueError, OverflowError):
                     continue
                 if 4 <= n <= 500 and n not in seen_n:
                     seen_n.add(n)

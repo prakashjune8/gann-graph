@@ -5,7 +5,11 @@ import {
   ShortTermRangeId,
   CustomPinnedDate,
 } from "../modules/time-cycles";
-import { TransparentOverlayConfig } from "../modules/transparent-overlay";
+import {
+  TransparentOverlayConfig,
+  DEFAULT_TRANSPARENT_OVERLAY_CONFIG,
+  sanitizeTransparentOverlayConfig,
+} from "../modules/transparent-overlay";
 import { Master360CircleConfig } from "../modules/master-360-circle";
 import {
   IndependentLineDrawing,
@@ -176,7 +180,13 @@ function writeChartModeLocalStorage(): void {
 }
 
 function flushWorkspacesToDesktopDisk(): void {
-  if (!wsHydratedFromDesktop || typeof window === "undefined") return;
+  if (typeof window === "undefined") return;
+  if (!wsHydratedFromDesktop) {
+    if (!wsIsHydrating) {
+      void hydrateWorkspacesFromDesktopDisk();
+    }
+    return;
+  }
   const saver = (window as any)?.pywebview?.api?.save_script_workspaces;
   if (typeof saver !== "function") return;
   if (wsWriteInFlight) {
@@ -348,6 +358,7 @@ export function saveScriptWorkspace(symbol: string, snap: ScriptWorkspaceSnapsho
     tieredSeeds: cleanTiered,
     lineDrawings: cleanLines,
     measurementScaleMode: sanitizeMeasurementScaleMode(snap.measurementScaleMode),
+    transparentOverlay: sanitizeTransparentOverlayConfig(snap.transparentOverlay),
     lowestSeed: snap.lowestSeed,
     highestSeed: snap.highestSeed,
     customSeeds: snap.customSeeds || [],
@@ -427,19 +438,7 @@ export function loadScriptWorkspace(symbol: string): ScriptWorkspaceSnapshot | n
       customAngles: [],
       customPinnedDates: [],
       lineDrawings: [],
-      transparentOverlay: {
-        enabled: false,
-        mode: "GENERAL",
-        generalType: "SQ90",
-        permanentSize: 12,
-        opacity: 0.35,
-        priceMultiplier: 1,
-        timeRepeat: 1,
-        priceRepeat: 1,
-        showSixteenths: false,
-        circleSqrtLevels: true,
-        anchorMode: "AUTO_SEED",
-      },
+      transparentOverlay: { ...DEFAULT_TRANSPARENT_OVERLAY_CONFIG, enabled: false },
       importantDateToggles: {
         SHORT_TERM: false,
         SEASONAL: false,
@@ -468,6 +467,7 @@ export function loadScriptWorkspace(symbol: string): ScriptWorkspaceSnapshot | n
     tieredSeeds: cleanTiered,
     lineDrawings: cleanLines,
     measurementScaleMode: cleanScaleMode,
+    transparentOverlay: sanitizeTransparentOverlayConfig(snap?.transparentOverlay),
     lowestSeed: derivedAnchors.lowestSeed,
     highestSeed: derivedAnchors.highestSeed,
     customSeeds: derivedAnchors.customSeeds,

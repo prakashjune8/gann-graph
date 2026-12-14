@@ -1112,6 +1112,7 @@ export const GannCanvas: React.FC = () => {
         config: transparentOverlay,
         lowestSeed,
         highestSeed,
+        tieredSeeds,
         candles,
         timePerUnit,
         baseUnit,
@@ -2206,6 +2207,7 @@ export const GannCanvas: React.FC = () => {
         config: transparentOverlay,
         lowestSeed,
         highestSeed,
+        tieredSeeds,
         candles,
         timePerUnit,
         baseUnit,
@@ -2296,6 +2298,7 @@ export const GannCanvas: React.FC = () => {
           let bY = sy - 24;
           if (bX + bW > width - rightRulerW - 6) bX = Math.max(leftRulerW + 6, sx - bW - 12);
           if (bY < topRulerH + 6) bY = sy + 12;
+          bY = Math.min(bY, height - bottomRulerH - bH - 4);
 
           ctx.fillStyle = "rgba(250, 249, 245, 0.96)";
           ctx.strokeStyle = ovBounds.primaryStroke;
