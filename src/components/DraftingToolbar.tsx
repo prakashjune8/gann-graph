@@ -20,9 +20,8 @@ import {
   SHORT_TERM_RANGE_SPECS,
 } from "../modules/time-cycles";
 import {
-  GENERAL_SHEET_SPECS,
-  GeneralSheetType,
-  PERMANENT_CHART_PRESETS,
+  OverlaySheetRegistry,
+  resolveGeneralSheetSpec,
   OVERLAY_PRICE_MULTIPLIERS,
 } from "../modules/transparent-overlay";
 import {
@@ -264,6 +263,10 @@ export const DraftingToolbar: React.FC<DraftingToolbarProps> = ({
   const [customDateMode, setCustomDateMode] = useState<"MANUAL" | "FROM_GRAPH">("MANUAL");
   const [multiDateLines, setMultiDateLines] = useState("");
   const [customPermN, setCustomPermN] = useState("");
+  const [customPermError, setCustomPermError] = useState<string | null>(null);
+  const [customGenInput, setCustomGenInput] = useState("");
+  const [customGenError, setCustomGenError] = useState<string | null>(null);
+  const [sheetRegistryState, setSheetRegistryState] = useState(() => OverlaySheetRegistry.getState());
   const [customOverlayMult, setCustomOverlayMult] = useState("");
   const [customTfInput, setCustomTfInput] = useState("");
   const [customTfError, setCustomTfError] = useState<string | null>(null);
@@ -296,6 +299,13 @@ export const DraftingToolbar: React.FC<DraftingToolbarProps> = ({
   useEffect(() => {
     return GridBridge.onOverlayChange(() => {
       setOverlayVersion((v) => v + 1);
+    });
+  }, []);
+
+  // Re-render Transparent Sheet popover when user adds, deletes, or resets custom General / Permanent buttons
+  useEffect(() => {
+    return OverlaySheetRegistry.subscribe(() => {
+      setSheetRegistryState(OverlaySheetRegistry.getState());
     });
   }, []);
 
@@ -1600,20 +1610,10 @@ export const DraftingToolbar: React.FC<DraftingToolbarProps> = ({
           {openMenu === "SHEETS" && (
             <div
               style={{
-                position: "absolute",
-                top: "100%",
-                left: 0,
-                marginTop: "6px",
-                width: "264px",
-                backgroundColor: "#FAF9F5",
-                border: "1.5px solid #0F766E",
-                borderRadius: "6px",
-                padding: "9px",
-                boxShadow: "0 8px 24px rgba(30, 42, 36, 0.22)",
-                zIndex: 1000,
-                display: "flex",
-                flexDirection: "column",
-                gap: "6px",
+                ...MenuBarUISupport.getPopoverStyle({
+                  width: "276px",
+                  borderColor: "#0F766E",
+                }),
                 fontFamily: "'Courier New', Courier, monospace",
               }}
             >
@@ -1629,64 +1629,191 @@ export const DraftingToolbar: React.FC<DraftingToolbarProps> = ({
                   display: "flex",
                   justifyContent: "space-between",
                   alignItems: "center",
+                  gap: "4px",
                 }}
               >
                 <span>{getLabel("sheets.sec.GENERAL", "GENERAL OVERLAY SHEETS")}</span>
-                <span style={{ fontSize: "8.5px", fontWeight: "normal", color: "#546E7A" }}>
-                  {transparentOverlay.enabled
-                    ? transparentOverlay.mode === "PERMANENT"
-                      ? `Perm ${transparentOverlay.permanentSize}×${transparentOverlay.permanentSize}`
-                      : GENERAL_SHEET_SPECS[transparentOverlay.generalType].shortLabel
-                    : "OFF"}
-                </span>
+                <div style={{ display: "flex", alignItems: "center", gap: "5px" }}>
+                  {OverlaySheetRegistry.isGeneralCustomized() && (
+                    <button
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        OverlaySheetRegistry.resetGeneralSheets();
+                        setCustomGenError(null);
+                      }}
+                      title="Restore default General Overlay Sheets (Sq 52, 90, 144, Circle 360)"
+                      style={{
+                        border: "1px solid rgba(15, 118, 110, 0.35)",
+                        backgroundColor: "#F0FDFA",
+                        color: "#0F766E",
+                        borderRadius: "3px",
+                        padding: "1px 4px",
+                        fontSize: "8px",
+                        cursor: "pointer",
+                        fontFamily: "'Courier New', Courier, monospace",
+                      }}
+                    >
+                      ↺ Reset
+                    </button>
+                  )}
+                  <span style={{ fontSize: "8.5px", fontWeight: "normal", color: "#546E7A" }}>
+                    {transparentOverlay.enabled
+                      ? transparentOverlay.mode === "PERMANENT"
+                        ? `Perm ${transparentOverlay.permanentSize}×${transparentOverlay.permanentSize}`
+                        : resolveGeneralSheetSpec(transparentOverlay.generalType).shortLabel
+                      : "OFF"}
+                  </span>
+                </div>
               </div>
 
-              {(["SQ52", "SQ90", "SQ144", "CIRCLE360"] as GeneralSheetType[]).map((st) => {
-                const spec = GENERAL_SHEET_SPECS[st];
-                const stKey = `sheets.${st}`;
-                const isActive =
-                  transparentOverlay.enabled &&
-                  transparentOverlay.mode === "GENERAL" &&
-                  transparentOverlay.generalType === st;
-                return (
-                  <button
-                    key={st}
-                    onClick={() => {
-                      if (isActive) {
-                        updateTransparentOverlay({ enabled: false });
-                      } else {
+              {sheetRegistryState.generalSheets.length === 0 ? (
+                <div style={{ fontSize: "9px", color: "#64748B", fontStyle: "italic", padding: "3px 2px" }}>
+                  No general sheets — add a custom size below or click Reset.
+                </div>
+              ) : (
+                sheetRegistryState.generalSheets.map((spec) => {
+                  const st = spec.id;
+                  const stKey = `sheets.${st}`;
+                  const isActive =
+                    transparentOverlay.enabled &&
+                    transparentOverlay.mode === "GENERAL" &&
+                    transparentOverlay.generalType === st;
+                  return (
+                    <div key={st} style={{ display: "flex", gap: "3px", alignItems: "stretch" }}>
+                      <button
+                        onClick={() => {
+                          if (isActive) {
+                            updateTransparentOverlay({ enabled: false });
+                          } else {
+                            updateTransparentOverlay({
+                              enabled: true,
+                              mode: "GENERAL",
+                              generalType: st,
+                            });
+                          }
+                        }}
+                        onContextMenu={onRenameContext(stKey, spec.label, `Overlay Sheet: ${spec.label}`)}
+                        title={`${spec.desc} (Right-click to rename)`}
+                        style={{
+                          ...buttonStyle,
+                          flex: 1,
+                          display: "flex",
+                          alignItems: "center",
+                          justifyContent: "space-between",
+                          padding: "6px 8px",
+                          fontSize: "10px",
+                          backgroundColor: isActive ? "#0F766E" : "#FFFFFF",
+                          color: isActive ? "#FFFFFF" : "#1E2A24",
+                          borderColor: isActive ? "#0F766E" : "rgba(15, 118, 110, 0.35)",
+                          fontWeight: isActive ? "bold" : "normal",
+                        }}
+                      >
+                        <span>{getLabel(stKey, spec.label)}</span>
+                        <span style={{ fontSize: "9px", opacity: isActive ? 1 : 0.72 }}>
+                          {isActive ? "✓ ON" : st === "CIRCLE360" ? "360°" : `${spec.units}×${spec.units}`}
+                        </span>
+                      </button>
+                      <button
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          OverlaySheetRegistry.deleteGeneralSheet(st);
+                          if (isActive) {
+                            updateTransparentOverlay({ enabled: false });
+                          }
+                        }}
+                        title={`Delete ${spec.label} button`}
+                        style={{
+                          ...buttonStyle,
+                          width: "24px",
+                          padding: "0",
+                          display: "flex",
+                          alignItems: "center",
+                          justifyContent: "center",
+                          fontSize: "11px",
+                          fontWeight: "bold",
+                          backgroundColor: "#FEF2F2",
+                          color: "#B91C1C",
+                          borderColor: "rgba(185, 28, 28, 0.35)",
+                        }}
+                      >
+                        ×
+                      </button>
+                    </div>
+                  );
+                })
+              )}
+
+              {/* Add Custom General Overlay Sheet */}
+              <div style={{ display: "flex", gap: "4px", alignItems: "center" }}>
+                <input
+                  type="text"
+                  placeholder="Add Sq (e.g. 72, 120, 240)"
+                  value={customGenInput}
+                  onChange={(e) => {
+                    setCustomGenInput(e.target.value);
+                    if (customGenError) setCustomGenError(null);
+                  }}
+                  onKeyDown={(e) => {
+                    if (e.key === "Enter") {
+                      const res = OverlaySheetRegistry.addGeneralSheet(customGenInput);
+                      if (res.ok && res.item) {
                         updateTransparentOverlay({
                           enabled: true,
                           mode: "GENERAL",
-                          generalType: st,
+                          generalType: res.item.id,
                         });
+                        setCustomGenInput("");
+                        setCustomGenError(null);
+                      } else {
+                        setCustomGenError(res.error || "Enter a square size (4–1000)");
                       }
-                    }}
-                    onContextMenu={onRenameContext(stKey, spec.label, `Overlay Sheet: ${spec.label}`)}
-                    title={`${spec.desc} (Right-click to rename)`}
-                    style={{
-                      ...buttonStyle,
-                      display: "flex",
-                      alignItems: "center",
-                      width: "100%",
-                      justifyContent: "space-between",
-                      padding: "6px 10px",
-                      fontSize: "10px",
-                      backgroundColor: isActive ? "#0F766E" : "#FFFFFF",
-                      color: isActive ? "#FFFFFF" : "#1E2A24",
-                      borderColor: isActive ? "#0F766E" : "rgba(15, 118, 110, 0.35)",
-                      fontWeight: isActive ? "bold" : "normal",
-                    }}
-                  >
-                    <span>{getLabel(stKey, spec.label)}</span>
-                    <span style={{ fontSize: "9px", opacity: isActive ? 1 : 0.72 }}>
-                      {isActive ? "✓ ON" : st === "CIRCLE360" ? "360°" : `${spec.units}×${spec.units}`}
-                    </span>
-                  </button>
-                );
-              })}
+                    }
+                  }}
+                  style={{
+                    flex: 1,
+                    padding: "3px 6px",
+                    fontSize: "9.5px",
+                    fontFamily: "'Courier New', Courier, monospace",
+                    border: "1px solid rgba(15, 118, 110, 0.45)",
+                    borderRadius: "3px",
+                  }}
+                />
+                <button
+                  onClick={() => {
+                    const res = OverlaySheetRegistry.addGeneralSheet(customGenInput);
+                    if (res.ok && res.item) {
+                      updateTransparentOverlay({
+                        enabled: true,
+                        mode: "GENERAL",
+                        generalType: res.item.id,
+                      });
+                      setCustomGenInput("");
+                      setCustomGenError(null);
+                    } else {
+                      setCustomGenError(res.error || "Enter a square size (4–1000)");
+                    }
+                  }}
+                  title="Add custom General Overlay Sheet button"
+                  style={{
+                    ...buttonStyle,
+                    padding: "3px 8px",
+                    fontSize: "9px",
+                    backgroundColor: "#F0FDFA",
+                    borderColor: "#0F766E",
+                    color: "#0F766E",
+                    fontWeight: "bold",
+                  }}
+                >
+                  + Add
+                </button>
+              </div>
+              {customGenError && (
+                <div style={{ fontSize: "8.5px", color: "#B91C1C", marginTop: "-3px" }}>
+                  {customGenError}
+                </div>
+              )}
 
-              {/* PERMANENT CHART (N×N): 8, 9, 10, 12, 16, 19 (361), Custom */}
+              {/* PERMANENT CHART (N×N): 8, 9, 10, 12, 16, 19 (361), User Custom */}
               <div
                 onContextMenu={onRenameContext("sheets.sec.PERMANENT", "PERMANENT CHART (N×N)", "Permanent Chart Header")}
                 title="Right-click to rename"
@@ -1700,80 +1827,149 @@ export const DraftingToolbar: React.FC<DraftingToolbarProps> = ({
                   display: "flex",
                   justifyContent: "space-between",
                   alignItems: "center",
+                  gap: "4px",
                 }}
               >
                 <span>{getLabel("sheets.sec.PERMANENT", "PERMANENT CHART (N×N)")}</span>
-                <span style={{ fontSize: "8.5px", fontWeight: "normal", color: "#546E7A" }}>
-                  {transparentOverlay.enabled && transparentOverlay.mode === "PERMANENT"
-                    ? `${transparentOverlay.permanentSize}² = ${transparentOverlay.permanentSize * transparentOverlay.permanentSize}`
-                    : "8–19 / Custom"}
-                </span>
-              </div>
-
-              <div style={{ display: "grid", gridTemplateColumns: "repeat(3, 1fr)", gap: "4px" }}>
-                {PERMANENT_CHART_PRESETS.map((n) => {
-                  const isActive =
-                    transparentOverlay.enabled &&
-                    transparentOverlay.mode === "PERMANENT" &&
-                    transparentOverlay.permanentSize === n;
-                  return (
+                <div style={{ display: "flex", alignItems: "center", gap: "5px" }}>
+                  {OverlaySheetRegistry.isPermanentCustomized() && (
                     <button
-                      key={n}
-                      onClick={() => {
-                        if (isActive) {
-                          updateTransparentOverlay({ enabled: false });
-                        } else {
-                          updateTransparentOverlay({
-                            enabled: true,
-                            mode: "PERMANENT",
-                            permanentSize: n,
-                          });
-                        }
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        OverlaySheetRegistry.resetPermanentSizes();
+                        setCustomPermError(null);
                       }}
-                      title={`Permanent Chart ${n}×${n} = ${n * n}`}
+                      title="Restore default Permanent Chart buttons (8, 9, 10, 12, 16, 19)"
                       style={{
-                        ...buttonStyle,
-                        display: "flex",
-                        alignItems: "center",
-                        justifyContent: "space-between",
-                        padding: "5px 6px",
-                        fontSize: "9.5px",
-                        backgroundColor: isActive ? "#1D4ED8" : "#FFFFFF",
-                        color: isActive ? "#FFFFFF" : "#1E2A24",
-                        borderColor: isActive ? "#1D4ED8" : "rgba(29, 78, 216, 0.35)",
-                        fontWeight: isActive ? "bold" : "normal",
+                        border: "1px solid rgba(29, 78, 216, 0.35)",
+                        backgroundColor: "#EFF6FF",
+                        color: "#1D4ED8",
+                        borderRadius: "3px",
+                        padding: "1px 4px",
+                        fontSize: "8px",
+                        cursor: "pointer",
+                        fontFamily: "'Courier New', Courier, monospace",
                       }}
                     >
-                      <span>{n}</span>
-                      <span style={{ fontSize: "8px", opacity: isActive ? 1 : 0.72 }}>
-                        {n * n}
-                      </span>
+                      ↺ Reset
                     </button>
-                  );
-                })}
+                  )}
+                  <span style={{ fontSize: "8.5px", fontWeight: "normal", color: "#546E7A" }}>
+                    {transparentOverlay.enabled && transparentOverlay.mode === "PERMANENT"
+                      ? `${transparentOverlay.permanentSize}² = ${transparentOverlay.permanentSize * transparentOverlay.permanentSize}`
+                      : "N×N / Custom"}
+                  </span>
+                </div>
               </div>
 
-              {/* Custom Permanent Chart N×N Input */}
+              {sheetRegistryState.permanentSizes.length === 0 ? (
+                <div style={{ fontSize: "9px", color: "#64748B", fontStyle: "italic", padding: "3px 2px" }}>
+                  No permanent sizes — add N below or click Reset.
+                </div>
+              ) : (
+                <div style={{ display: "grid", gridTemplateColumns: "repeat(3, 1fr)", gap: "4px" }}>
+                  {sheetRegistryState.permanentSizes.map((n) => {
+                    const isActive =
+                      transparentOverlay.enabled &&
+                      transparentOverlay.mode === "PERMANENT" &&
+                      transparentOverlay.permanentSize === n;
+                    return (
+                      <div key={n} style={{ display: "flex", alignItems: "stretch" }}>
+                        <button
+                          onClick={() => {
+                            if (isActive) {
+                              updateTransparentOverlay({ enabled: false });
+                            } else {
+                              updateTransparentOverlay({
+                                enabled: true,
+                                mode: "PERMANENT",
+                                permanentSize: n,
+                              });
+                            }
+                          }}
+                          title={`Permanent Chart ${n}×${n} = ${n * n}`}
+                          style={{
+                            ...buttonStyle,
+                            flex: 1,
+                            display: "flex",
+                            alignItems: "center",
+                            justifyContent: "space-between",
+                            padding: "5px 4px",
+                            fontSize: "9.5px",
+                            borderTopRightRadius: 0,
+                            borderBottomRightRadius: 0,
+                            backgroundColor: isActive ? "#1D4ED8" : "#FFFFFF",
+                            color: isActive ? "#FFFFFF" : "#1E2A24",
+                            borderColor: isActive ? "#1D4ED8" : "rgba(29, 78, 216, 0.35)",
+                            fontWeight: isActive ? "bold" : "normal",
+                          }}
+                        >
+                          <span>{n}</span>
+                          <span style={{ fontSize: "7.5px", opacity: isActive ? 1 : 0.72 }}>
+                            {n * n}
+                          </span>
+                        </button>
+                        <button
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            OverlaySheetRegistry.deletePermanentSize(n);
+                            if (isActive) {
+                              updateTransparentOverlay({ enabled: false });
+                            }
+                          }}
+                          title={`Delete Permanent ${n}×${n} button`}
+                          style={{
+                            ...buttonStyle,
+                            width: "17px",
+                            padding: "0",
+                            display: "flex",
+                            alignItems: "center",
+                            justifyContent: "center",
+                            fontSize: "10px",
+                            fontWeight: "bold",
+                            borderLeft: "none",
+                            borderTopLeftRadius: 0,
+                            borderBottomLeftRadius: 0,
+                            backgroundColor: "#FEF2F2",
+                            color: "#B91C1C",
+                            borderColor: "rgba(185, 28, 28, 0.35)",
+                          }}
+                        >
+                          ×
+                        </button>
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+
+              {/* Add Custom Permanent Chart N×N Button */}
               <div style={{ display: "flex", gap: "4px", alignItems: "center" }}>
                 <input
                   type="number"
                   min={4}
                   max={500}
                   step={1}
-                  placeholder="Custom N (e.g. 24)"
+                  placeholder="Add N (e.g. 24, 27, 36)"
                   value={customPermN}
-                  onChange={(e) => setCustomPermN(e.target.value)}
+                  onChange={(e) => {
+                    setCustomPermN(e.target.value);
+                    if (customPermError) setCustomPermError(null);
+                  }}
                   onKeyDown={(e) => {
                     if (e.key === "Enter") {
-                      const val = parseInt(customPermN, 10);
-                      if (Number.isFinite(val) && val >= 4) {
+                      const res = OverlaySheetRegistry.addPermanentSize(customPermN);
+                      if (res.ok && res.size) {
                         updateTransparentOverlay({
                           enabled: true,
                           mode: "PERMANENT",
-                          permanentSize: val,
+                          permanentSize: res.size,
                           priceMultiplier: 1,
                         });
                         setCustomPermN("");
+                        setCustomPermError(null);
+                      } else {
+                        setCustomPermError(res.error || "Enter N between 4 and 500");
                       }
                     }
                   }}
@@ -1788,17 +1984,21 @@ export const DraftingToolbar: React.FC<DraftingToolbarProps> = ({
                 />
                 <button
                   onClick={() => {
-                    const val = parseInt(customPermN, 10);
-                    if (Number.isFinite(val) && val >= 4) {
+                    const res = OverlaySheetRegistry.addPermanentSize(customPermN);
+                    if (res.ok && res.size) {
                       updateTransparentOverlay({
                         enabled: true,
                         mode: "PERMANENT",
-                        permanentSize: val,
+                        permanentSize: res.size,
                         priceMultiplier: 1,
                       });
                       setCustomPermN("");
+                      setCustomPermError(null);
+                    } else {
+                      setCustomPermError(res.error || "Enter N between 4 and 500");
                     }
                   }}
+                  title="Add custom Permanent Chart (N×N) button"
                   style={{
                     ...buttonStyle,
                     padding: "3px 8px",
@@ -1809,9 +2009,14 @@ export const DraftingToolbar: React.FC<DraftingToolbarProps> = ({
                     fontWeight: "bold",
                   }}
                 >
-                  Custom
+                  + Add
                 </button>
               </div>
+              {customPermError && (
+                <div style={{ fontSize: "8.5px", color: "#B91C1C", marginTop: "-3px" }}>
+                  {customPermError}
+                </div>
+              )}
 
               {/* Script-Adaptive Price-Unit Multiplier (N × ₹/sq × Multiplier) */}
               <div

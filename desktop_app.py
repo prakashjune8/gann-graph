@@ -74,6 +74,7 @@ class VaultJsApi:
         self._seeds_lock = threading.Lock()
         self._lines_lock = threading.Lock()
         self._workspaces_lock = threading.Lock()
+        self._sheets_lock = threading.Lock()
 
     def set_window(self, window):
         self._window = window
@@ -509,6 +510,113 @@ class VaultJsApi:
                 return {"success": True, "symbols": len(by_sym), "chartModeSymbols": len(cm_by_sym), "path": path}
             except Exception as e:
                 print(f"[DESKTOP-APP] Failed to save script workspaces to {path}: {e}", flush=True)
+                return {"success": False, "path": path, "message": str(e)}
+
+    def _get_custom_overlay_sheets_path(self):
+        vault_root = r"D:\GannMarketVault"
+        if os.path.isdir(vault_root):
+            target_dir = vault_root
+        else:
+            local_app = os.environ.get("LOCALAPPDATA") or os.path.expanduser("~")
+            target_dir = os.path.join(local_app, "GannDraftingDesk")
+            os.makedirs(target_dir, exist_ok=True)
+        return os.path.join(target_dir, "custom_overlay_sheets.json")
+
+    def _sanitize_overlay_sheets_payload(self, payload):
+        clean_gen = []
+        clean_perm = []
+        if not isinstance(payload, dict):
+            return clean_gen, clean_perm
+        raw_gen = payload.get("generalSheets")
+        if isinstance(raw_gen, list):
+            seen_ids = set()
+            for item in raw_gen:
+                if not isinstance(item, dict):
+                    continue
+                sid = item.get("id")
+                if not isinstance(sid, str) or not sid.strip():
+                    continue
+                sid = sid.strip().upper()
+                if sid in seen_ids:
+                    continue
+                try:
+                    units = int(round(float(item.get("units", 0))))
+                except (TypeError, ValueError):
+                    continue
+                if units < 4 or units > 1000:
+                    continue
+                seen_ids.add(sid)
+                lbl = item.get("label")
+                slbl = item.get("shortLabel")
+                desc = item.get("desc")
+                clean_gen.append({
+                    "id": sid,
+                    "label": lbl.strip()[:32] if isinstance(lbl, str) and lbl.strip() else f"Square of {units}",
+                    "shortLabel": slbl.strip()[:16] if isinstance(slbl, str) and slbl.strip() else f"Sq {units}",
+                    "units": units,
+                    "desc": desc.strip() if isinstance(desc, str) and desc.strip() else f"{units}x{units} Custom Gann Master Square",
+                    "isCustom": bool(item.get("isCustom", False)),
+                })
+        raw_perm = payload.get("permanentSizes")
+        if isinstance(raw_perm, list):
+            seen_n = set()
+            for item in raw_perm:
+                try:
+                    n = int(round(float(item)))
+                except (TypeError, ValueError):
+                    continue
+                if 4 <= n <= 500 and n not in seen_n:
+                    seen_n.add(n)
+                    clean_perm.append(n)
+            clean_perm.sort()
+        return clean_gen, clean_perm
+
+    def load_custom_overlay_sheets(self):
+        path = self._get_custom_overlay_sheets_path()
+        with self._sheets_lock:
+            try:
+                if not os.path.exists(path):
+                    return {"success": True, "hasSaved": False, "generalSheets": [], "permanentSizes": [], "path": path}
+                with open(path, "r", encoding="utf-8") as f:
+                    data = json.load(f)
+                clean_gen, clean_perm = self._sanitize_overlay_sheets_payload(data)
+                return {
+                    "success": True,
+                    "hasSaved": True,
+                    "generalSheets": clean_gen,
+                    "permanentSizes": clean_perm,
+                    "path": path,
+                }
+            except json.JSONDecodeError as e:
+                quarantine = f"{path}.corrupt.{int(time.time())}"
+                try:
+                    os.replace(path, quarantine)
+                    print(f"[DESKTOP-APP] Quarantined corrupt custom_overlay_sheets.json -> {quarantine}: {e}", flush=True)
+                except Exception:
+                    pass
+                return {"success": True, "hasSaved": False, "generalSheets": [], "permanentSizes": [], "path": path, "recovered": True}
+            except Exception as e:
+                print(f"[DESKTOP-APP] Failed to load custom overlay sheets from {path}: {e}", flush=True)
+                return {"success": False, "hasSaved": False, "generalSheets": [], "permanentSizes": [], "path": path, "message": str(e)}
+
+    def save_custom_overlay_sheets(self, payload=None):
+        path = self._get_custom_overlay_sheets_path()
+        with self._sheets_lock:
+            try:
+                clean_gen, clean_perm = self._sanitize_overlay_sheets_payload(payload)
+                tmp_path = f"{path}.{threading.get_ident()}.tmp"
+                with open(tmp_path, "w", encoding="utf-8") as f:
+                    json.dump(
+                        {"generalSheets": clean_gen, "permanentSizes": clean_perm},
+                        f,
+                        indent=2,
+                        ensure_ascii=False,
+                        allow_nan=False,
+                    )
+                os.replace(tmp_path, path)
+                return {"success": True, "generalCount": len(clean_gen), "permanentCount": len(clean_perm), "path": path}
+            except Exception as e:
+                print(f"[DESKTOP-APP] Failed to save custom overlay sheets to {path}: {e}", flush=True)
                 return {"success": False, "path": path, "message": str(e)}
 
     def _get_tiered_seeds_path(self):

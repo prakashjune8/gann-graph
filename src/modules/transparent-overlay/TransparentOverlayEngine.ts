@@ -1,9 +1,11 @@
 import { CandleData, ManualSeedPoint, Point2D } from "../../types/gann";
 import { parseRatioSpec, getAngleColor, resolveAngleDisplayCol } from "../custom-angles";
 import { resolveDateForGridCol, formatCompactDayMonth } from "../time-cycles";
+import { OverlaySheetRegistry } from "./OverlaySheetRegistry";
 
 export type OverlaySheetMode = "GENERAL" | "PERMANENT" | "CUSTOM";
-export type GeneralSheetType = "SQ52" | "SQ90" | "SQ144" | "CIRCLE360";
+export type BuiltInGeneralSheetType = "SQ52" | "SQ90" | "SQ144" | "CIRCLE360";
+export type GeneralSheetType = BuiltInGeneralSheetType | string;
 export type OverlaySubdivision = 8 | 12 | 16;
 export type OverlayAnchorSource = "AUTO_SEED" | "LOWEST_SEED" | "HIGHEST_SEED";
 export type OverlayDirection = "UP" | "DOWN";
@@ -46,7 +48,7 @@ export interface TransparentOverlayConfig {
 export const OVERLAY_PRICE_MULTIPLIERS = [1];
 
 export const GENERAL_SHEET_SPECS: Record<
-  GeneralSheetType,
+  BuiltInGeneralSheetType,
   { id: GeneralSheetType; label: string; shortLabel: string; units: number; desc: string }
 > = {
   SQ52: {
@@ -78,6 +80,38 @@ export const GENERAL_SHEET_SPECS: Record<
     desc: "360° Inscribed Harmonic Wheel (30°, 45°, 60°, 90°, 120°, 180° spokes & rings)",
   },
 };
+
+/**
+ * Resolves any General Overlay Sheet spec (built-in SQ52/SQ90/SQ144/CIRCLE360 or user custom SQ<N>).
+ */
+export function resolveGeneralSheetSpec(generalType: string): {
+  id: string;
+  label: string;
+  shortLabel: string;
+  units: number;
+  desc: string;
+} {
+  const clean = (generalType || "SQ144").trim().toUpperCase();
+  if (clean in GENERAL_SHEET_SPECS) {
+    return GENERAL_SHEET_SPECS[clean as BuiltInGeneralSheetType];
+  }
+  const registered = OverlaySheetRegistry.getGeneralSheetById(clean);
+  if (registered) {
+    return registered;
+  }
+  const match = clean.match(/^SQ(\d+)$/);
+  if (match) {
+    const units = Math.max(4, Math.min(1000, parseInt(match[1], 10)));
+    return {
+      id: `SQ${units}`,
+      label: `Square of ${units}`,
+      shortLabel: `Sq ${units}`,
+      units,
+      desc: `${units}×${units} Custom Gann Master Square`,
+    };
+  }
+  return GENERAL_SHEET_SPECS.SQ144;
+}
 
 export const OVERLAY_RAY_OPTIONS = [
   "8*1",
@@ -436,7 +470,7 @@ export function computeOverlayScreenBounds(params: {
   let sheetTitle = "SQ 144";
 
   if (config.mode === "GENERAL") {
-    const spec = GENERAL_SHEET_SPECS[config.generalType] || GENERAL_SHEET_SPECS.SQ144;
+    const spec = resolveGeneralSheetSpec(config.generalType);
     timeCols = spec.units;
     priceSpan = Math.max(safePpu * 2, spec.units * safePpu * mult);
     sheetTitle = spec.shortLabel.toUpperCase();
@@ -556,7 +590,7 @@ export function renderTransparentOverlaySheet(params: {
   let isCircle = false;
 
   if (config.mode === "GENERAL") {
-    const spec = GENERAL_SHEET_SPECS[config.generalType] || GENERAL_SHEET_SPECS.SQ144;
+    const spec = resolveGeneralSheetSpec(config.generalType);
     timeCols = spec.units;
     priceSpan = Math.max(safePpu * 2, spec.units * safePpu * mult);
     subdivisions = 8;

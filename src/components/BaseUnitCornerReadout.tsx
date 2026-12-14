@@ -1,7 +1,7 @@
 import React, { useEffect, useState } from "react";
 import { useGridState } from "../store/useGridState";
 import {
-  GENERAL_SHEET_SPECS,
+  resolveGeneralSheetSpec,
   clampOverlayOpacity,
   clampPriceMultiplier,
   clampRepeatCount,
@@ -126,7 +126,7 @@ export const BaseUnitCornerReadout: React.FC = () => {
       let accentColor = "#0F766E";
 
       if (transparentOverlay.mode === "GENERAL") {
-        const spec = GENERAL_SHEET_SPECS[transparentOverlay.generalType] || GENERAL_SHEET_SPECS.SQ144;
+        const spec = resolveGeneralSheetSpec(transparentOverlay.generalType);
         timeCols = spec.units;
         priceSpan = Math.max(safePpu * 2, spec.units * safePpu * mult);
         sheetTitle = spec.shortLabel.toUpperCase();
