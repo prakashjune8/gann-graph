@@ -5,6 +5,7 @@ import { verifyKeEAspectRatio, SentinelAuditResult } from "../utils/ratioSentine
 import {
   ScriptWorkspaceSnapshot,
   saveScriptWorkspace,
+  loadScriptWorkspace,
   sanitizeChartMode,
   saveChartModeForSymbol,
   getChartModeForSymbol,
@@ -1674,7 +1675,11 @@ export const useGridState = create<GridState>((set, get) => ({
       saveChartModeForSymbol(s.activeSymbol, cleanMode);
       return { chartMode: cleanMode };
     }),
-  setShowPatterns: (show) => set({ showPatterns: show }),
+  setShowPatterns: (show) => {
+    set({ showPatterns: show });
+    const s = get();
+    s.saveCurrentScriptWorkspace(s.activeSymbol, s.timePerUnit);
+  },
   setShowVolumeBars: (show) => set({ showVolumeBars: show }),
   setShowGannRay: (show) => set({ showGannRay: show }),
   resetWorkspaceToPureBarGraph: () =>
@@ -2298,14 +2303,22 @@ LineDiskBridge.onHydrated(() => {
   }
 });
 
-// Hydrate permanent desktop disk chartMode for the active symbol once PyWebView bridge settles
+// Hydrate permanent desktop disk chartMode & showPatterns for the active symbol once PyWebView bridge settles
 onWorkspacesHydrated(() => {
   const s = useGridState.getState();
   const sym = (s.activeSymbol || "NIFTY 50").trim().toUpperCase();
+  const updates: Partial<GridState> = {};
   if (s.chartMode === "CANDLESTICK") {
     const diskMode = getChartModeForSymbol(sym);
     if (diskMode !== "CANDLESTICK") {
-      useGridState.setState({ chartMode: diskMode });
+      updates.chartMode = diskMode;
     }
+  }
+  const snap = loadScriptWorkspace(sym);
+  if (snap && !s.showPatterns && snap.showPatterns) {
+    updates.showPatterns = true;
+  }
+  if (Object.keys(updates).length > 0) {
+    useGridState.setState(updates);
   }
 });
