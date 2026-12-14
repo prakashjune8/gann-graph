@@ -17,9 +17,7 @@ export const CoordinateOverlay: React.FC = () => {
   const cursorGrid = useGridState((s) => s.cursorGrid);
   const chartMode = useGridState((s) => s.chartMode);
   const candles = useGridState((s) => s.candles);
-  const patternCount = useGridState((s) => s.patternCount);
   const worldYToPrice = useGridState((s) => s.worldYToPrice);
-  const showPatterns = useGridState((s) => s.showPatterns);
   const showBottomAxis = useGridState((s) => s.showBottomAxis);
   const showLeftAxis = useGridState((s) => s.showLeftAxis);
 
@@ -187,12 +185,6 @@ export const CoordinateOverlay: React.FC = () => {
         <div title="Total candles/bars currently loaded in the chart">
           <span style={{ color: "#2E5945" }}>Loaded:</span>{" "}
           <strong>{candles.length.toLocaleString("en-IN")} bars</strong>
-        </div>
-        <div title="Detected candlestick patterns across the loaded history">
-          <span style={{ color: "#2E5945" }}>Patterns:</span>{" "}
-          <strong style={{ color: "#B91C1C" }}>
-            {showPatterns ? patternCount.toLocaleString("en-IN") : "Hidden"}
-          </strong>
         </div>
       </div>
 

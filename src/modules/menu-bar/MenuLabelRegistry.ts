@@ -84,7 +84,6 @@ export const MENU_LABEL_DEFINITIONS: readonly MenuLabelDefinition[] = [
   { key: "overlays.mode.OHLC_BAR", group: "OVERLAYS", defaultLabel: "OHLC Bars", description: "OHLC Bars Chart Display Mode button" },
   { key: "overlays.mode.SWING_STEP", group: "OVERLAYS", defaultLabel: "Swing Steps", description: "Swing Steps Chart Display Mode button" },
   { key: "overlays.sec.GANN_OVERLAYS", group: "OVERLAYS", defaultLabel: "GANN & CHART OVERLAYS", description: "Gann & Chart Overlays section header" },
-  { key: "overlays.PATTERNS", group: "OVERLAYS", defaultLabel: "Candlestick Patterns", description: "Candlestick Patterns toggle" },
   { key: "overlays.sec.AXIS_RULERS", group: "OVERLAYS", defaultLabel: "AXIS RULERS", description: "Axis Rulers section header" },
 
   // Transparent Sheet Components

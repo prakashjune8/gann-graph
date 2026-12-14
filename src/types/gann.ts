@@ -17,10 +17,6 @@ export interface CandleData {
   close: number;
   volume: number;
   gridCol: number; // Discrete X grid column (minor square index)
-  pattern?: string; // Recognized candlestick pattern (Hammer, Doji, Engulfing, etc.)
-  patternType?: "BULLISH" | "BEARISH" | "NEUTRAL";
-  patternDescription?: string;
-  patternLocation?: "SWING_TOP" | "SWING_BOTTOM";
   // Exact 1D drilldown extremes for higher timeframe candles (1M / 1W)
   exactLowestDate?: string;
   exactLowestPrice?: number;

@@ -200,8 +200,6 @@ export const DraftingToolbar: React.FC<DraftingToolbarProps> = ({
   const jumpToLatest = useGridState((s) => s.jumpToLatest);
   const chartMode = useGridState((s) => s.chartMode);
   const setChartMode = useGridState((s) => s.setChartMode);
-  const showPatterns = useGridState((s) => s.showPatterns);
-  const setShowPatterns = useGridState((s) => s.setShowPatterns);
   const showTopAxis = useGridState((s) => s.showTopAxis);
   const showBottomAxis = useGridState((s) => s.showBottomAxis);
   const showLeftAxis = useGridState((s) => s.showLeftAxis);
@@ -398,7 +396,6 @@ export const DraftingToolbar: React.FC<DraftingToolbarProps> = ({
 
   // Count active visual overlays for quick badge readout
   const activeOverlayCount =
-    (showPatterns ? 1 : 0) +
     overlayModuleTools.filter((t) => (t.isActive ? t.isActive(GridBridge) : false)).length;
 
   const activeTimeCyclesCount = Object.values(importantDateToggles).filter(Boolean).length;
@@ -1405,28 +1402,7 @@ export const DraftingToolbar: React.FC<DraftingToolbarProps> = ({
                 {getLabel("overlays.sec.GANN_OVERLAYS", "GANN & CHART OVERLAYS")}
               </div>
 
-              <button
-                onClick={() => setShowPatterns(!showPatterns)}
-                onContextMenu={onRenameContext("overlays.PATTERNS", "Candlestick Patterns", "Candlestick Patterns Toggle")}
-                title="Right-click to rename"
-                style={{
-                  ...buttonStyle,
-                  display: "flex",
-                  alignItems: "center",
-                  width: "100%",
-                  justifyContent: "space-between",
-                  padding: "5px 8px",
-                  backgroundColor: showPatterns ? "#E8F5E9" : "#FFFFFF",
-                  borderColor: showPatterns ? "#2E7D32" : "rgba(74, 120, 102, 0.35)",
-                  color: showPatterns ? "#1B5E20" : "#555",
-                  fontWeight: showPatterns ? "bold" : "normal",
-                }}
-              >
-                <span>🕯️ {getLabel("overlays.PATTERNS", "Candlestick Patterns")}</span>
-                <span>{showPatterns ? "✓ ON" : "OFF"}</span>
-              </button>
-
-              {/* Modular Gann Visual Overlays (Genesis Nodes, 3-Day Swings, Octave Levels) */}
+              {/* Modular Gann Visual Overlays (3-Day Swings) */}
               {overlayModuleTools.map((tool) => {
                 const isActive = tool.isActive ? tool.isActive(GridBridge) : false;
                 const ovKey = `overlays.module.${tool.id}`;
@@ -1461,10 +1437,9 @@ export const DraftingToolbar: React.FC<DraftingToolbarProps> = ({
                 );
               })}
 
-              {(showPatterns || activeOverlayCount > 0) && (
+              {activeOverlayCount > 0 && (
                 <button
                   onClick={() => {
-                    if (showPatterns) setShowPatterns(false);
                     for (const tool of overlayModuleTools) {
                       if (tool.isActive && tool.isActive(GridBridge)) {
                         tool.onClick(GridBridge);

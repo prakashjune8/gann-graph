@@ -101,7 +101,6 @@ export const GannCanvas: React.FC = () => {
   const majorUnit = useGridState((s) => s.majorUnit);
   const subdivisions = useGridState((s) => s.subdivisions);
   const chartMode = useGridState((s) => s.chartMode);
-  const showPatterns = useGridState((s) => s.showPatterns);
   const showTopAxis = useGridState((s) => s.showTopAxis);
   const showBottomAxis = useGridState((s) => s.showBottomAxis);
   const showLeftAxis = useGridState((s) => s.showLeftAxis);
@@ -686,79 +685,6 @@ export const GannCanvas: React.FC = () => {
         }
       }
 
-      // Shared Swing-Top / Swing-Bottom Pattern Badge Renderer (used by Candlesticks, Hybrid & OHLC Bars)
-      // Enforces semantic connector stem color, Quadrant I/ruler bounds culling, and 2D AABB collision avoidance.
-      const placedPatternBoxes: { x: number; y: number; w: number; h: number }[] = [];
-      const drawPatternBadgeIfQualified = (
-        c: CandleData,
-        screenColX: number,
-        highScreenY: number,
-        lowScreenY: number
-      ) => {
-        if (!showPatterns || !c.pattern) return;
-        if (c.patternLocation !== "SWING_TOP" && c.patternLocation !== "SWING_BOTTOM") return;
-
-        const isTop = c.patternLocation === "SWING_TOP";
-        const badgeHeight = 15;
-        ctx.save();
-        ctx.font = "bold 9px 'Courier New', monospace";
-        const textMetrics = ctx.measureText(c.pattern);
-        const badgeWidth = Math.ceil(textMetrics.width) + 10;
-        const badgeX = Math.max(
-          q1PlotLeft + 4,
-          Math.min(q1PlotRight - badgeWidth - 4, Math.round(screenColX - badgeWidth / 2))
-        );
-        const badgeTop = isTop ? Math.round(highScreenY - badgeHeight - 10) : Math.round(lowScreenY + 10);
-
-        // Vertical Quadrant I & active ruler bounds cull
-        if (badgeTop < q1PlotTop + 2 || badgeTop + badgeHeight > q1PlotBottom - 2) {
-          ctx.restore();
-          return;
-        }
-
-        // 2D AABB collision avoidance against previously placed badges
-        const collides = placedPatternBoxes.some(
-          (b) =>
-            badgeX - 3 < b.x + b.w &&
-            badgeX + badgeWidth + 3 > b.x &&
-            badgeTop - 2 < b.y + b.h &&
-            badgeTop + badgeHeight + 2 > b.y
-        );
-        if (collides) {
-          ctx.restore();
-          return;
-        }
-
-        const badgeColor =
-          c.patternType === "BULLISH"
-            ? "rgba(46, 125, 50, 0.92)"
-            : c.patternType === "BEARISH"
-            ? "rgba(198, 40, 40, 0.92)"
-            : "rgba(55, 71, 79, 0.88)";
-
-        // Semantic-colored connector stem (replaces invisible #FFFFFF stem)
-        const stemX = Math.round(screenColX) + 0.5;
-        ctx.strokeStyle = badgeColor;
-        ctx.lineWidth = 1.1;
-        ctx.beginPath();
-        ctx.moveTo(stemX, isTop ? Math.round(highScreenY) : Math.round(lowScreenY));
-        ctx.lineTo(stemX, isTop ? badgeTop + badgeHeight : badgeTop);
-        ctx.stroke();
-
-        // Rounded badge pill
-        ctx.fillStyle = badgeColor;
-        ctx.beginPath();
-        if (ctx.roundRect) ctx.roundRect(badgeX, badgeTop, badgeWidth, badgeHeight, 3);
-        else ctx.rect(badgeX, badgeTop, badgeWidth, badgeHeight);
-        ctx.fill();
-
-        ctx.fillStyle = "#FFFFFF";
-        ctx.fillText(c.pattern, badgeX + 5, badgeTop + 11);
-        ctx.restore();
-
-        placedPatternBoxes.push({ x: badgeX, y: badgeTop, w: badgeWidth, h: badgeHeight });
-      };
-
       // 3. Japanese Candlesticks (2-Path Batched LOD when scaledBase < 3.0px with Zero-OHL/Doji visibility)
       if (
         (chartMode === "CANDLESTICK" || chartMode === "HYBRID_CANDLE_SWING") &&
@@ -859,9 +785,6 @@ export const GannCanvas: React.FC = () => {
                 ctx.strokeRect(bodyLeft, topBodyY, candleBodyWidth, rawBodyH);
               }
             }
-
-            // Location-Aware Pattern Badges (Swing Top / Swing Bottom only)
-            drawPatternBadgeIfQualified(c, screenColX, highScreenY, lowScreenY);
           }
           ctx.restore();
         }
@@ -934,9 +857,6 @@ export const GannCanvas: React.FC = () => {
             ctx.moveTo(screenColX, closeScreenY);
             ctx.lineTo(screenColX + tickWidth, closeScreenY);
             ctx.stroke();
-
-            // Location-Aware Pattern Badges in OHLC Bar mode too
-            drawPatternBadgeIfQualified(c, screenColX, highScreenY, lowScreenY);
           }
         }
         ctx.restore();
@@ -1460,7 +1380,6 @@ export const GannCanvas: React.FC = () => {
     zoom,
     baseUnit,
     chartMode,
-    showPatterns,
     showLeftAxis,
     showRightAxis,
     showTopAxis,

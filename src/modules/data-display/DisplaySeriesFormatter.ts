@@ -11,7 +11,6 @@
 
 import { CandleData, SwingPoint } from "../../types/gann";
 import { RawMarketBar, DisplayTimeframe } from "./DisplayTypes";
-import { identifyCandlestickPatterns } from "../../utils/candlestickPatterns";
 import { detectGannSwings } from "../autoscale-v2/SwingDetector";
 import { getTimeframeMinutes } from "../../utils/indianInstrumentFilter";
 
@@ -212,7 +211,7 @@ export function formatBarsForDisplay(
     };
   });
 
-  return identifyCandlestickPatterns(rawCandles);
+  return rawCandles;
 }
 
 /**

@@ -1,11 +1,9 @@
 import { create } from "zustand";
 import { Point2D, GridCoord, SwingPoint, CandleData, ChartDisplayMode, ManualSeedPoint, CustomSeedPoint, ActiveCustomSeedPick } from "../types/gann";
-import { identifyCandlestickPatterns } from "../utils/candlestickPatterns";
 import { verifyKeEAspectRatio, SentinelAuditResult } from "../utils/ratioSentinel";
 import {
   ScriptWorkspaceSnapshot,
   saveScriptWorkspace,
-  loadScriptWorkspace,
   sanitizeChartMode,
   saveChartModeForSymbol,
   getChartModeForSymbol,
@@ -134,7 +132,7 @@ function generateSampleCandleDataset(basePrice = 0, pricePerUnit = 25.0): {
     { id: "c-16", timestamp: "Day 17", open: 22410, high: 22440, low: 22240, close: 22260, volume: 290000, gridCol: 32 },
   ];
 
-  const analyzedCandles = identifyCandlestickPatterns(rawCandles as CandleData[]);
+  const analyzedCandles = rawCandles as CandleData[];
 
   // Corresponding Gann Swing points (aligned to highs and lows)
   const swings: SwingPoint[] = [
@@ -240,7 +238,6 @@ export interface GridState {
 
   // Chart Rendering Mode: Candlestick, OHLC Bar, Swing Step, or Hybrid
   chartMode: ChartDisplayMode;
-  showPatterns: boolean;
 
   // Four-Sided Axis Visibility Toggles (Step 1.5)
   showTopAxis: boolean;
@@ -266,7 +263,6 @@ export interface GridState {
   timePerUnit: string;  // e.g. "1 Day" or "60 Min" per baseUnit minor square
   candles: CandleData[];
   swingPoints: SwingPoint[];
-  patternCount: number; // Memoized count of flagged candlestick patterns (Audit 3.3)
 
   // Dynamic Price Ceiling & Headroom (+10% above dataset highest price)
   highestPrice: number;       // Dataset-wide origin high
@@ -438,7 +434,6 @@ export interface GridState {
 
   // Display Mode & Toggle Actions
   setChartMode: (mode: ChartDisplayMode) => void;
-  setShowPatterns: (show: boolean) => void;
   resetWorkspaceToPureBarGraph: () => void;
   applyScriptWorkspaceSnapshot: (snap: ScriptWorkspaceSnapshot) => void;
   saveCurrentScriptWorkspace: (symbol: string, timeframe: string) => void;
@@ -508,7 +503,6 @@ export const useGridState = create<GridState>((set, get) => ({
 
   // Default to clean CANDLESTICK mode for initial view; user can toggle Hybrid, OHLC, or Swing Steps
   chartMode: "CANDLESTICK",
-  showPatterns: false,
 
   // Four-Sided Axis Defaults
   showTopAxis: true,
@@ -532,7 +526,6 @@ export const useGridState = create<GridState>((set, get) => ({
 
   candles: [],
   swingPoints: [],
-  patternCount: 0,
 
   highestPrice: 22520,
   lowestPrice: 21380,
@@ -1669,11 +1662,6 @@ export const useGridState = create<GridState>((set, get) => ({
       saveChartModeForSymbol(s.activeSymbol, cleanMode);
       return { chartMode: cleanMode };
     }),
-  setShowPatterns: (show) => {
-    set({ showPatterns: show });
-    const s = get();
-    s.saveCurrentScriptWorkspace(s.activeSymbol, s.timePerUnit);
-  },
   resetWorkspaceToPureBarGraph: () =>
     set({
       lowestSeed: null,
@@ -1700,7 +1688,6 @@ export const useGridState = create<GridState>((set, get) => ({
         CUSTOM_PINNED: false,
       },
       shortTermRanges: { D7_14: false, D21_28: false, D28_34: false },
-      showPatterns: false,
       chartMode: "CANDLESTICK",
       autoFitY: true,
       customScaleLocked: false,
@@ -1782,7 +1769,6 @@ export const useGridState = create<GridState>((set, get) => ({
         D21_28: Boolean(snap.shortTermRanges?.D21_28),
         D28_34: Boolean(snap.shortTermRanges?.D28_34),
       },
-      showPatterns: Boolean(snap.showPatterns),
       chartMode: sanitizeChartMode(snap.chartMode),
       pricePerUnit:
         Number.isFinite(snap.pricePerUnit) && snap.pricePerUnit > 0
@@ -1824,7 +1810,6 @@ export const useGridState = create<GridState>((set, get) => ({
       master360Circle: s.master360Circle,
       importantDateToggles: s.importantDateToggles,
       shortTermRanges: s.shortTermRanges,
-      showPatterns: s.showPatterns,
       chartMode: s.chartMode,
       pricePerUnit: s.pricePerUnit,
       autoFitY: s.autoFitY,
@@ -2119,8 +2104,7 @@ export const useGridState = create<GridState>((set, get) => ({
     if (candles.length > 0 && !(get().customScaleLocked || get().scaleLockMode === "CUSTOM")) {
       get().calibratePriceScale(candles);
     }
-    const count = candles.filter((c) => c.pattern).length;
-    const updates: Partial<GridState> = { candles, patternCount: count };
+    const updates: Partial<GridState> = { candles };
     if (Number.isFinite(maxPrice) && maxPrice > 0) {
       const safeLowest = Math.max(0, Number.isFinite(minPrice) ? minPrice : 0);
       updates.highestPrice = maxPrice;
@@ -2142,8 +2126,7 @@ export const useGridState = create<GridState>((set, get) => ({
     if (candles.length > 0 && !(get().customScaleLocked || get().scaleLockMode === "CUSTOM")) {
       get().calibratePriceScale(candles);
     }
-    const count = candles.filter((c) => c.pattern).length;
-    const updates: Partial<GridState> = { candles, patternCount: count };
+    const updates: Partial<GridState> = { candles };
     if (Number.isFinite(maxPrice) && maxPrice > 0) {
       const safeLowest = Math.max(0, Number.isFinite(minPrice) ? minPrice : 0);
       updates.highestPrice = maxPrice;
@@ -2157,12 +2140,11 @@ export const useGridState = create<GridState>((set, get) => ({
   addSwingPoint: (point) => set((s) => ({ swingPoints: [...s.swingPoints, point] })),
   setSwingPoints: (points) => set({ swingPoints: points }),
 
-  clearAllData: () => set({ candles: [], swingPoints: [], patternCount: 0 }),
+  clearAllData: () => set({ candles: [], swingPoints: [] }),
 
   loadSampleDataset: () => {
     const fresh = generateSampleCandleDataset(get().basePrice, get().pricePerUnit);
-    const count = fresh.candles.filter((c) => c.pattern).length;
-    set({ candles: fresh.candles, swingPoints: fresh.swings, patternCount: count });
+    set({ candles: fresh.candles, swingPoints: fresh.swings });
   },
 
   resetScale: () => {
@@ -2289,22 +2271,14 @@ LineDiskBridge.onHydrated(() => {
   }
 });
 
-// Hydrate permanent desktop disk chartMode & showPatterns for the active symbol once PyWebView bridge settles
+// Hydrate permanent desktop disk chartMode for the active symbol once PyWebView bridge settles
 onWorkspacesHydrated(() => {
   const s = useGridState.getState();
   const sym = (s.activeSymbol || "NIFTY 50").trim().toUpperCase();
-  const updates: Partial<GridState> = {};
   if (s.chartMode === "CANDLESTICK") {
     const diskMode = getChartModeForSymbol(sym);
     if (diskMode !== "CANDLESTICK") {
-      updates.chartMode = diskMode;
+      useGridState.setState({ chartMode: diskMode });
     }
-  }
-  const snap = loadScriptWorkspace(sym);
-  if (snap && !s.showPatterns && snap.showPatterns) {
-    updates.showPatterns = true;
-  }
-  if (Object.keys(updates).length > 0) {
-    useGridState.setState(updates);
   }
 });

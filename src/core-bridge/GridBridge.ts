@@ -80,7 +80,6 @@ export interface IGridBridge {
 
   // Chart Mode & Feature Dispatchers
   setChartMode(mode: ChartDisplayMode): void;
-  setShowPatterns(show: boolean): void;
 
   // Manual Seed Accessors & Dispatchers
   getLowestSeed(): ManualSeedPoint | null;
@@ -270,10 +269,6 @@ class CoreGridBridge implements IGridBridge {
   // Chart Mode & Feature Dispatchers
   setChartMode(mode: ChartDisplayMode): void {
     useGridState.getState().setChartMode(mode);
-  }
-
-  setShowPatterns(show: boolean): void {
-    useGridState.getState().setShowPatterns(show);
   }
 
   getLowestSeed(): ManualSeedPoint | null {
