@@ -101,6 +101,7 @@ export const GannCanvas: React.FC = () => {
   const majorUnit = useGridState((s) => s.majorUnit);
   const subdivisions = useGridState((s) => s.subdivisions);
   const chartMode = useGridState((s) => s.chartMode);
+  const showSwingVisualizer = useGridState((s) => s.showSwingVisualizer);
   const showTopAxis = useGridState((s) => s.showTopAxis);
   const showBottomAxis = useGridState((s) => s.showBottomAxis);
   const showLeftAxis = useGridState((s) => s.showLeftAxis);
@@ -1380,6 +1381,7 @@ export const GannCanvas: React.FC = () => {
     zoom,
     baseUnit,
     chartMode,
+    showSwingVisualizer,
     showLeftAxis,
     showRightAxis,
     showTopAxis,

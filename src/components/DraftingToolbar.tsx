@@ -200,6 +200,7 @@ export const DraftingToolbar: React.FC<DraftingToolbarProps> = ({
   const jumpToLatest = useGridState((s) => s.jumpToLatest);
   const chartMode = useGridState((s) => s.chartMode);
   const setChartMode = useGridState((s) => s.setChartMode);
+  const showSwingVisualizer = useGridState((s) => s.showSwingVisualizer);
   const showTopAxis = useGridState((s) => s.showTopAxis);
   const showBottomAxis = useGridState((s) => s.showBottomAxis);
   const showLeftAxis = useGridState((s) => s.showLeftAxis);
@@ -394,9 +395,12 @@ export const DraftingToolbar: React.FC<DraftingToolbarProps> = ({
     (t) => !OVERLAY_TOOL_IDS.has(t.id) && !HIDDEN_DUPLICATE_TOOL_IDS.has(t.id)
   );
 
-  // Count active visual overlays for quick badge readout
+  // Count active visual overlays for quick badge readout (reactively tracks Zustand showSwingVisualizer)
   const activeOverlayCount =
-    overlayModuleTools.filter((t) => (t.isActive ? t.isActive(GridBridge) : false)).length;
+    (showSwingVisualizer ? 1 : 0) +
+    overlayModuleTools.filter(
+      (t) => t.id !== "toggle-gann-swings-v2" && (t.isActive ? t.isActive(GridBridge) : false)
+    ).length;
 
   const activeTimeCyclesCount = Object.values(importantDateToggles).filter(Boolean).length;
 

@@ -22,6 +22,21 @@ export interface SwingNode {
  * 09:15 IST to 15:30 IST = 6 hours 15 minutes = 375 minutes.
  */
 export const STANDARD_SESSION_MINUTES = 375;
+/** MCX Commodity trading session duration in minutes (09:00 IST to 23:30 IST = 870 minutes). */
+export const MCX_SESSION_MINUTES = 870;
+
+const MCX_SYMBOL_RE = /(?:CRUDEOIL|NATURALGAS|NATGAS|COPPER|ZINC|ALUMINIUM|ALUMINUM|LEAD|NICKEL|MCX)/i;
+
+/**
+ * Returns the trading session duration in minutes for an allowed Indian instrument:
+ * 870 min for MCX energy & base metals, 375 min for NSE/BSE equities & indices.
+ */
+export function getSessionMinutesForSymbol(symbol?: string): number {
+  if (symbol && MCX_SYMBOL_RE.test(symbol)) {
+    return MCX_SESSION_MINUTES;
+  }
+  return STANDARD_SESSION_MINUTES;
+}
 
 export interface ParsedTimeframeDetails {
   barMinutes: number;
@@ -141,9 +156,9 @@ export function computeDynamicSwingLookback(
     // INTRADAY: Dynamically computed from session bar density
     const d = parsed.sessionDensity;
     if (d >= 75) {
-      // High density range: 5m (75 bars/session) to 1m (375 bars/session)
-      // Scales smoothly from 10 to 15 bars
-      nominal = Math.round(10 + ((d - 75) / (375 - 75)) * 5);
+      // High density range: 5m (75 bars/session) to 1m (375 NSE / 870 MCX bars/session)
+      // Scales smoothly from 10 up to a safe cap of 18 bars
+      nominal = Math.min(18, Math.round(10 + ((d - 75) / (375 - 75)) * 5));
     } else if (d >= 25) {
       // Intermediate density range: 15m (25 bars/session) to 5m (75 bars/session)
       // Scales smoothly from 5 to 10 bars
@@ -173,9 +188,10 @@ export function computeDynamicSwingLookback(
  */
 export function getFractalSwingLookback(
   timeframeOrLookback: string | number = "1D",
-  candleCount?: number
+  candleCount?: number,
+  sessionMinutes: number = STANDARD_SESSION_MINUTES
 ): number {
-  return computeDynamicSwingLookback(timeframeOrLookback, candleCount);
+  return computeDynamicSwingLookback(timeframeOrLookback, candleCount, sessionMinutes);
 }
 
 /**
@@ -184,17 +200,19 @@ export function getFractalSwingLookback(
  *
  * @param candles Full array of chronological OHLC candlestick data
  * @param lookbackOrTimeframe Lookback number or timeframe string (e.g., 3, "1D", "15m", "5m", "1m")
+ * @param sessionMinutes Optional trading session duration in minutes (375 NSE / 870 MCX)
  * @returns Filtered, alternating array of Gann swing nodes (HH / LL)
  */
 export function detectGannSwings(
   candles: CandleData[],
-  lookbackOrTimeframe: number | string = 3
+  lookbackOrTimeframe: number | string = 3,
+  sessionMinutes: number = STANDARD_SESSION_MINUTES
 ): SwingNode[] {
   if (!candles || candles.length < 3) {
     return [];
   }
 
-  const lookback = getFractalSwingLookback(lookbackOrTimeframe, candles.length);
+  const lookback = getFractalSwingLookback(lookbackOrTimeframe, candles.length, sessionMinutes);
   if (candles.length < lookback * 2 + 1) {
     return [];
   }
@@ -255,8 +273,10 @@ export function detectGannSwings(
         date: current.timestamp,
       });
     } else if (isHH && isLL) {
-      // Outside key reversal: pick the node based on close vs open direction
-      if (current.close >= current.open) {
+      // Outside key reversal: pick the node based on finite close vs open direction
+      const hasFiniteOC = Number.isFinite(current.open) && Number.isFinite(current.close);
+      const preferHigh = hasFiniteOC ? current.close >= current.open : true;
+      if (preferHigh) {
         rawSwings.push({
           col: current.gridCol,
           price: current.high,
