@@ -93,6 +93,4 @@ export interface GridTheme {
   bearishCandle: string;        // #C62828
   bearishCandleFill: string;    // #C62828
   wickColor: string;            // #2C3E35
-  volumeBull: string;           // rgba(46, 125, 50, 0.35)
-  volumeBear: string;           // rgba(198, 40, 40, 0.35)
 }

@@ -206,8 +206,6 @@ export const DraftingToolbar: React.FC<DraftingToolbarProps> = ({
   const setChartMode = useGridState((s) => s.setChartMode);
   const showPatterns = useGridState((s) => s.showPatterns);
   const setShowPatterns = useGridState((s) => s.setShowPatterns);
-  const showVolumeBars = useGridState((s) => s.showVolumeBars);
-  const setShowVolumeBars = useGridState((s) => s.setShowVolumeBars);
   const showTopAxis = useGridState((s) => s.showTopAxis);
   const showBottomAxis = useGridState((s) => s.showBottomAxis);
   const showLeftAxis = useGridState((s) => s.showLeftAxis);
@@ -407,7 +405,6 @@ export const DraftingToolbar: React.FC<DraftingToolbarProps> = ({
   // Count active visual overlays for quick badge readout
   const activeOverlayCount =
     (showPatterns ? 1 : 0) +
-    (showVolumeBars ? 1 : 0) +
     (showGannRay ? 1 : 0) +
     overlayModuleTools.filter((t) => (t.isActive ? t.isActive(GridBridge) : false)).length;
 
@@ -1437,27 +1434,6 @@ export const DraftingToolbar: React.FC<DraftingToolbarProps> = ({
               </button>
 
               <button
-                onClick={() => setShowVolumeBars(!showVolumeBars)}
-                onContextMenu={onRenameContext("overlays.VOLUME", "Volume Histogram", "Volume Histogram Toggle")}
-                title="Right-click to rename"
-                style={{
-                  ...buttonStyle,
-                  display: "flex",
-                  alignItems: "center",
-                  width: "100%",
-                  justifyContent: "space-between",
-                  padding: "5px 8px",
-                  backgroundColor: showVolumeBars ? "#E8F5E9" : "#FFFFFF",
-                  borderColor: showVolumeBars ? "#2E7D32" : "rgba(74, 120, 102, 0.35)",
-                  color: showVolumeBars ? "#1B5E20" : "#555",
-                  fontWeight: showVolumeBars ? "bold" : "normal",
-                }}
-              >
-                <span>📊 {getLabel("overlays.VOLUME", "Volume Histogram")}</span>
-                <span>{showVolumeBars ? "✓ ON" : "OFF"}</span>
-              </button>
-
-              <button
                 onClick={() => setShowGannRay(!showGannRay)}
                 onContextMenu={onRenameContext("overlays.GANN_RAY", "Origin 1×1 (45°) Ray", "Origin 1x1 Ray Toggle")}
                 title="Right-click to rename"
@@ -1513,11 +1489,10 @@ export const DraftingToolbar: React.FC<DraftingToolbarProps> = ({
                 );
               })}
 
-              {(showPatterns || showVolumeBars || showGannRay || activeOverlayCount > 0) && (
+              {(showPatterns || showGannRay || activeOverlayCount > 0) && (
                 <button
                   onClick={() => {
                     if (showPatterns) setShowPatterns(false);
-                    if (showVolumeBars) setShowVolumeBars(false);
                     if (showGannRay) setShowGannRay(false);
                     for (const tool of overlayModuleTools) {
                       if (tool.isActive && tool.isActive(GridBridge)) {
