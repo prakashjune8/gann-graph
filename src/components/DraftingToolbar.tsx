@@ -386,9 +386,7 @@ export const DraftingToolbar: React.FC<DraftingToolbarProps> = ({
   // Dynamic Modular Plugin Tools partitioned cleanly into Overlays vs Tools
   const moduleTools = useActiveModuleTools();
   const OVERLAY_TOOL_IDS = new Set([
-    "toggle-genesis-nodes",
     "toggle-gann-swings-v2",
-    "toggle-gann-octaves",
   ]);
   const HIDDEN_DUPLICATE_TOOL_IDS = new Set([
     "tool-toggle-timeframe",
