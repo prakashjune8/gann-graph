@@ -187,15 +187,11 @@ const LineDrawingsPopoverList: React.FC<{
 };
 
 interface DraftingToolbarProps {
-  showGannRay: boolean;
-  setShowGannRay: (val: boolean) => void;
   onOpenVaultBackup?: () => void;
   onToggleZenMode?: () => void;
 }
 
 export const DraftingToolbar: React.FC<DraftingToolbarProps> = ({
-  showGannRay,
-  setShowGannRay,
   onOpenVaultBackup,
   onToggleZenMode,
 }) => {
@@ -405,7 +401,6 @@ export const DraftingToolbar: React.FC<DraftingToolbarProps> = ({
   // Count active visual overlays for quick badge readout
   const activeOverlayCount =
     (showPatterns ? 1 : 0) +
-    (showGannRay ? 1 : 0) +
     overlayModuleTools.filter((t) => (t.isActive ? t.isActive(GridBridge) : false)).length;
 
   const activeTimeCyclesCount = Object.values(importantDateToggles).filter(Boolean).length;
@@ -1433,27 +1428,6 @@ export const DraftingToolbar: React.FC<DraftingToolbarProps> = ({
                 <span>{showPatterns ? "✓ ON" : "OFF"}</span>
               </button>
 
-              <button
-                onClick={() => setShowGannRay(!showGannRay)}
-                onContextMenu={onRenameContext("overlays.GANN_RAY", "Origin 1×1 (45°) Ray", "Origin 1x1 Ray Toggle")}
-                title="Right-click to rename"
-                style={{
-                  ...buttonStyle,
-                  display: "flex",
-                  alignItems: "center",
-                  width: "100%",
-                  justifyContent: "space-between",
-                  padding: "5px 8px",
-                  backgroundColor: showGannRay ? "#FBE9E7" : "#FFFFFF",
-                  borderColor: showGannRay ? "#D84315" : "rgba(74, 120, 102, 0.35)",
-                  color: showGannRay ? "#BF360C" : "#555",
-                  fontWeight: showGannRay ? "bold" : "normal",
-                }}
-              >
-                <span>📏 {getLabel("overlays.GANN_RAY", "Origin 1×1 (45°) Ray")}</span>
-                <span>{showGannRay ? "✓ ON" : "OFF"}</span>
-              </button>
-
               {/* Modular Gann Visual Overlays (Genesis Nodes, 3-Day Swings, Octave Levels) */}
               {overlayModuleTools.map((tool) => {
                 const isActive = tool.isActive ? tool.isActive(GridBridge) : false;
@@ -1489,11 +1463,10 @@ export const DraftingToolbar: React.FC<DraftingToolbarProps> = ({
                 );
               })}
 
-              {(showPatterns || showGannRay || activeOverlayCount > 0) && (
+              {(showPatterns || activeOverlayCount > 0) && (
                 <button
                   onClick={() => {
                     if (showPatterns) setShowPatterns(false);
-                    if (showGannRay) setShowGannRay(false);
                     for (const tool of overlayModuleTools) {
                       if (tool.isActive && tool.isActive(GridBridge)) {
                         tool.onClick(GridBridge);

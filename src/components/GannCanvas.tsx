@@ -71,10 +71,6 @@ const DRAFTING_THEME: GridTheme = {
   wickColor: "#1E2A24",
 };
 
-interface GannCanvasProps {
-  showGannRay45?: boolean;
-}
-
 interface DirtyRect {
   x: number;
   y: number;
@@ -82,9 +78,7 @@ interface DirtyRect {
   h: number;
 }
 
-export const GannCanvas: React.FC<GannCanvasProps> = ({
-  showGannRay45 = true,
-}) => {
+export const GannCanvas: React.FC = () => {
   // Multi-Canvas 4-Tier Layer Refs (Audits 4.1, 4.2 & 4.3 Architecture)
   const containerRef = useRef<HTMLDivElement | null>(null);           // Parent Container (ResizeObserver Root)
   const gridCanvasRef = useRef<HTMLCanvasElement | null>(null);       // Layer 1 (z-index: 10): Grid Pattern & Zero Axes
@@ -468,126 +462,9 @@ export const GannCanvas: React.FC<GannCanvasProps> = ({
       ctx.font = "bold 10px 'Courier New', monospace";
       ctx.fillText("0,0 (\u20B90)", axisX + 7, axisY - 6);
     }
-
-    // 3. Gann 1x1 (45-Degree) True Diagonal Ray
-    if (showGannRay45) {
-      ctx.save();
-      ctx.lineWidth = 1.5;
-      ctx.setLineDash([6, 3]);
-      ctx.strokeStyle = "rgba(180, 80, 50, 0.70)";
-
-      const rayStartScreen = worldToScreen(0, 0);
-      const maxExtent = 5000;
-      const rayEndScreen = worldToScreen(maxExtent, maxExtent);
-
-      ctx.beginPath();
-      ctx.moveTo(rayStartScreen.x, rayStartScreen.y);
-      ctx.lineTo(rayEndScreen.x, rayEndScreen.y);
-      ctx.stroke();
-
-      const labelWorldCoord = 24 * baseUnit;
-      const labelScreen = worldToScreen(labelWorldCoord, labelWorldCoord);
-      if (
-        labelScreen.x >= 0 &&
-        labelScreen.x <= width &&
-        labelScreen.y >= 0 &&
-        labelScreen.y <= height
-      ) {
-        ctx.fillStyle = "rgba(180, 80, 50, 0.90)";
-        ctx.font = "bold 11px 'Courier New', monospace";
-        ctx.fillText("1x1 (45\u00B0 TRUE HARMONIC)", labelScreen.x + 8, labelScreen.y - 8);
-      }
-      ctx.restore();
-    }
-
-    // 4. Manual Seed 1x1 (45°) Ray Projected from Manual Seed Anchor
-    const activeSeed = lowestSeed || highestSeed;
-    if (activeSeed && showGannRay45) {
-      const isBullSeed = !!lowestSeed;
-      const seedWorldX = activeSeed.gridCol * baseUnit;
-      const seedWorldY = priceToWorldY(activeSeed.price);
-      const seedScreen = worldToScreen(seedWorldX, seedWorldY);
-
-      ctx.save();
-      ctx.lineWidth = 2.0;
-      ctx.setLineDash([8, 4]);
-      ctx.strokeStyle = isBullSeed ? "#00796B" : "#D32F2F";
-
-      const extent = isBullSeed ? 5000 : Math.min(5000, Math.max(0, seedWorldY));
-      const rayEndWorldX = seedWorldX + extent;
-      const rayEndWorldY = isBullSeed
-        ? seedWorldY + extent
-        : Math.max(0, seedWorldY - extent);
-      const rayEndScreen = worldToScreen(rayEndWorldX, rayEndWorldY);
-
-      ctx.beginPath();
-      ctx.moveTo(seedScreen.x, seedScreen.y);
-      ctx.lineTo(rayEndScreen.x, rayEndScreen.y);
-      ctx.stroke();
-
-      // Faint +/- 0.5% tolerance bands
-      const tolFactor = 0.005;
-      const tolWorld = (activeSeed.price * tolFactor / safePricePerUnit) * baseUnit;
-      ctx.lineWidth = 1.0;
-      ctx.setLineDash([3, 3]);
-      ctx.strokeStyle = isBullSeed ? "rgba(0, 121, 107, 0.45)" : "rgba(211, 47, 47, 0.45)";
-
-      // Upper band
-      const upperStart = worldToScreen(seedWorldX, seedWorldY + tolWorld);
-      const upperEnd = worldToScreen(rayEndWorldX, rayEndWorldY + tolWorld);
-      ctx.beginPath();
-      ctx.moveTo(upperStart.x, upperStart.y);
-      ctx.lineTo(upperEnd.x, upperEnd.y);
-      ctx.stroke();
-
-      // Lower band
-      const lowerStart = worldToScreen(seedWorldX, Math.max(0, seedWorldY - tolWorld));
-      const lowerEnd = worldToScreen(rayEndWorldX, Math.max(0, rayEndWorldY - tolWorld));
-      ctx.beginPath();
-      ctx.moveTo(lowerStart.x, lowerStart.y);
-      ctx.lineTo(lowerEnd.x, lowerEnd.y);
-      ctx.stroke();
-
-      // Seed Anchor Node Indicator
-      ctx.beginPath();
-      ctx.arc(seedScreen.x, seedScreen.y, 6, 0, Math.PI * 2);
-      ctx.fillStyle = isBullSeed ? "#FFD700" : "#00E5FF";
-      ctx.fill();
-      ctx.lineWidth = 2.0;
-      ctx.strokeStyle = "#000000";
-      ctx.stroke();
-
-      // Ray Label
-      const labelScreen = worldToScreen(
-        seedWorldX + 16 * baseUnit,
-        isBullSeed ? seedWorldY + 16 * baseUnit : Math.max(0, seedWorldY - 16 * baseUnit)
-      );
-      if (
-        labelScreen.x >= 0 &&
-        labelScreen.x <= width &&
-        labelScreen.y >= 0 &&
-        labelScreen.y <= height
-      ) {
-        ctx.fillStyle = isBullSeed ? "#004D40" : "#B71C1C";
-        ctx.font = "bold 11px 'Courier New', monospace";
-        ctx.fillText(
-          `1x1 ${isBullSeed ? "BULL" : "BEAR"} SEED RAY (\u20B9${safePricePerUnit}/sq)`,
-          labelScreen.x + 8,
-          labelScreen.y - 8
-        );
-      }
-      ctx.restore();
-    }
   }, [
     pan,
     zoom,
-    basePrice,
-    showGannRay45,
-    lowestSeed,
-    highestSeed,
-    priceToWorldY,
-    safePricePerUnit,
-    worldToScreen,
     getGridTile,
     baseUnit,
   ]);

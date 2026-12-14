@@ -241,7 +241,6 @@ export interface GridState {
   // Chart Rendering Mode: Candlestick, OHLC Bar, Swing Step, or Hybrid
   chartMode: ChartDisplayMode;
   showPatterns: boolean;
-  showGannRay: boolean;
 
   // Four-Sided Axis Visibility Toggles (Step 1.5)
   showTopAxis: boolean;
@@ -440,7 +439,6 @@ export interface GridState {
   // Display Mode & Toggle Actions
   setChartMode: (mode: ChartDisplayMode) => void;
   setShowPatterns: (show: boolean) => void;
-  setShowGannRay: (show: boolean) => void;
   resetWorkspaceToPureBarGraph: () => void;
   applyScriptWorkspaceSnapshot: (snap: ScriptWorkspaceSnapshot) => void;
   saveCurrentScriptWorkspace: (symbol: string, timeframe: string) => void;
@@ -511,7 +509,6 @@ export const useGridState = create<GridState>((set, get) => ({
   // Default to clean CANDLESTICK mode for initial view; user can toggle Hybrid, OHLC, or Swing Steps
   chartMode: "CANDLESTICK",
   showPatterns: false,
-  showGannRay: false,
 
   // Four-Sided Axis Defaults
   showTopAxis: true,
@@ -1677,7 +1674,6 @@ export const useGridState = create<GridState>((set, get) => ({
     const s = get();
     s.saveCurrentScriptWorkspace(s.activeSymbol, s.timePerUnit);
   },
-  setShowGannRay: (show) => set({ showGannRay: show }),
   resetWorkspaceToPureBarGraph: () =>
     set({
       lowestSeed: null,
@@ -1705,7 +1701,6 @@ export const useGridState = create<GridState>((set, get) => ({
       },
       shortTermRanges: { D7_14: false, D21_28: false, D28_34: false },
       showPatterns: false,
-      showGannRay: false,
       chartMode: "CANDLESTICK",
       autoFitY: true,
       customScaleLocked: false,
@@ -1788,7 +1783,6 @@ export const useGridState = create<GridState>((set, get) => ({
         D28_34: Boolean(snap.shortTermRanges?.D28_34),
       },
       showPatterns: Boolean(snap.showPatterns),
-      showGannRay: Boolean(snap.showGannRay),
       chartMode: sanitizeChartMode(snap.chartMode),
       pricePerUnit:
         Number.isFinite(snap.pricePerUnit) && snap.pricePerUnit > 0
@@ -1831,7 +1825,6 @@ export const useGridState = create<GridState>((set, get) => ({
       importantDateToggles: s.importantDateToggles,
       shortTermRanges: s.shortTermRanges,
       showPatterns: s.showPatterns,
-      showGannRay: s.showGannRay,
       chartMode: s.chartMode,
       pricePerUnit: s.pricePerUnit,
       autoFitY: s.autoFitY,

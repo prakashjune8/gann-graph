@@ -12,8 +12,6 @@ import { DataDisplayCoordinator } from "./modules/data-display";
 import { useGridState } from "./store/useGridState";
 
 export const App: React.FC = () => {
-  const showGannRay = useGridState((s) => s.showGannRay);
-  const setShowGannRay = useGridState((s) => s.setShowGannRay);
   const [isVaultModalOpen, setIsVaultModalOpen] = useState(false);
   const [missingVaultStatus, setMissingVaultStatus] = useState<VaultStatus | null>(null);
   const [isZenMode, setIsZenMode] = useState(false);
@@ -108,8 +106,6 @@ export const App: React.FC = () => {
       {/* Top Floating Drafting Toolbar (hidden in Zen Focus Mode for maximum chart space) */}
       {!isZenMode && (
         <DraftingToolbar
-          showGannRay={showGannRay}
-          setShowGannRay={setShowGannRay}
           onOpenVaultBackup={() => setIsVaultModalOpen(true)}
           onToggleZenMode={() => setIsZenMode(true)}
         />
@@ -142,9 +138,7 @@ export const App: React.FC = () => {
       )}
 
       {/* Primary High-Performance 1:1 Canvas Engine */}
-      <GannCanvas
-        showGannRay45={showGannRay}
-      />
+      <GannCanvas />
 
       {/* Water-Flow Viewport Stream Indicator (hidden in Zen Focus Mode) */}
       {!isZenMode && <WaterFlowViewport />}

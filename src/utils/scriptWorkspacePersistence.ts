@@ -66,7 +66,6 @@ export interface ScriptWorkspaceSnapshot {
   importantDateToggles: Record<ImportantDateCategory, boolean>;
   shortTermRanges: Record<ShortTermRangeId, boolean>;
   showPatterns: boolean;
-  showGannRay: boolean;
   pricePerUnit: number;
   autoFitY: boolean;
   customScaleLocked: boolean;
@@ -85,7 +84,7 @@ export function hasMeaningfulScriptWork(snap: ScriptWorkspaceSnapshot): boolean 
   if (snap.measurementScaleMode && snap.measurementScaleMode !== "PRICE_TIME") return true;
   if (snap.transparentOverlay?.enabled) return true;
   if (snap.master360Circle?.enabled) return true;
-  if (snap.showPatterns || snap.showGannRay) return true;
+  if (snap.showPatterns) return true;
   if (snap.chartMode && snap.chartMode !== "CANDLESTICK") return true;
   if (snap.customScaleLocked || snap.scaleLockMode !== "AUTO_FIT") return true;
   if (snap.timeframe && snap.timeframe !== "1D") return true;
@@ -437,7 +436,6 @@ export function loadScriptWorkspace(symbol: string): ScriptWorkspaceSnapshot | n
       },
       shortTermRanges: { D7_14: false, D21_28: false, D28_34: false },
       showPatterns: false,
-      showGannRay: false,
       pricePerUnit: 25,
       autoFitY: true,
       customScaleLocked: false,
