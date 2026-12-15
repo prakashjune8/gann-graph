@@ -1042,80 +1042,70 @@ export function computeImportantDateMarkers(params: {
     }
   }
 
-  // 3. CIRCLE DEGREE DATES (Violet #7C3AED): 45° (1/8) .. 360° (8/8) + 144d + repeating 360° circle revolutions
-  // Projects Revolution 1 from each seed, every k×360° harmonic across history, AND all 11 intra-circle degree dates
-  // for the revolutions covering the current/recent chart window + future horizon so Circle Degree Dates ALWAYS plot
-  // on the visible chart even when anchored to an older Historic seed or Origin Base (e.g. 1990/2008).
+  // 3. CIRCLE DEGREE DATES (Violet #7C3AED): 45° (1/8) .. 360° (8/8) + 144d across repeating 360° circle revolutions
+  // Projects every repeating 360° circle (C1, C2, ..., C<n>) from each active seed through the current chart window
+  // and future horizon, explicitly noting the circle number on both top badges and Calendar X-axis pills.
   if (toggles.LONG_DURATION) {
     const futureHorizonMs = maxMs + (isIntraday ? 365 : 730) * MS_PER_DAY;
     const CIRCLE_MS = 360 * MS_PER_DAY;
 
     for (const seed of activeSeeds) {
-      const totalRevs = Math.max(
-        1,
-        Math.ceil((futureHorizonMs - seed.ms) / CIRCLE_MS)
-      );
-      // Emit full 11-degree subdivisions for Revolution 0 (right after seed) AND the recent/current/future revolutions
-      const recentStartRev = isIntraday
+      const startRev = isIntraday
         ? Math.max(0, Math.floor((minMs - seed.ms) / CIRCLE_MS))
-        : Math.max(0, totalRevs - 4);
+        : 0;
+      const totalRevs = Math.min(
+        startRev + 120,
+        Math.max(startRev + 1, Math.ceil((futureHorizonMs - seed.ms) / CIRCLE_MS))
+      );
+      const emittedDays = new Set<number>();
 
-      for (let rev = 0; rev < totalRevs; rev++) {
+      for (let rev = startRev; rev < totalRevs; rev++) {
+        const cycleNum = rev + 1;
         const revStartMs = seed.ms + rev * CIRCLE_MS;
-        const emitFullSubdivisions = rev === 0 || rev >= recentStartRev;
 
-        if (emitFullSubdivisions) {
-          for (const spec of CIRCLE_DEGREE_SPECS) {
-            const targetMs = revStartMs + spec.days * MS_PER_DAY;
-            if (targetMs > futureHorizonMs) continue;
-            if (isIntraday && targetMs < minMs) continue;
-            const resolved = resolveCalendarOrFutureCol(targetMs);
-            if (resolved) {
-              const revSuffix = rev > 0 ? ` [C${rev + 1}]` : "";
-              const fullTag = multiSeed
-                ? `${seed.prefix}: ${spec.tag}${revSuffix}`
-                : `${spec.tag}${revSuffix}`;
-              const compactPill = multiSeed ? `${seed.prefix}${spec.pillTag}` : spec.pillTag;
-              addMarker(
-                resolved,
-                "LONG_DURATION",
-                fullTag,
-                compactPill,
-                `${seed.ms}:${rev * 360 + spec.days}`
-              );
-            }
-          }
-        } else {
-          // Intermediate historical revolutions: mark the major 360° cycle completion
-          const targetMs = revStartMs + CIRCLE_MS;
-          if (targetMs <= futureHorizonMs && (!isIntraday || targetMs >= minMs)) {
-            const resolved = resolveCalendarOrFutureCol(targetMs);
-            if (resolved) {
-              const cycleNum = rev + 1;
-              const fullTag = multiSeed
-                ? `${seed.prefix}: ${cycleNum}×360° (${cycleNum * 360}d)`
-                : `${cycleNum}×360° (${cycleNum * 360}d)`;
-              const compactPill = multiSeed ? `${seed.prefix}${cycleNum}×360°` : `${cycleNum}×360°`;
-              addMarker(
-                resolved,
-                "LONG_DURATION",
-                fullTag,
-                compactPill,
-                `${seed.ms}:${cycleNum * 360}`
-              );
-            }
+        for (const spec of CIRCLE_DEGREE_SPECS) {
+          const totalDays = rev * 360 + spec.days;
+          const targetMs = revStartMs + spec.days * MS_PER_DAY;
+          if (targetMs > futureHorizonMs) continue;
+          if (isIntraday && targetMs < minMs) continue;
+          const resolved = resolveCalendarOrFutureCol(targetMs);
+          if (resolved) {
+            emittedDays.add(totalDays);
+            const isFullCircle = spec.days === 360;
+            const fullTag = isFullCircle
+              ? multiSeed
+                ? `${seed.prefix}: ${cycleNum}×360° (${totalDays}d)`
+                : `${cycleNum}×360° (${totalDays}d)`
+              : multiSeed
+              ? `${seed.prefix}: C${cycleNum} ${spec.tag}`
+              : `C${cycleNum} ${spec.tag}`;
+            const compactPill = isFullCircle
+              ? multiSeed
+                ? `${seed.prefix}·${cycleNum}×360°`
+                : `${cycleNum}×360°`
+              : multiSeed
+              ? `${seed.prefix}·C${cycleNum}·${spec.pillTag}`
+              : `C${cycleNum}·${spec.pillTag}`;
+            addMarker(
+              resolved,
+              "LONG_DURATION",
+              fullTag,
+              compactPill,
+              `${seed.ms}:${totalDays}`
+            );
           }
         }
       }
 
       for (const cyc of MULTI_YEAR_LONG_CYCLES) {
+        if (emittedDays.has(cyc.days)) continue;
         const targetMs = seed.ms + cyc.days * MS_PER_DAY;
         if (targetMs > futureHorizonMs) continue;
         if (isIntraday && targetMs < minMs) continue;
         const resolved = resolveCalendarOrFutureCol(targetMs);
         if (resolved) {
           const fullTag = multiSeed ? `${seed.prefix}: ${cyc.tag}` : cyc.tag;
-          const compactPill = multiSeed ? `${seed.prefix}${cyc.pillTag}` : cyc.pillTag;
+          const compactPill = multiSeed ? `${seed.prefix}·${cyc.pillTag}` : cyc.pillTag;
           addMarker(resolved, "LONG_DURATION", fullTag, compactPill, `${seed.ms}:${cyc.days}`);
         }
       }

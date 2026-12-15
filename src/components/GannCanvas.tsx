@@ -1734,7 +1734,7 @@ export const GannCanvas: React.FC = () => {
           a.sx - b.sx
       );
       for (const cand of visibleCandidates) {
-        if (keyPillPositions.some((p) => Math.abs(p.sx - cand.sx) < 104)) continue;
+        if (keyPillPositions.some((p) => Math.abs(p.sx - cand.sx) < 116)) continue;
         keyPillPositions.push(cand);
       }
       keyPillPositions.sort((a, b) => a.sx - b.sx);
@@ -1842,7 +1842,7 @@ export const GannCanvas: React.FC = () => {
         for (const { sx, marker } of keyPillPositions) {
           const pillText = `${formatCompactDayMonth(marker.date)} · ${marker.pillTag || marker.tag}`;
           ctx.font = "bold 8.5px 'Courier New', Courier, monospace";
-          const pw = Math.min(98, ctx.measureText(pillText).width + 9);
+          const pw = Math.min(112, ctx.measureText(pillText).width + 9);
           const ph = 15;
           const px = Math.max(mainLeft + 2, Math.min(mainRight - pw - 2, Math.round(sx - pw / 2)));
           const py = Math.max(2, Math.round((topRulerHeight - ph) / 2) - 1);
@@ -1960,7 +1960,7 @@ export const GannCanvas: React.FC = () => {
       for (const { sx, marker } of keyPillPositions) {
         const pillText = `${formatCompactDayMonth(marker.date)} · ${marker.pillTag || marker.tag}`;
         ctx.font = "bold 8.5px 'Courier New', Courier, monospace";
-        const pw = Math.min(98, ctx.measureText(pillText).width + 9);
+        const pw = Math.min(112, ctx.measureText(pillText).width + 9);
         const ph = 15;
         const px = Math.max(mainLeft + 2, Math.min(mainRight - pw - 2, Math.round(sx - pw / 2)));
         const py = mainBottom + 11;
