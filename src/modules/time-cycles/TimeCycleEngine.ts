@@ -1042,24 +1042,76 @@ export function computeImportantDateMarkers(params: {
     }
   }
 
-  // 3. CIRCLE DEGREE DATES (Violet #7C3AED): 45° (1/8) .. 360° (8/8) + 144d + pure 360° multi-year cycles
-  // Uses resolveCalendarOrFutureCol so upcoming future Circle Degree dates project cleanly beyond latest bar (P0-1, P1-1, P1-3, P2-1, P2-2)
+  // 3. CIRCLE DEGREE DATES (Violet #7C3AED): 45° (1/8) .. 360° (8/8) + 144d + repeating 360° circle revolutions
+  // Projects Revolution 1 from each seed, every k×360° harmonic across history, AND all 11 intra-circle degree dates
+  // for the revolutions covering the current/recent chart window + future horizon so Circle Degree Dates ALWAYS plot
+  // on the visible chart even when anchored to an older Historic seed or Origin Base (e.g. 1990/2008).
   if (toggles.LONG_DURATION) {
-    const intradayMaxFutureMs = maxMs + 365 * MS_PER_DAY;
+    const futureHorizonMs = maxMs + (isIntraday ? 365 : 730) * MS_PER_DAY;
+    const CIRCLE_MS = 360 * MS_PER_DAY;
+
     for (const seed of activeSeeds) {
-      for (const spec of CIRCLE_DEGREE_SPECS) {
-        const targetMs = seed.ms + spec.days * MS_PER_DAY;
-        if (isIntraday && targetMs > intradayMaxFutureMs) continue;
-        const resolved = resolveCalendarOrFutureCol(targetMs);
-        if (resolved) {
-          const fullTag = multiSeed ? `${seed.prefix}: ${spec.tag}` : spec.tag;
-          const compactPill = multiSeed ? `${seed.prefix}${spec.pillTag}` : spec.pillTag;
-          addMarker(resolved, "LONG_DURATION", fullTag, compactPill, `${seed.ms}:${spec.days}`);
+      const totalRevs = Math.max(
+        1,
+        Math.ceil((futureHorizonMs - seed.ms) / CIRCLE_MS)
+      );
+      // Emit full 11-degree subdivisions for Revolution 0 (right after seed) AND the recent/current/future revolutions
+      const recentStartRev = isIntraday
+        ? Math.max(0, Math.floor((minMs - seed.ms) / CIRCLE_MS))
+        : Math.max(0, totalRevs - 4);
+
+      for (let rev = 0; rev < totalRevs; rev++) {
+        const revStartMs = seed.ms + rev * CIRCLE_MS;
+        const emitFullSubdivisions = rev === 0 || rev >= recentStartRev;
+
+        if (emitFullSubdivisions) {
+          for (const spec of CIRCLE_DEGREE_SPECS) {
+            const targetMs = revStartMs + spec.days * MS_PER_DAY;
+            if (targetMs > futureHorizonMs) continue;
+            if (isIntraday && targetMs < minMs) continue;
+            const resolved = resolveCalendarOrFutureCol(targetMs);
+            if (resolved) {
+              const revSuffix = rev > 0 ? ` [C${rev + 1}]` : "";
+              const fullTag = multiSeed
+                ? `${seed.prefix}: ${spec.tag}${revSuffix}`
+                : `${spec.tag}${revSuffix}`;
+              const compactPill = multiSeed ? `${seed.prefix}${spec.pillTag}` : spec.pillTag;
+              addMarker(
+                resolved,
+                "LONG_DURATION",
+                fullTag,
+                compactPill,
+                `${seed.ms}:${rev * 360 + spec.days}`
+              );
+            }
+          }
+        } else {
+          // Intermediate historical revolutions: mark the major 360° cycle completion
+          const targetMs = revStartMs + CIRCLE_MS;
+          if (targetMs <= futureHorizonMs && (!isIntraday || targetMs >= minMs)) {
+            const resolved = resolveCalendarOrFutureCol(targetMs);
+            if (resolved) {
+              const cycleNum = rev + 1;
+              const fullTag = multiSeed
+                ? `${seed.prefix}: ${cycleNum}×360° (${cycleNum * 360}d)`
+                : `${cycleNum}×360° (${cycleNum * 360}d)`;
+              const compactPill = multiSeed ? `${seed.prefix}${cycleNum}×360°` : `${cycleNum}×360°`;
+              addMarker(
+                resolved,
+                "LONG_DURATION",
+                fullTag,
+                compactPill,
+                `${seed.ms}:${cycleNum * 360}`
+              );
+            }
+          }
         }
       }
+
       for (const cyc of MULTI_YEAR_LONG_CYCLES) {
         const targetMs = seed.ms + cyc.days * MS_PER_DAY;
-        if (isIntraday && targetMs > intradayMaxFutureMs) continue;
+        if (targetMs > futureHorizonMs) continue;
+        if (isIntraday && targetMs < minMs) continue;
         const resolved = resolveCalendarOrFutureCol(targetMs);
         if (resolved) {
           const fullTag = multiSeed ? `${seed.prefix}: ${cyc.tag}` : cyc.tag;
