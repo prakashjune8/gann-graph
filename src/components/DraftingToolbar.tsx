@@ -15,6 +15,8 @@ import {
   IMPORTANT_DATE_COLORS,
   ImportantDateCategory,
   XAxisTimeMode,
+  MonthlyImportantMode,
+  GANN_12_MONTH_CHANGE_TABLE,
   computeImportantDateMarkers,
   computeTimeCycleTableSummary,
   SHORT_TERM_RANGE_SPECS,
@@ -553,11 +555,14 @@ export const DraftingToolbar: React.FC<DraftingToolbarProps> = ({
   const toggleShortTermRange = useGridState((s) => s.toggleShortTermRange);
   const showMonthlyImportantDays = useGridState((s) => s.showMonthlyImportantDays);
   const monthlyImportantLookbackMonths = useGridState((s) => s.monthlyImportantLookbackMonths);
+  const monthlyImportantMode = useGridState((s) => s.monthlyImportantMode);
   const toggleMonthlyImportantDays = useGridState((s) => s.toggleMonthlyImportantDays);
   const setMonthlyImportantLookbackMonths = useGridState((s) => s.setMonthlyImportantLookbackMonths);
+  const setMonthlyImportantMode = useGridState((s) => s.setMonthlyImportantMode);
   const [monthlyLookbackDraft, setMonthlyLookbackDraft] = useState<string>(
     String(monthlyImportantLookbackMonths)
   );
+  const [show12MoRefTable, setShow12MoRefTable] = useState(false);
   useEffect(() => {
     setMonthlyLookbackDraft(String(monthlyImportantLookbackMonths));
   }, [monthlyImportantLookbackMonths]);
@@ -3274,7 +3279,7 @@ export const DraftingToolbar: React.FC<DraftingToolbarProps> = ({
                 </div>
               </div>
 
-              {/* Monthly Important Days Shaded Area (1st–3rd, 14th–16th, 28th–EOM — Strictly 1D Chart Only) */}
+              {/* Unified Monthly Time Period Zone (Core 10 | 1–15–EOM | Complete 12-Mo Table — Strictly 1D Chart Only) */}
               <div
                 style={{
                   marginTop: "3px",
@@ -3286,7 +3291,7 @@ export const DraftingToolbar: React.FC<DraftingToolbarProps> = ({
                 }}
               >
                 <div
-                  onContextMenu={onRenameContext("cycles.sec.MONTHLY_IMPORTANT", "MONTHLY IMPORTANT DAYS (1D)", "Monthly Important Days Header")}
+                  onContextMenu={onRenameContext("cycles.sec.MONTHLY_IMPORTANT", "MONTHLY TIME PERIOD ZONE (1D)", "Monthly Time Period Zone Header")}
                   title="Right-click to rename"
                   style={{
                     display: "flex",
@@ -3297,7 +3302,7 @@ export const DraftingToolbar: React.FC<DraftingToolbarProps> = ({
                     color: "#B45309",
                   }}
                 >
-                  <span>{getLabel("cycles.sec.MONTHLY_IMPORTANT", "MONTHLY IMPORTANT DAYS (1D)")}</span>
+                  <span>{getLabel("cycles.sec.MONTHLY_IMPORTANT", "MONTHLY TIME PERIOD ZONE (1D)")}</span>
                   <span style={{ fontWeight: "normal", opacity: 0.85 }}>
                     {timePerUnit === "1D" ? "Shaded · +1 Yr" : "1D Chart Only"}
                   </span>
@@ -3307,7 +3312,7 @@ export const DraftingToolbar: React.FC<DraftingToolbarProps> = ({
                   type="button"
                   aria-pressed={showMonthlyImportantDays}
                   onClick={() => toggleMonthlyImportantDays()}
-                  title="Shade classic Gann Monthly Important Days (1st–3rd, 14th–16th, 28th–EOM) across your Look-Back period and +1 Year upcoming on the 1D chart only"
+                  title="Toggle Monthly Time Period Zone shaded areas on the 1D chart (Look-Back: User-Defined, Look-Up: 1 Year)"
                   style={{
                     ...buttonStyle,
                     display: "flex",
@@ -3322,9 +3327,66 @@ export const DraftingToolbar: React.FC<DraftingToolbarProps> = ({
                     fontWeight: showMonthlyImportantDays ? "bold" : "normal",
                   }}
                 >
-                  <span>1st–3rd · 14th–16th · 28th–EOM</span>
+                  <span>
+                    {monthlyImportantMode === "CORE_10"
+                      ? "10 Core Seasonal Dates"
+                      : monthlyImportantMode === "FULL_12_MONTH"
+                      ? "Complete 12-Mo Change Table"
+                      : "1st–3rd · 14th–16th · 28th–EOM"}
+                  </span>
                   <span>{showMonthlyImportantDays ? "✓ ON" : "OFF"}</span>
                 </button>
+
+                {/* 3-Mode Unified Selector: Core 10 | 1-15-EOM | 12-Mo Table */}
+                <div
+                  role="radiogroup"
+                  aria-label="Monthly Time Period Zone Mode"
+                  style={{ display: "grid", gridTemplateColumns: "repeat(3, 1fr)", gap: "3px" }}
+                >
+                  {(
+                    [
+                      {
+                        id: "CORE_10" as MonthlyImportantMode,
+                        label: "Core 10",
+                        tip: "Gann's 10 Core Seasonal Windows: Jan 5–6, Feb 5, Mar 21, May 6, Jun 21, Jul 7, Aug 8, Sep 23, Nov 8, Dec 21",
+                      },
+                      {
+                        id: "FIXED_MONTHLY" as MonthlyImportantMode,
+                        label: "1–15–EOM",
+                        tip: "Classic Monthly Important Days: 1st–3rd, 14th–16th, 28th–End of Month",
+                      },
+                      {
+                        id: "FULL_12_MONTH" as MonthlyImportantMode,
+                        label: "12-Mo Table",
+                        tip: "Complete 12-Month Gann Seasonal Periods of Change (all 24 monthly turning windows Jan–Dec)",
+                      },
+                    ]
+                  ).map((m) => {
+                    const active = monthlyImportantMode === m.id;
+                    return (
+                      <button
+                        key={m.id}
+                        type="button"
+                        role="radio"
+                        aria-checked={active}
+                        onClick={() => setMonthlyImportantMode(m.id)}
+                        title={m.tip}
+                        style={{
+                          ...buttonStyle,
+                          justifyContent: "center",
+                          padding: "3px 3px",
+                          fontSize: "8px",
+                          backgroundColor: active ? "#B45309" : "#FFFFFF",
+                          borderColor: active ? "#92400E" : "rgba(217, 119, 6, 0.35)",
+                          color: active ? "#FFFFFF" : "#78350F",
+                          fontWeight: active ? "bold" : "normal",
+                        }}
+                      >
+                        {m.label}
+                      </button>
+                    );
+                  })}
+                </div>
 
                 {timePerUnit !== "1D" && showMonthlyImportantDays && (
                   <div style={{ fontSize: "8px", color: "#B45309", opacity: 0.9 }}>
@@ -3396,7 +3458,7 @@ export const DraftingToolbar: React.FC<DraftingToolbarProps> = ({
                     }}
                     title="Custom look-back period in months (0 = Upcoming only, up to 120 months)"
                     style={{
-                      width: "54px",
+                      width: "50px",
                       padding: "2px 4px",
                       fontSize: "8.5px",
                       fontFamily: "'Courier New', Courier, monospace",
@@ -3411,7 +3473,7 @@ export const DraftingToolbar: React.FC<DraftingToolbarProps> = ({
                     onClick={() => setMonthlyImportantLookbackMonths(Number(monthlyLookbackDraft))}
                     style={{
                       ...buttonStyle,
-                      padding: "2px 6px",
+                      padding: "2px 5px",
                       fontSize: "8px",
                       fontWeight: "bold",
                       backgroundColor: "#FEF3C7",
@@ -3420,6 +3482,22 @@ export const DraftingToolbar: React.FC<DraftingToolbarProps> = ({
                     }}
                   >
                     Set Mo
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setShow12MoRefTable((v) => !v)}
+                    title="Expand or hide the Complete 12-Month Gann Change Table reference"
+                    style={{
+                      ...buttonStyle,
+                      padding: "2px 5px",
+                      fontSize: "8px",
+                      backgroundColor: show12MoRefTable ? "#ECFDF5" : "#FFFFFF",
+                      borderColor: show12MoRefTable ? "#047857" : "rgba(217, 119, 6, 0.35)",
+                      color: show12MoRefTable ? "#065F46" : "#78350F",
+                      fontWeight: show12MoRefTable ? "bold" : "normal",
+                    }}
+                  >
+                    {show12MoRefTable ? "Hide Table" : "12-Mo Ref"}
                   </button>
                   <span
                     style={{
@@ -3430,9 +3508,64 @@ export const DraftingToolbar: React.FC<DraftingToolbarProps> = ({
                       whiteSpace: "nowrap",
                     }}
                   >
-                    Look-Up: 1 Yr
+                    +1 Yr
                   </span>
                 </div>
+
+                {show12MoRefTable && (
+                  <div
+                    style={{
+                      marginTop: "2px",
+                      maxHeight: "132px",
+                      overflowY: "auto",
+                      backgroundColor: "#FAF9F5",
+                      border: "1px solid rgba(217, 119, 6, 0.30)",
+                      borderRadius: "4px",
+                      padding: "4px 6px",
+                      display: "flex",
+                      flexDirection: "column",
+                      gap: "2px",
+                      fontSize: "8px",
+                      fontFamily: "'Courier New', Courier, monospace",
+                    }}
+                  >
+                    {GANN_12_MONTH_CHANGE_TABLE.map((row) => (
+                      <div
+                        key={row.month}
+                        style={{
+                          display: "flex",
+                          justifyContent: "space-between",
+                          alignItems: "center",
+                          gap: "6px",
+                          borderBottom: "1px dashed rgba(217, 119, 6, 0.16)",
+                          paddingBottom: "1px",
+                        }}
+                      >
+                        <span
+                          style={{
+                            fontWeight: "bold",
+                            color: row.priority === "MAJOR" ? "#047857" : "#92400E",
+                            minWidth: "26px",
+                          }}
+                        >
+                          {row.monthName}
+                        </span>
+                        <span style={{ color: "#2C3E35", flex: 1 }}>
+                          {row.windows.map((w) => w.shortLabel).join("  |  ")}
+                        </span>
+                        <span
+                          style={{
+                            fontSize: "7.5px",
+                            color: row.priority === "MAJOR" ? "#047857" : "#B45309",
+                            opacity: 0.85,
+                          }}
+                        >
+                          {row.priority === "MAJOR" ? "★" : "•"}
+                        </span>
+                      </div>
+                    ))}
+                  </div>
+                )}
               </div>
 
               {/* Two-Mode Custom Date Insertion Control (Manual Entry | From Graph 1M -> 1W -> 1D) */}

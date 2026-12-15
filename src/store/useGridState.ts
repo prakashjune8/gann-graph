@@ -27,10 +27,12 @@ import {
   ImportantDateCategory,
   ShortTermRangeId,
   CustomPinnedDate,
+  MonthlyImportantMode,
   parseISODateUTC,
   formatISODateUTC,
   sanitizeIsoAnchorDate,
   sanitizeMonthlyLookbackMonths,
+  sanitizeMonthlyImportantMode,
 } from "../modules/time-cycles";
 import {
   TransparentOverlayConfig,
@@ -347,6 +349,7 @@ export interface GridState {
   circleDegreeAnchorDate: string | null;
   showMonthlyImportantDays: boolean;
   monthlyImportantLookbackMonths: number;
+  monthlyImportantMode: MonthlyImportantMode;
   shortTermRanges: Record<ShortTermRangeId, boolean>;
   customPinnedDates: CustomPinnedDate[];
   isCustomDatePickMode: boolean;
@@ -393,6 +396,7 @@ export interface GridState {
   setCircleDegreeAnchorDate: (date: string | null) => void;
   toggleMonthlyImportantDays: () => void;
   setMonthlyImportantLookbackMonths: (months: number) => void;
+  setMonthlyImportantMode: (mode: MonthlyImportantMode) => void;
   toggleShortTermRange: (id: ShortTermRangeId) => void;
   addCustomPinnedDate: (date: string, label?: string) => void;
   addCustomPinnedDatesBatch: (entries: { date: string; label?: string }[]) => void;
@@ -904,6 +908,7 @@ export const useGridState = create<GridState>((set, get) => ({
   circleDegreeAnchorDate: null,
   showMonthlyImportantDays: false,
   monthlyImportantLookbackMonths: 3,
+  monthlyImportantMode: "FIXED_MONTHLY",
   shortTermRanges: { D7_14: false, D21_28: false, D28_34: false },
   customPinnedDates: [],
   isCustomDatePickMode: false,
@@ -1048,6 +1053,14 @@ export const useGridState = create<GridState>((set, get) => ({
     userTouchedMonthlyImportantSymbols.add(activeSym);
     const clean = sanitizeMonthlyLookbackMonths(months);
     set({ monthlyImportantLookbackMonths: clean });
+    const s = get();
+    s.saveCurrentScriptWorkspace(s.activeSymbol, s.timePerUnit);
+  },
+  setMonthlyImportantMode: (mode) => {
+    const activeSym = (get().activeSymbol || "NIFTY 50").trim().toUpperCase();
+    userTouchedMonthlyImportantSymbols.add(activeSym);
+    const clean = sanitizeMonthlyImportantMode(mode);
+    set({ monthlyImportantMode: clean, showMonthlyImportantDays: true });
     const s = get();
     s.saveCurrentScriptWorkspace(s.activeSymbol, s.timePerUnit);
   },
@@ -1792,6 +1805,7 @@ export const useGridState = create<GridState>((set, get) => ({
       circleDegreeAnchorDate: null,
       showMonthlyImportantDays: false,
       monthlyImportantLookbackMonths: 3,
+      monthlyImportantMode: "FIXED_MONTHLY",
       shortTermRanges: { D7_14: false, D21_28: false, D28_34: false },
       showSwingVisualizer: false,
       showTopAxis: true,
@@ -1870,6 +1884,7 @@ export const useGridState = create<GridState>((set, get) => ({
       circleDegreeAnchorDate: sanitizeIsoAnchorDate(snap.circleDegreeAnchorDate),
       showMonthlyImportantDays: Boolean(snap.showMonthlyImportantDays),
       monthlyImportantLookbackMonths: sanitizeMonthlyLookbackMonths(snap.monthlyImportantLookbackMonths),
+      monthlyImportantMode: sanitizeMonthlyImportantMode(snap.monthlyImportantMode),
       shortTermRanges: {
         D7_14: Boolean(snap.shortTermRanges?.D7_14),
         D21_28: Boolean(snap.shortTermRanges?.D21_28),
@@ -1925,6 +1940,7 @@ export const useGridState = create<GridState>((set, get) => ({
       circleDegreeAnchorDate: s.circleDegreeAnchorDate,
       showMonthlyImportantDays: s.showMonthlyImportantDays,
       monthlyImportantLookbackMonths: s.monthlyImportantLookbackMonths,
+      monthlyImportantMode: s.monthlyImportantMode,
       shortTermRanges: s.shortTermRanges,
       showSwingVisualizer: s.showSwingVisualizer,
       showTopAxis: s.showTopAxis,
@@ -2460,11 +2476,15 @@ onWorkspacesHydrated(() => {
     if (!userTouchedMonthlyImportantSymbols.has(sym)) {
       const diskMonthlyOn = Boolean(snap.showMonthlyImportantDays);
       const diskLookback = sanitizeMonthlyLookbackMonths(snap.monthlyImportantLookbackMonths);
+      const diskMode = sanitizeMonthlyImportantMode(snap.monthlyImportantMode);
       if (diskMonthlyOn !== s.showMonthlyImportantDays) {
         updates.showMonthlyImportantDays = diskMonthlyOn;
       }
       if (diskLookback !== s.monthlyImportantLookbackMonths) {
         updates.monthlyImportantLookbackMonths = diskLookback;
+      }
+      if (diskMode !== s.monthlyImportantMode) {
+        updates.monthlyImportantMode = diskMode;
       }
     }
   }

@@ -69,10 +69,13 @@ export interface ShortTermCorrectionBand {
   highlightLabel?: string;
 }
 
+export type MonthlyImportantMode = "CORE_10" | "FIXED_MONTHLY" | "FULL_12_MONTH";
+
 export interface MonthlyImportantBand {
   id: string;
   windowKind: "EARLY" | "MID" | "END";
-  label: string;       // e.g. "Apr 1–3"
+  tier?: "MAJOR" | "HIGH" | "MODERATE";
+  label: string;       // e.g. "Apr 1–3" or "Mar 21 Eq"
   shortLabel: string;  // e.g. "1–3", "14–16", "28–30"
   startCol: number;
   endCol: number;
@@ -80,6 +83,145 @@ export interface MonthlyImportantBand {
   endDate: string;     // YYYY-MM-DD
   isUpcoming: boolean; // true if window overlaps or is after the latest 1D candle
 }
+
+export interface GannMonthlyChangeSpec {
+  month: number; // 1..12
+  monthName: string;
+  priority: "MAJOR" | "HIGH" | "MODERATE";
+  windows: {
+    d1: number;
+    d2: number;
+    shortLabel: string;
+    tier: "MAJOR" | "HIGH" | "MODERATE";
+  }[];
+}
+
+export const GANN_12_MONTH_CHANGE_TABLE: GannMonthlyChangeSpec[] = [
+  {
+    month: 1,
+    monthName: "Jan",
+    priority: "HIGH",
+    windows: [
+      { d1: 2, d2: 10, shortLabel: "2–10", tier: "HIGH" },
+      { d1: 19, d2: 24, shortLabel: "19–24", tier: "MODERATE" },
+    ],
+  },
+  {
+    month: 2,
+    monthName: "Feb",
+    priority: "HIGH",
+    windows: [
+      { d1: 3, d2: 10, shortLabel: "3–10", tier: "HIGH" },
+      { d1: 19, d2: 25, shortLabel: "19–25", tier: "MODERATE" },
+    ],
+  },
+  {
+    month: 3,
+    monthName: "Mar",
+    priority: "MAJOR",
+    windows: [{ d1: 20, d2: 27, shortLabel: "20–27 Eq", tier: "MAJOR" }],
+  },
+  {
+    month: 4,
+    monthName: "Apr",
+    priority: "MODERATE",
+    windows: [
+      { d1: 7, d2: 12, shortLabel: "7–12", tier: "MODERATE" },
+      { d1: 20, d2: 25, shortLabel: "20–25", tier: "MODERATE" },
+    ],
+  },
+  {
+    month: 5,
+    monthName: "May",
+    priority: "HIGH",
+    windows: [
+      { d1: 3, d2: 10, shortLabel: "3–10", tier: "HIGH" },
+      { d1: 21, d2: 28, shortLabel: "21–28", tier: "MODERATE" },
+    ],
+  },
+  {
+    month: 6,
+    monthName: "Jun",
+    priority: "MAJOR",
+    windows: [
+      { d1: 10, d2: 15, shortLabel: "10–15", tier: "MODERATE" },
+      { d1: 21, d2: 27, shortLabel: "21–27 Sol", tier: "MAJOR" },
+    ],
+  },
+  {
+    month: 7,
+    monthName: "Jul",
+    priority: "HIGH",
+    windows: [
+      { d1: 7, d2: 10, shortLabel: "7–10", tier: "HIGH" },
+      { d1: 21, d2: 25, shortLabel: "21–25", tier: "MODERATE" },
+    ],
+  },
+  {
+    month: 8,
+    monthName: "Aug",
+    priority: "HIGH",
+    windows: [
+      { d1: 8, d2: 14, shortLabel: "8–14", tier: "HIGH" },
+      { d1: 20, d2: 28, shortLabel: "20–28", tier: "MODERATE" },
+    ],
+  },
+  {
+    month: 9,
+    monthName: "Sep",
+    priority: "MAJOR",
+    windows: [
+      { d1: 3, d2: 10, shortLabel: "3–10", tier: "HIGH" },
+      { d1: 21, d2: 28, shortLabel: "21–28 Eq", tier: "MAJOR" },
+    ],
+  },
+  {
+    month: 10,
+    monthName: "Oct",
+    priority: "HIGH",
+    windows: [
+      { d1: 7, d2: 12, shortLabel: "7–12", tier: "MODERATE" },
+      { d1: 20, d2: 28, shortLabel: "20–28", tier: "HIGH" },
+    ],
+  },
+  {
+    month: 11,
+    monthName: "Nov",
+    priority: "HIGH",
+    windows: [
+      { d1: 3, d2: 11, shortLabel: "3–11", tier: "HIGH" },
+      { d1: 20, d2: 25, shortLabel: "20–25", tier: "MODERATE" },
+    ],
+  },
+  {
+    month: 12,
+    monthName: "Dec",
+    priority: "MAJOR",
+    windows: [
+      { d1: 7, d2: 12, shortLabel: "7–12", tier: "MODERATE" },
+      { d1: 20, d2: 27, shortLabel: "20–27 Sol", tier: "MAJOR" },
+    ],
+  },
+];
+
+export const GANN_CORE_10_SEASONAL_WINDOWS: {
+  month: number;
+  d1: number;
+  d2: number;
+  shortLabel: string;
+  tier: "MAJOR" | "HIGH";
+}[] = [
+  { month: 1, d1: 5, d2: 6, shortLabel: "5–6", tier: "HIGH" },
+  { month: 2, d1: 4, d2: 6, shortLabel: "Feb 5", tier: "HIGH" },
+  { month: 3, d1: 20, d2: 22, shortLabel: "21 Eq", tier: "MAJOR" },
+  { month: 5, d1: 5, d2: 7, shortLabel: "May 6", tier: "HIGH" },
+  { month: 6, d1: 20, d2: 22, shortLabel: "21 Sol", tier: "MAJOR" },
+  { month: 7, d1: 6, d2: 8, shortLabel: "Jul 7", tier: "HIGH" },
+  { month: 8, d1: 7, d2: 9, shortLabel: "Aug 8", tier: "HIGH" },
+  { month: 9, d1: 22, d2: 24, shortLabel: "23 Eq", tier: "MAJOR" },
+  { month: 11, d1: 7, d2: 9, shortLabel: "Nov 8", tier: "HIGH" },
+  { month: 12, d1: 20, d2: 22, shortLabel: "21 Sol", tier: "MAJOR" },
+];
 
 export interface TimeCycleCategorySummary {
   category: ImportantDateCategory;
@@ -1407,9 +1549,19 @@ export function sanitizeMonthlyLookbackMonths(raw: unknown): number {
   return Math.max(0, Math.min(120, Math.round(n)));
 }
 
+export function sanitizeMonthlyImportantMode(raw: unknown): MonthlyImportantMode {
+  if (raw === "CORE_10" || raw === "FIXED_MONTHLY" || raw === "FULL_12_MONTH") {
+    return raw;
+  }
+  return "FIXED_MONTHLY";
+}
+
 /**
- * Computes Gann Fixed Monthly Important Date shaded zones (1st–3rd, 14th–16th, 28th–EOM)
- * strictly for the Daily (1D) chart.
+ * Computes Monthly Time Period Zone shaded areas strictly for the Daily (1D) chart.
+ * Supports 3 unified modes:
+ *  - CORE_10: Gann's 10 Core Seasonal Dates (Jan 5-6, Feb 5, Mar 21, May 6, Jun 21, Jul 7, Aug 8, Sep 23, Nov 8, Dec 21)
+ *  - FIXED_MONTHLY: Classic Fixed Monthly Windows (1st–3rd, 14th–16th, 28th–EOM)
+ *  - FULL_12_MONTH: Complete 12-Month Gann Seasonal Periods of Change (24 windows across Jan–Dec)
  * - Look-Back Period: User-defined months (0..120; 0 = upcoming only)
  * - Look-Up (Forward) Period: Fixed 1 Year (365 calendar days ahead of latest 1D bar)
  */
@@ -1419,8 +1571,16 @@ export function computeMonthlyImportantDayBands(params: {
   timePerUnit?: string;
   lookbackMonths: number;
   lookAheadDays?: number;
+  mode?: MonthlyImportantMode;
 }): MonthlyImportantBand[] {
-  const { candles, enabled, timePerUnit, lookbackMonths, lookAheadDays = 365 } = params;
+  const {
+    candles,
+    enabled,
+    timePerUnit,
+    lookbackMonths,
+    lookAheadDays = 365,
+    mode = "FIXED_MONTHLY",
+  } = params;
   if (!enabled || !candles || candles.length === 0) return [];
 
   // Strictly Day (1D) chart only
@@ -1439,6 +1599,7 @@ export function computeMonthlyImportantDayBands(params: {
   const lastCol = lastParsed.col;
 
   const safeLookback = sanitizeMonthlyLookbackMonths(lookbackMonths);
+  const safeMode = sanitizeMonthlyImportantMode(mode);
   const lastDt = new Date(maxMs);
   const lookbackStartMs =
     safeLookback === 0
@@ -1489,16 +1650,47 @@ export function computeMonthlyImportantDayBands(params: {
   let guard = 0;
   while ((curYear < endYear || (curYear === endYear && curMonth <= endMonth)) && guard < 180) {
     guard++;
+    const monthNum = curMonth + 1; // 1..12
     const lastDayOfMonth = new Date(Date.UTC(curYear, curMonth + 1, 0)).getUTCDate();
     const monLabel = MONTH_NAMES[curMonth];
 
-    const windows: { kind: "EARLY" | "MID" | "END"; d1: number; d2: number; shortLabel: string }[] = [
-      { kind: "EARLY", d1: 1, d2: 3, shortLabel: "1–3" },
-      { kind: "MID", d1: 14, d2: 16, shortLabel: "14–16" },
-      { kind: "END", d1: 28, d2: lastDayOfMonth, shortLabel: `28–${lastDayOfMonth}` },
-    ];
+    let windows: {
+      kind: "EARLY" | "MID" | "END";
+      d1: number;
+      d2: number;
+      shortLabel: string;
+      tier: "MAJOR" | "HIGH" | "MODERATE";
+    }[] = [];
 
-    for (const w of windows) {
+    if (safeMode === "FIXED_MONTHLY") {
+      windows = [
+        { kind: "EARLY", d1: 1, d2: 3, shortLabel: "1–3", tier: "HIGH" },
+        { kind: "MID", d1: 14, d2: 16, shortLabel: "14–16", tier: "HIGH" },
+        { kind: "END", d1: 28, d2: lastDayOfMonth, shortLabel: `28–${lastDayOfMonth}`, tier: "HIGH" },
+      ];
+    } else if (safeMode === "CORE_10") {
+      windows = GANN_CORE_10_SEASONAL_WINDOWS.filter((w) => w.month === monthNum).map((w) => ({
+        kind: w.d1 <= 10 ? "EARLY" : w.d1 <= 18 ? "MID" : "END",
+        d1: Math.min(w.d1, lastDayOfMonth),
+        d2: Math.min(w.d2, lastDayOfMonth),
+        shortLabel: w.shortLabel,
+        tier: w.tier,
+      }));
+    } else {
+      const monthSpec = GANN_12_MONTH_CHANGE_TABLE.find((m) => m.month === monthNum);
+      if (monthSpec) {
+        windows = monthSpec.windows.map((w) => ({
+          kind: w.d1 <= 12 ? "EARLY" : w.d1 <= 18 ? "MID" : "END",
+          d1: Math.min(w.d1, lastDayOfMonth),
+          d2: Math.min(w.d2, lastDayOfMonth),
+          shortLabel: w.shortLabel,
+          tier: w.tier,
+        }));
+      }
+    }
+
+    for (let wi = 0; wi < windows.length; wi++) {
+      const w = windows[wi];
       const wStartMs = Date.UTC(curYear, curMonth, w.d1);
       const wEndMs = Date.UTC(curYear, curMonth, w.d2);
       if (wEndMs < lookbackStartMs || wStartMs > lookAheadEndMs) continue;
@@ -1508,11 +1700,13 @@ export function computeMonthlyImportantDayBands(params: {
       const sCol = resolveDailyCol(clampedStartMs);
       const eCol = Math.max(sCol, resolveDailyCol(clampedEndMs));
       const isUpcoming = wEndMs >= maxMs;
+      const fullLabel = w.shortLabel.startsWith(monLabel) ? w.shortLabel : `${monLabel} ${w.shortLabel}`;
 
       bands.push({
-        id: `${curYear}-${String(curMonth + 1).padStart(2, "0")}-${w.kind}`,
+        id: `${curYear}-${String(monthNum).padStart(2, "0")}-${safeMode}-${wi}`,
         windowKind: w.kind,
-        label: `${monLabel} ${w.shortLabel}`,
+        tier: w.tier,
+        label: fullLabel,
         shortLabel: w.shortLabel,
         startCol: sCol,
         endCol: eCol,

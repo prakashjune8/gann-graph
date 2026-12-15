@@ -5,8 +5,10 @@ import {
   ImportantDateCategory,
   ShortTermRangeId,
   CustomPinnedDate,
+  MonthlyImportantMode,
   sanitizeIsoAnchorDate,
   sanitizeMonthlyLookbackMonths,
+  sanitizeMonthlyImportantMode,
 } from "../modules/time-cycles";
 import {
   TransparentOverlayConfig,
@@ -94,6 +96,7 @@ export interface ScriptWorkspaceSnapshot {
   circleDegreeAnchorDate?: string | null;
   showMonthlyImportantDays?: boolean;
   monthlyImportantLookbackMonths?: number;
+  monthlyImportantMode?: MonthlyImportantMode;
   shortTermRanges: Record<ShortTermRangeId, boolean>;
   showSwingVisualizer?: boolean;
   showTopAxis?: boolean;
@@ -513,6 +516,7 @@ export function loadScriptWorkspace(symbol: string): ScriptWorkspaceSnapshot | n
     circleDegreeAnchorDate: sanitizeIsoAnchorDate(snap?.circleDegreeAnchorDate),
     showMonthlyImportantDays: Boolean(snap?.showMonthlyImportantDays),
     monthlyImportantLookbackMonths: sanitizeMonthlyLookbackMonths(snap?.monthlyImportantLookbackMonths),
+    monthlyImportantMode: sanitizeMonthlyImportantMode(snap?.monthlyImportantMode),
     lowestSeed: derivedAnchors.lowestSeed,
     highestSeed: derivedAnchors.highestSeed,
     customSeeds: derivedAnchors.customSeeds,
