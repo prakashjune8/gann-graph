@@ -6,9 +6,11 @@ import {
   ShortTermRangeId,
   CustomPinnedDate,
   MonthlyImportantMode,
+  MonthlyZoneToggles,
   sanitizeIsoAnchorDate,
   sanitizeMonthlyLookbackMonths,
   sanitizeMonthlyImportantMode,
+  sanitizeMonthlyZoneToggles,
 } from "../modules/time-cycles";
 import {
   TransparentOverlayConfig,
@@ -97,6 +99,7 @@ export interface ScriptWorkspaceSnapshot {
   showMonthlyImportantDays?: boolean;
   monthlyImportantLookbackMonths?: number;
   monthlyImportantMode?: MonthlyImportantMode;
+  monthlyZoneToggles?: MonthlyZoneToggles;
   shortTermRanges: Record<ShortTermRangeId, boolean>;
   showSwingVisualizer?: boolean;
   showTopAxis?: boolean;
@@ -138,7 +141,14 @@ export function hasMeaningfulScriptWork(snap: ScriptWorkspaceSnapshot): boolean 
   if (snap.timeframe && snap.timeframe !== "1D") return true;
   if (Object.values(sanitizeImportantDateToggles(snap.importantDateToggles)).some(Boolean)) return true;
   if (sanitizeIsoAnchorDate(snap.circleDegreeAnchorDate)) return true;
-  if (snap.showMonthlyImportantDays) return true;
+  if (
+    snap.showMonthlyImportantDays ||
+    Object.values(
+      sanitizeMonthlyZoneToggles(snap.monthlyZoneToggles, snap.showMonthlyImportantDays, snap.monthlyImportantMode)
+    ).some(Boolean)
+  ) {
+    return true;
+  }
   if (Object.values(snap.shortTermRanges || {}).some(Boolean)) return true;
   return false;
 }
@@ -514,9 +524,16 @@ export function loadScriptWorkspace(symbol: string): ScriptWorkspaceSnapshot | n
     transparentOverlay: sanitizeTransparentOverlayConfig(snap?.transparentOverlay),
     importantDateToggles: sanitizeImportantDateToggles(snap?.importantDateToggles),
     circleDegreeAnchorDate: sanitizeIsoAnchorDate(snap?.circleDegreeAnchorDate),
-    showMonthlyImportantDays: Boolean(snap?.showMonthlyImportantDays),
+    showMonthlyImportantDays: Object.values(
+      sanitizeMonthlyZoneToggles(snap?.monthlyZoneToggles, snap?.showMonthlyImportantDays, snap?.monthlyImportantMode)
+    ).some(Boolean),
     monthlyImportantLookbackMonths: sanitizeMonthlyLookbackMonths(snap?.monthlyImportantLookbackMonths),
     monthlyImportantMode: sanitizeMonthlyImportantMode(snap?.monthlyImportantMode),
+    monthlyZoneToggles: sanitizeMonthlyZoneToggles(
+      snap?.monthlyZoneToggles,
+      snap?.showMonthlyImportantDays,
+      snap?.monthlyImportantMode
+    ),
     lowestSeed: derivedAnchors.lowestSeed,
     highestSeed: derivedAnchors.highestSeed,
     customSeeds: derivedAnchors.customSeeds,

@@ -553,12 +553,10 @@ export const DraftingToolbar: React.FC<DraftingToolbarProps> = ({
   const importantDateToggles = useGridState((s) => s.importantDateToggles);
   const shortTermRanges = useGridState((s) => s.shortTermRanges);
   const toggleShortTermRange = useGridState((s) => s.toggleShortTermRange);
-  const showMonthlyImportantDays = useGridState((s) => s.showMonthlyImportantDays);
   const monthlyImportantLookbackMonths = useGridState((s) => s.monthlyImportantLookbackMonths);
-  const monthlyImportantMode = useGridState((s) => s.monthlyImportantMode);
-  const toggleMonthlyImportantDays = useGridState((s) => s.toggleMonthlyImportantDays);
+  const monthlyZoneToggles = useGridState((s) => s.monthlyZoneToggles);
   const setMonthlyImportantLookbackMonths = useGridState((s) => s.setMonthlyImportantLookbackMonths);
-  const setMonthlyImportantMode = useGridState((s) => s.setMonthlyImportantMode);
+  const toggleMonthlyZoneMode = useGridState((s) => s.toggleMonthlyZoneMode);
   const [monthlyLookbackDraft, setMonthlyLookbackDraft] = useState<string>(
     String(monthlyImportantLookbackMonths)
   );
@@ -722,9 +720,9 @@ export const DraftingToolbar: React.FC<DraftingToolbarProps> = ({
       (t) => t.id !== "toggle-gann-swings-v2" && (t.isActive ? t.isActive(GridBridge) : false)
     ).length;
 
+  const activeMonthlyZoneCount = Object.values(monthlyZoneToggles).filter(Boolean).length;
   const activeTimeCyclesCount =
-    Object.values(importantDateToggles).filter(Boolean).length +
-    (showMonthlyImportantDays ? 1 : 0);
+    Object.values(importantDateToggles).filter(Boolean).length + activeMonthlyZoneCount;
 
   const [coordinatorState, setCoordinatorState] = useState(DataDisplayCoordinator.getState());
 
@@ -3308,87 +3306,88 @@ export const DraftingToolbar: React.FC<DraftingToolbarProps> = ({
                   </span>
                 </div>
 
-                <button
-                  type="button"
-                  aria-pressed={showMonthlyImportantDays}
-                  onClick={() => toggleMonthlyImportantDays()}
-                  title="Toggle Monthly Time Period Zone shaded areas on the 1D chart (Look-Back: User-Defined, Look-Up: 1 Year)"
-                  style={{
-                    ...buttonStyle,
-                    display: "flex",
-                    alignItems: "center",
-                    justifyContent: "space-between",
-                    width: "100%",
-                    padding: "4px 7px",
-                    fontSize: "9px",
-                    backgroundColor: showMonthlyImportantDays ? "#FEF3C7" : "#FFFFFF",
-                    borderColor: showMonthlyImportantDays ? "#D97706" : "rgba(217, 119, 6, 0.35)",
-                    color: showMonthlyImportantDays ? "#92400E" : "#555",
-                    fontWeight: showMonthlyImportantDays ? "bold" : "normal",
-                  }}
-                >
-                  <span>
-                    {monthlyImportantMode === "CORE_10"
-                      ? "10 Core Seasonal Dates"
-                      : monthlyImportantMode === "FULL_12_MONTH"
-                      ? "Complete 12-Mo Change Table"
-                      : "1st–3rd · 14th–16th · 28th–EOM"}
-                  </span>
-                  <span>{showMonthlyImportantDays ? "✓ ON" : "OFF"}</span>
-                </button>
-
-                {/* 3-Mode Unified Selector: Core 10 | 1-15-EOM | 12-Mo Table */}
-                <div
-                  role="radiogroup"
-                  aria-label="Monthly Time Period Zone Mode"
-                  style={{ display: "grid", gridTemplateColumns: "repeat(3, 1fr)", gap: "3px" }}
-                >
+                {/* Three Dedicated Independent Push Buttons (1D Chart Only) */}
+                <div style={{ display: "flex", flexDirection: "column", gap: "4px" }}>
                   {(
                     [
                       {
                         id: "CORE_10" as MonthlyImportantMode,
-                        label: "Core 10",
-                        tip: "Gann's 10 Core Seasonal Windows: Jan 5–6, Feb 5, Mar 21, May 6, Jun 21, Jul 7, Aug 8, Sep 23, Nov 8, Dec 21",
+                        key: "cycles.monthly.CORE_10",
+                        label: "Core 10 Seasonal",
+                        sub: "Jan 5–6 … Dec 21",
+                        color: "#047857",
+                        bgOn: "#ECFDF5",
+                        tip: "Gann's 10 Core Seasonal Turning Windows (Jan 5–6, Feb 5, Mar 21, May 6, Jun 21, Jul 7, Aug 8, Sep 23, Nov 8, Dec 21) — shaded on 1D chart",
                       },
                       {
                         id: "FIXED_MONTHLY" as MonthlyImportantMode,
-                        label: "1–15–EOM",
-                        tip: "Classic Monthly Important Days: 1st–3rd, 14th–16th, 28th–End of Month",
+                        key: "cycles.monthly.FIXED_MONTHLY",
+                        label: "Monthly 1–15–EOM",
+                        sub: "1–3 · 14–16 · 28–EOM",
+                        color: "#D97706",
+                        bgOn: "#FEF3C7",
+                        tip: "Classic Monthly Important Days (1st–3rd, 14th–16th, 28th–End of Month) — shaded on 1D chart",
                       },
                       {
                         id: "FULL_12_MONTH" as MonthlyImportantMode,
-                        label: "12-Mo Table",
-                        tip: "Complete 12-Month Gann Seasonal Periods of Change (all 24 monthly turning windows Jan–Dec)",
+                        key: "cycles.monthly.FULL_12_MONTH",
+                        label: "Complete 12-Mo Table",
+                        sub: "24 Windows Jan–Dec",
+                        color: "#4F46E5",
+                        bgOn: "#EEF2FF",
+                        tip: "Complete 12-Month Gann Seasonal Periods of Change (all 24 monthly turning windows Jan–Dec) — shaded on 1D chart",
                       },
                     ]
-                  ).map((m) => {
-                    const active = monthlyImportantMode === m.id;
+                  ).map((btn) => {
+                    const isOn = Boolean(monthlyZoneToggles[btn.id]);
                     return (
                       <button
-                        key={m.id}
+                        key={btn.id}
                         type="button"
-                        role="radio"
-                        aria-checked={active}
-                        onClick={() => setMonthlyImportantMode(m.id)}
-                        title={m.tip}
+                        aria-pressed={isOn}
+                        onClick={() => toggleMonthlyZoneMode(btn.id)}
+                        onContextMenu={onRenameContext(btn.key, btn.label, `Monthly Zone Button: ${btn.label}`)}
+                        title={`${btn.tip} (Right-click to rename)`}
                         style={{
                           ...buttonStyle,
-                          justifyContent: "center",
-                          padding: "3px 3px",
-                          fontSize: "8px",
-                          backgroundColor: active ? "#B45309" : "#FFFFFF",
-                          borderColor: active ? "#92400E" : "rgba(217, 119, 6, 0.35)",
-                          color: active ? "#FFFFFF" : "#78350F",
-                          fontWeight: active ? "bold" : "normal",
+                          display: "flex",
+                          alignItems: "center",
+                          justifyContent: "space-between",
+                          gap: "6px",
+                          width: "100%",
+                          padding: "4px 7px",
+                          fontSize: "9px",
+                          backgroundColor: isOn ? btn.bgOn : "#FFFFFF",
+                          borderColor: isOn ? btn.color : "rgba(74, 120, 102, 0.30)",
+                          color: isOn ? btn.color : "#374151",
+                          fontWeight: isOn ? "bold" : "normal",
+                          boxShadow: isOn ? `inset 0 0 0 1px ${btn.color}33` : "none",
                         }}
                       >
-                        {m.label}
+                        <span style={{ display: "flex", alignItems: "center", gap: "5px", minWidth: 0, overflow: "hidden" }}>
+                          <span
+                            style={{
+                              width: "7px",
+                              height: "7px",
+                              borderRadius: "50%",
+                              backgroundColor: btn.color,
+                              flexShrink: 0,
+                            }}
+                          />
+                          <span style={{ overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
+                            {getLabel(btn.key, btn.label)}
+                          </span>
+                        </span>
+                        <span style={{ display: "flex", alignItems: "center", gap: "5px", flexShrink: 0, whiteSpace: "nowrap" }}>
+                          <span style={{ fontSize: "7.5px", opacity: 0.78 }}>{btn.sub}</span>
+                          <span>{isOn ? "✓ ON" : "OFF"}</span>
+                        </span>
                       </button>
                     );
                   })}
                 </div>
 
-                {timePerUnit !== "1D" && showMonthlyImportantDays && (
+                {timePerUnit !== "1D" && activeMonthlyZoneCount > 0 && (
                   <div style={{ fontSize: "8px", color: "#B45309", opacity: 0.9 }}>
                     Active on 1D chart only (current: {timePerUnit})
                   </div>

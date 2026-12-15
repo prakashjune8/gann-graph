@@ -152,9 +152,8 @@ export const GannCanvas: React.FC = () => {
   const xAxisTimeMode = useGridState((s) => s.xAxisTimeMode);
   const importantDateToggles = useGridState((s) => s.importantDateToggles);
   const circleDegreeAnchorDate = useGridState((s) => s.circleDegreeAnchorDate);
-  const showMonthlyImportantDays = useGridState((s) => s.showMonthlyImportantDays);
   const monthlyImportantLookbackMonths = useGridState((s) => s.monthlyImportantLookbackMonths);
-  const monthlyImportantMode = useGridState((s) => s.monthlyImportantMode);
+  const monthlyZoneToggles = useGridState((s) => s.monthlyZoneToggles);
   const shortTermRanges = useGridState((s) => s.shortTermRanges);
   const customPinnedDates = useGridState((s) => s.customPinnedDates);
   const isCustomDatePickMode = useGridState((s) => s.isCustomDatePickMode);
@@ -241,18 +240,17 @@ export const GannCanvas: React.FC = () => {
     [candles, lowestSeed, highestSeed, shortTermRanges, timePerUnit]
   );
 
-  // Memoized Monthly Time Period Zone Shaded Bands (Core 10 / 1–15–EOM / Complete 12-Mo Table — strictly 1D chart only)
+  // Memoized Monthly Time Period Zone Shaded Bands (3 dedicated push-button modes — strictly 1D chart only)
   const monthlyImportantBands = useMemo(
     () =>
       computeMonthlyImportantDayBands({
         candles,
-        enabled: showMonthlyImportantDays,
+        activeModes: monthlyZoneToggles,
         timePerUnit,
         lookbackMonths: monthlyImportantLookbackMonths,
         lookAheadDays: 365,
-        mode: monthlyImportantMode,
       }),
-    [candles, showMonthlyImportantDays, timePerUnit, monthlyImportantLookbackMonths, monthlyImportantMode]
+    [candles, monthlyZoneToggles, timePerUnit, monthlyImportantLookbackMonths]
   );
 
   const [, setHoveredSeedCandle] = useState<CandleData | null>(null);
@@ -982,9 +980,10 @@ export const GannCanvas: React.FC = () => {
 
         const halfColPx = Math.max(2, scaledBase * 0.45);
         const upcomingAmberEdges: number[] = [];
-        const upcomingMajorEdges: number[] = [];
+        const upcomingEmeraldEdges: number[] = [];
+        const upcomingIndigoEdges: number[] = [];
         const pastEdges: number[] = [];
-        const visibleBadges: { midX: number; label: string; isUpcoming: boolean; isMajor: boolean }[] = [];
+        const visibleBadges: { midX: number; label: string; isUpcoming: boolean; tone: "EMERALD" | "AMBER" | "INDIGO" }[] = [];
 
         for (const band of monthlyImportantBands) {
           const rawX1 = pan.x + band.startCol * scaledBase - halfColPx;
@@ -994,13 +993,21 @@ export const GannCanvas: React.FC = () => {
           const drawX1 = Math.max(q1ClipLeft, rawX1);
           const drawX2 = Math.min(mainRight, rawX2);
           const drawW = Math.max(3, drawX2 - drawX1);
-          const isMajor = band.tier === "MAJOR";
+          const tone: "EMERALD" | "AMBER" | "INDIGO" =
+            band.mode === "CORE_10"
+              ? "EMERALD"
+              : band.mode === "FULL_12_MONTH"
+              ? "INDIGO"
+              : "AMBER";
 
-          // Translucent wash: Emerald for Major Cardinal windows, Amber-gold for High/Moderate monthly windows
-          if (isMajor) {
+          if (tone === "EMERALD") {
             ctx.fillStyle = band.isUpcoming
-              ? "rgba(4, 120, 87, 0.14)"
+              ? "rgba(4, 120, 87, 0.145)"
               : "rgba(4, 120, 87, 0.065)";
+          } else if (tone === "INDIGO") {
+            ctx.fillStyle = band.isUpcoming
+              ? "rgba(79, 70, 229, 0.125)"
+              : "rgba(79, 70, 229, 0.055)";
           } else {
             ctx.fillStyle = band.isUpcoming
               ? "rgba(217, 119, 6, 0.135)"
@@ -1012,8 +1019,10 @@ export const GannCanvas: React.FC = () => {
           const e2 = Math.round(rawX2) + 0.5;
           const targetEdges = !band.isUpcoming
             ? pastEdges
-            : isMajor
-            ? upcomingMajorEdges
+            : tone === "EMERALD"
+            ? upcomingEmeraldEdges
+            : tone === "INDIGO"
+            ? upcomingIndigoEdges
             : upcomingAmberEdges;
           if (e1 >= q1ClipLeft && e1 <= mainRight) targetEdges.push(e1);
           if (e2 >= q1ClipLeft && e2 <= mainRight) targetEdges.push(e2);
@@ -1022,13 +1031,13 @@ export const GannCanvas: React.FC = () => {
             midX: (drawX1 + drawX2) / 2,
             label: band.isUpcoming ? band.label : band.shortLabel,
             isUpcoming: band.isUpcoming,
-            isMajor,
+            tone,
           });
         }
 
-        // Batched vertical dashed edge lines (at most 3 stroke calls per frame)
+        // Batched vertical dashed edge lines (at most 4 stroke calls per frame)
         if (pastEdges.length > 0) {
-          ctx.strokeStyle = "rgba(180, 83, 9, 0.28)";
+          ctx.strokeStyle = "rgba(120, 113, 108, 0.30)";
           ctx.lineWidth = 0.9;
           ctx.setLineDash([2, 3]);
           ctx.beginPath();
@@ -1049,14 +1058,25 @@ export const GannCanvas: React.FC = () => {
           }
           ctx.stroke();
         }
-        if (upcomingMajorEdges.length > 0) {
+        if (upcomingEmeraldEdges.length > 0) {
           ctx.strokeStyle = "rgba(4, 120, 87, 0.68)";
           ctx.lineWidth = 1.25;
           ctx.setLineDash([5, 3]);
           ctx.beginPath();
-          for (let i = 0; i < upcomingMajorEdges.length; i++) {
-            ctx.moveTo(upcomingMajorEdges[i], topRulerClip);
-            ctx.lineTo(upcomingMajorEdges[i], q1ClipBottom);
+          for (let i = 0; i < upcomingEmeraldEdges.length; i++) {
+            ctx.moveTo(upcomingEmeraldEdges[i], topRulerClip);
+            ctx.lineTo(upcomingEmeraldEdges[i], q1ClipBottom);
+          }
+          ctx.stroke();
+        }
+        if (upcomingIndigoEdges.length > 0) {
+          ctx.strokeStyle = "rgba(79, 70, 229, 0.62)";
+          ctx.lineWidth = 1.15;
+          ctx.setLineDash([4, 3]);
+          ctx.beginPath();
+          for (let i = 0; i < upcomingIndigoEdges.length; i++) {
+            ctx.moveTo(upcomingIndigoEdges[i], topRulerClip);
+            ctx.lineTo(upcomingIndigoEdges[i], q1ClipBottom);
           }
           ctx.stroke();
         }
@@ -1075,9 +1095,12 @@ export const GannCanvas: React.FC = () => {
           if (rx < lastBadgeRight + 4) continue;
           lastBadgeRight = rx + rw;
 
-          if (b.isMajor) {
+          if (b.tone === "EMERALD") {
             ctx.fillStyle = b.isUpcoming ? "rgba(236, 253, 245, 0.95)" : "rgba(236, 253, 245, 0.78)";
             ctx.strokeStyle = b.isUpcoming ? "#047857" : "rgba(4, 120, 87, 0.45)";
+          } else if (b.tone === "INDIGO") {
+            ctx.fillStyle = b.isUpcoming ? "rgba(238, 242, 255, 0.95)" : "rgba(238, 242, 255, 0.78)";
+            ctx.strokeStyle = b.isUpcoming ? "#4F46E5" : "rgba(79, 70, 229, 0.45)";
           } else {
             ctx.fillStyle = b.isUpcoming ? "rgba(255, 251, 235, 0.94)" : "rgba(255, 251, 235, 0.78)";
             ctx.strokeStyle = b.isUpcoming ? "#D97706" : "rgba(217, 119, 6, 0.45)";
@@ -1089,13 +1112,18 @@ export const GannCanvas: React.FC = () => {
           ctx.fill();
           ctx.stroke();
 
-          ctx.fillStyle = b.isMajor
-            ? b.isUpcoming
-              ? "#065F46"
-              : "rgba(6, 95, 70, 0.75)"
-            : b.isUpcoming
-            ? "#92400E"
-            : "rgba(146, 64, 14, 0.75)";
+          ctx.fillStyle =
+            b.tone === "EMERALD"
+              ? b.isUpcoming
+                ? "#065F46"
+                : "rgba(6, 95, 70, 0.75)"
+              : b.tone === "INDIGO"
+              ? b.isUpcoming
+                ? "#3730A3"
+                : "rgba(55, 48, 163, 0.75)"
+              : b.isUpcoming
+              ? "#92400E"
+              : "rgba(146, 64, 14, 0.75)";
           ctx.fillText(b.label, b.midX, ry + 6);
         }
       }

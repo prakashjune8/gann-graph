@@ -71,8 +71,17 @@ export interface ShortTermCorrectionBand {
 
 export type MonthlyImportantMode = "CORE_10" | "FIXED_MONTHLY" | "FULL_12_MONTH";
 
+export type MonthlyZoneToggles = Record<MonthlyImportantMode, boolean>;
+
+export const DEFAULT_MONTHLY_ZONE_TOGGLES: MonthlyZoneToggles = {
+  CORE_10: false,
+  FIXED_MONTHLY: false,
+  FULL_12_MONTH: false,
+};
+
 export interface MonthlyImportantBand {
   id: string;
+  mode: MonthlyImportantMode;
   windowKind: "EARLY" | "MID" | "END";
   tier?: "MAJOR" | "HIGH" | "MODERATE";
   label: string;       // e.g. "Apr 1–3" or "Mar 21 Eq"
@@ -1556,9 +1565,33 @@ export function sanitizeMonthlyImportantMode(raw: unknown): MonthlyImportantMode
   return "FIXED_MONTHLY";
 }
 
+export function sanitizeMonthlyZoneToggles(
+  raw: unknown,
+  legacyEnabled?: boolean,
+  legacyMode?: unknown
+): MonthlyZoneToggles {
+  if (raw && typeof raw === "object") {
+    const obj = raw as Record<string, unknown>;
+    return {
+      CORE_10: Boolean(obj.CORE_10),
+      FIXED_MONTHLY: Boolean(obj.FIXED_MONTHLY),
+      FULL_12_MONTH: Boolean(obj.FULL_12_MONTH),
+    };
+  }
+  if (legacyEnabled) {
+    const m = sanitizeMonthlyImportantMode(legacyMode);
+    return {
+      CORE_10: m === "CORE_10",
+      FIXED_MONTHLY: m === "FIXED_MONTHLY",
+      FULL_12_MONTH: m === "FULL_12_MONTH",
+    };
+  }
+  return { ...DEFAULT_MONTHLY_ZONE_TOGGLES };
+}
+
 /**
  * Computes Monthly Time Period Zone shaded areas strictly for the Daily (1D) chart.
- * Supports 3 unified modes:
+ * Supports 3 dedicated independent push-button modes:
  *  - CORE_10: Gann's 10 Core Seasonal Dates (Jan 5-6, Feb 5, Mar 21, May 6, Jun 21, Jul 7, Aug 8, Sep 23, Nov 8, Dec 21)
  *  - FIXED_MONTHLY: Classic Fixed Monthly Windows (1st–3rd, 14th–16th, 28th–EOM)
  *  - FULL_12_MONTH: Complete 12-Month Gann Seasonal Periods of Change (24 windows across Jan–Dec)
@@ -1567,21 +1600,22 @@ export function sanitizeMonthlyImportantMode(raw: unknown): MonthlyImportantMode
  */
 export function computeMonthlyImportantDayBands(params: {
   candles: CandleData[];
-  enabled: boolean;
+  activeModes: MonthlyZoneToggles;
   timePerUnit?: string;
   lookbackMonths: number;
   lookAheadDays?: number;
-  mode?: MonthlyImportantMode;
 }): MonthlyImportantBand[] {
   const {
     candles,
-    enabled,
+    activeModes,
     timePerUnit,
     lookbackMonths,
     lookAheadDays = 365,
-    mode = "FIXED_MONTHLY",
   } = params;
-  if (!enabled || !candles || candles.length === 0) return [];
+  const enabledModes = (["CORE_10", "FIXED_MONTHLY", "FULL_12_MONTH"] as MonthlyImportantMode[]).filter(
+    (m) => Boolean(activeModes?.[m])
+  );
+  if (enabledModes.length === 0 || !candles || candles.length === 0) return [];
 
   // Strictly Day (1D) chart only
   const tfRaw = (timePerUnit || "1D").trim();
@@ -1599,7 +1633,6 @@ export function computeMonthlyImportantDayBands(params: {
   const lastCol = lastParsed.col;
 
   const safeLookback = sanitizeMonthlyLookbackMonths(lookbackMonths);
-  const safeMode = sanitizeMonthlyImportantMode(mode);
   const lastDt = new Date(maxMs);
   const lookbackStartMs =
     safeLookback === 0
@@ -1641,85 +1674,89 @@ export function computeMonthlyImportantDayBands(params: {
   const MONTH_NAMES = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
   const startDt = new Date(lookbackStartMs);
   const endDt = new Date(lookAheadEndMs);
-  let curYear = startDt.getUTCFullYear();
-  let curMonth = startDt.getUTCMonth();
   const endYear = endDt.getUTCFullYear();
   const endMonth = endDt.getUTCMonth();
 
   const bands: MonthlyImportantBand[] = [];
-  let guard = 0;
-  while ((curYear < endYear || (curYear === endYear && curMonth <= endMonth)) && guard < 180) {
-    guard++;
-    const monthNum = curMonth + 1; // 1..12
-    const lastDayOfMonth = new Date(Date.UTC(curYear, curMonth + 1, 0)).getUTCDate();
-    const monLabel = MONTH_NAMES[curMonth];
+  for (const safeMode of enabledModes) {
+    let curYear = startDt.getUTCFullYear();
+    let curMonth = startDt.getUTCMonth();
+    let guard = 0;
 
-    let windows: {
-      kind: "EARLY" | "MID" | "END";
-      d1: number;
-      d2: number;
-      shortLabel: string;
-      tier: "MAJOR" | "HIGH" | "MODERATE";
-    }[] = [];
+    while ((curYear < endYear || (curYear === endYear && curMonth <= endMonth)) && guard < 180) {
+      guard++;
+      const monthNum = curMonth + 1; // 1..12
+      const lastDayOfMonth = new Date(Date.UTC(curYear, curMonth + 1, 0)).getUTCDate();
+      const monLabel = MONTH_NAMES[curMonth];
 
-    if (safeMode === "FIXED_MONTHLY") {
-      windows = [
-        { kind: "EARLY", d1: 1, d2: 3, shortLabel: "1–3", tier: "HIGH" },
-        { kind: "MID", d1: 14, d2: 16, shortLabel: "14–16", tier: "HIGH" },
-        { kind: "END", d1: 28, d2: lastDayOfMonth, shortLabel: `28–${lastDayOfMonth}`, tier: "HIGH" },
-      ];
-    } else if (safeMode === "CORE_10") {
-      windows = GANN_CORE_10_SEASONAL_WINDOWS.filter((w) => w.month === monthNum).map((w) => ({
-        kind: w.d1 <= 10 ? "EARLY" : w.d1 <= 18 ? "MID" : "END",
-        d1: Math.min(w.d1, lastDayOfMonth),
-        d2: Math.min(w.d2, lastDayOfMonth),
-        shortLabel: w.shortLabel,
-        tier: w.tier,
-      }));
-    } else {
-      const monthSpec = GANN_12_MONTH_CHANGE_TABLE.find((m) => m.month === monthNum);
-      if (monthSpec) {
-        windows = monthSpec.windows.map((w) => ({
-          kind: w.d1 <= 12 ? "EARLY" : w.d1 <= 18 ? "MID" : "END",
+      let windows: {
+        kind: "EARLY" | "MID" | "END";
+        d1: number;
+        d2: number;
+        shortLabel: string;
+        tier: "MAJOR" | "HIGH" | "MODERATE";
+      }[] = [];
+
+      if (safeMode === "FIXED_MONTHLY") {
+        windows = [
+          { kind: "EARLY", d1: 1, d2: 3, shortLabel: "1–3", tier: "HIGH" },
+          { kind: "MID", d1: 14, d2: 16, shortLabel: "14–16", tier: "HIGH" },
+          { kind: "END", d1: 28, d2: lastDayOfMonth, shortLabel: `28–${lastDayOfMonth}`, tier: "HIGH" },
+        ];
+      } else if (safeMode === "CORE_10") {
+        windows = GANN_CORE_10_SEASONAL_WINDOWS.filter((w) => w.month === monthNum).map((w) => ({
+          kind: w.d1 <= 10 ? "EARLY" : w.d1 <= 18 ? "MID" : "END",
           d1: Math.min(w.d1, lastDayOfMonth),
           d2: Math.min(w.d2, lastDayOfMonth),
           shortLabel: w.shortLabel,
           tier: w.tier,
         }));
+      } else {
+        const monthSpec = GANN_12_MONTH_CHANGE_TABLE.find((m) => m.month === monthNum);
+        if (monthSpec) {
+          windows = monthSpec.windows.map((w) => ({
+            kind: w.d1 <= 12 ? "EARLY" : w.d1 <= 18 ? "MID" : "END",
+            d1: Math.min(w.d1, lastDayOfMonth),
+            d2: Math.min(w.d2, lastDayOfMonth),
+            shortLabel: w.shortLabel,
+            tier: w.tier,
+          }));
+        }
       }
-    }
 
-    for (let wi = 0; wi < windows.length; wi++) {
-      const w = windows[wi];
-      const wStartMs = Date.UTC(curYear, curMonth, w.d1);
-      const wEndMs = Date.UTC(curYear, curMonth, w.d2);
-      if (wEndMs < lookbackStartMs || wStartMs > lookAheadEndMs) continue;
+      for (let wi = 0; wi < windows.length; wi++) {
+        const w = windows[wi];
+        const wStartMs = Date.UTC(curYear, curMonth, w.d1);
+        const wEndMs = Date.UTC(curYear, curMonth, w.d2);
+        if (wEndMs < lookbackStartMs || wStartMs > lookAheadEndMs) continue;
 
-      const clampedStartMs = Math.max(lookbackStartMs, wStartMs);
-      const clampedEndMs = Math.min(lookAheadEndMs, wEndMs);
-      const sCol = resolveDailyCol(clampedStartMs);
-      const eCol = Math.max(sCol, resolveDailyCol(clampedEndMs));
-      const isUpcoming = wEndMs >= maxMs;
-      const fullLabel = w.shortLabel.startsWith(monLabel) ? w.shortLabel : `${monLabel} ${w.shortLabel}`;
+        const clampedStartMs = Math.max(lookbackStartMs, wStartMs);
+        const clampedEndMs = Math.min(lookAheadEndMs, wEndMs);
+        const sCol = resolveDailyCol(clampedStartMs);
+        const eCol = Math.max(sCol, resolveDailyCol(clampedEndMs));
+        const isUpcoming = wEndMs >= maxMs;
+        const fullLabel = w.shortLabel.startsWith(monLabel) ? w.shortLabel : `${monLabel} ${w.shortLabel}`;
 
-      bands.push({
-        id: `${curYear}-${String(monthNum).padStart(2, "0")}-${safeMode}-${wi}`,
-        windowKind: w.kind,
-        tier: w.tier,
-        label: fullLabel,
-        shortLabel: w.shortLabel,
-        startCol: sCol,
-        endCol: eCol,
-        startDate: formatISODateUTC(clampedStartMs),
-        endDate: formatISODateUTC(clampedEndMs),
-        isUpcoming,
-      });
-    }
+        bands.push({
+          id: `${curYear}-${String(monthNum).padStart(2, "0")}-${safeMode}-${wi}`,
+          mode: safeMode,
+          windowKind: w.kind,
+          tier: w.tier,
+          label: fullLabel,
+          shortLabel: w.shortLabel,
+          startCol: sCol,
+          endCol: eCol,
+          startDate: formatISODateUTC(clampedStartMs),
+          endDate: formatISODateUTC(clampedEndMs),
+          isUpcoming,
+        });
+      }
 
-    curMonth += 1;
-    if (curMonth > 11) {
-      curMonth = 0;
-      curYear += 1;
+      curMonth += 1;
+      if (curMonth > 11) {
+        curMonth = 0;
+        curYear += 1;
+      }
     }
   }
 

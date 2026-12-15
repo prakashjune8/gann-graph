@@ -28,11 +28,14 @@ import {
   ShortTermRangeId,
   CustomPinnedDate,
   MonthlyImportantMode,
+  MonthlyZoneToggles,
+  DEFAULT_MONTHLY_ZONE_TOGGLES,
   parseISODateUTC,
   formatISODateUTC,
   sanitizeIsoAnchorDate,
   sanitizeMonthlyLookbackMonths,
   sanitizeMonthlyImportantMode,
+  sanitizeMonthlyZoneToggles,
 } from "../modules/time-cycles";
 import {
   TransparentOverlayConfig,
@@ -350,6 +353,7 @@ export interface GridState {
   showMonthlyImportantDays: boolean;
   monthlyImportantLookbackMonths: number;
   monthlyImportantMode: MonthlyImportantMode;
+  monthlyZoneToggles: MonthlyZoneToggles;
   shortTermRanges: Record<ShortTermRangeId, boolean>;
   customPinnedDates: CustomPinnedDate[];
   isCustomDatePickMode: boolean;
@@ -397,6 +401,7 @@ export interface GridState {
   toggleMonthlyImportantDays: () => void;
   setMonthlyImportantLookbackMonths: (months: number) => void;
   setMonthlyImportantMode: (mode: MonthlyImportantMode) => void;
+  toggleMonthlyZoneMode: (mode: MonthlyImportantMode) => void;
   toggleShortTermRange: (id: ShortTermRangeId) => void;
   addCustomPinnedDate: (date: string, label?: string) => void;
   addCustomPinnedDatesBatch: (entries: { date: string; label?: string }[]) => void;
@@ -909,6 +914,7 @@ export const useGridState = create<GridState>((set, get) => ({
   showMonthlyImportantDays: false,
   monthlyImportantLookbackMonths: 3,
   monthlyImportantMode: "FIXED_MONTHLY",
+  monthlyZoneToggles: { ...DEFAULT_MONTHLY_ZONE_TOGGLES },
   shortTermRanges: { D7_14: false, D21_28: false, D28_34: false },
   customPinnedDates: [],
   isCustomDatePickMode: false,
@@ -1060,7 +1066,35 @@ export const useGridState = create<GridState>((set, get) => ({
     const activeSym = (get().activeSymbol || "NIFTY 50").trim().toUpperCase();
     userTouchedMonthlyImportantSymbols.add(activeSym);
     const clean = sanitizeMonthlyImportantMode(mode);
-    set({ monthlyImportantMode: clean, showMonthlyImportantDays: true });
+    set((s) => {
+      const nextToggles: MonthlyZoneToggles = {
+        ...s.monthlyZoneToggles,
+        [clean]: true,
+      };
+      return {
+        monthlyImportantMode: clean,
+        monthlyZoneToggles: nextToggles,
+        showMonthlyImportantDays: true,
+      };
+    });
+    const s = get();
+    s.saveCurrentScriptWorkspace(s.activeSymbol, s.timePerUnit);
+  },
+  toggleMonthlyZoneMode: (mode) => {
+    const activeSym = (get().activeSymbol || "NIFTY 50").trim().toUpperCase();
+    userTouchedMonthlyImportantSymbols.add(activeSym);
+    const clean = sanitizeMonthlyImportantMode(mode);
+    set((s) => {
+      const nextToggles: MonthlyZoneToggles = {
+        ...s.monthlyZoneToggles,
+        [clean]: !s.monthlyZoneToggles[clean],
+      };
+      return {
+        monthlyImportantMode: clean,
+        monthlyZoneToggles: nextToggles,
+        showMonthlyImportantDays: Object.values(nextToggles).some(Boolean),
+      };
+    });
     const s = get();
     s.saveCurrentScriptWorkspace(s.activeSymbol, s.timePerUnit);
   },
@@ -1806,6 +1840,7 @@ export const useGridState = create<GridState>((set, get) => ({
       showMonthlyImportantDays: false,
       monthlyImportantLookbackMonths: 3,
       monthlyImportantMode: "FIXED_MONTHLY",
+      monthlyZoneToggles: { ...DEFAULT_MONTHLY_ZONE_TOGGLES },
       shortTermRanges: { D7_14: false, D21_28: false, D28_34: false },
       showSwingVisualizer: false,
       showTopAxis: true,
@@ -1882,9 +1917,16 @@ export const useGridState = create<GridState>((set, get) => ({
         : { ...DEFAULT_MASTER_360_CIRCLE_CONFIG, enabled: false },
       importantDateToggles: sanitizeImportantDateToggles(snap.importantDateToggles),
       circleDegreeAnchorDate: sanitizeIsoAnchorDate(snap.circleDegreeAnchorDate),
-      showMonthlyImportantDays: Boolean(snap.showMonthlyImportantDays),
+      showMonthlyImportantDays: Object.values(
+        sanitizeMonthlyZoneToggles(snap.monthlyZoneToggles, snap.showMonthlyImportantDays, snap.monthlyImportantMode)
+      ).some(Boolean),
       monthlyImportantLookbackMonths: sanitizeMonthlyLookbackMonths(snap.monthlyImportantLookbackMonths),
       monthlyImportantMode: sanitizeMonthlyImportantMode(snap.monthlyImportantMode),
+      monthlyZoneToggles: sanitizeMonthlyZoneToggles(
+        snap.monthlyZoneToggles,
+        snap.showMonthlyImportantDays,
+        snap.monthlyImportantMode
+      ),
       shortTermRanges: {
         D7_14: Boolean(snap.shortTermRanges?.D7_14),
         D21_28: Boolean(snap.shortTermRanges?.D21_28),
@@ -1938,9 +1980,10 @@ export const useGridState = create<GridState>((set, get) => ({
       master360Circle: s.master360Circle,
       importantDateToggles: s.importantDateToggles,
       circleDegreeAnchorDate: s.circleDegreeAnchorDate,
-      showMonthlyImportantDays: s.showMonthlyImportantDays,
+      showMonthlyImportantDays: Object.values(s.monthlyZoneToggles).some(Boolean),
       monthlyImportantLookbackMonths: s.monthlyImportantLookbackMonths,
       monthlyImportantMode: s.monthlyImportantMode,
+      monthlyZoneToggles: s.monthlyZoneToggles,
       shortTermRanges: s.shortTermRanges,
       showSwingVisualizer: s.showSwingVisualizer,
       showTopAxis: s.showTopAxis,
@@ -2474,7 +2517,12 @@ onWorkspacesHydrated(() => {
       }
     }
     if (!userTouchedMonthlyImportantSymbols.has(sym)) {
-      const diskMonthlyOn = Boolean(snap.showMonthlyImportantDays);
+      const diskZoneToggles = sanitizeMonthlyZoneToggles(
+        snap.monthlyZoneToggles,
+        snap.showMonthlyImportantDays,
+        snap.monthlyImportantMode
+      );
+      const diskMonthlyOn = Object.values(diskZoneToggles).some(Boolean);
       const diskLookback = sanitizeMonthlyLookbackMonths(snap.monthlyImportantLookbackMonths);
       const diskMode = sanitizeMonthlyImportantMode(snap.monthlyImportantMode);
       if (diskMonthlyOn !== s.showMonthlyImportantDays) {
@@ -2485,6 +2533,13 @@ onWorkspacesHydrated(() => {
       }
       if (diskMode !== s.monthlyImportantMode) {
         updates.monthlyImportantMode = diskMode;
+      }
+      if (
+        diskZoneToggles.CORE_10 !== s.monthlyZoneToggles.CORE_10 ||
+        diskZoneToggles.FIXED_MONTHLY !== s.monthlyZoneToggles.FIXED_MONTHLY ||
+        diskZoneToggles.FULL_12_MONTH !== s.monthlyZoneToggles.FULL_12_MONTH
+      ) {
+        updates.monthlyZoneToggles = diskZoneToggles;
       }
     }
   }
