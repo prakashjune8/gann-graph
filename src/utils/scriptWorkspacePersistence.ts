@@ -60,6 +60,18 @@ export function sanitizeXAxisTimeMode(raw: unknown): XAxisTimeMode {
   return "CALENDAR_DATES";
 }
 
+export function sanitizeImportantDateToggles(raw: unknown): Record<ImportantDateCategory, boolean> {
+  const src = raw && typeof raw === "object" && !Array.isArray(raw) ? (raw as Record<string, unknown>) : {};
+  return {
+    SHORT_TERM: src.SHORT_TERM === true,
+    SEASONAL: src.SEASONAL === true,
+    INTERMEDIATE_SEASONAL: src.INTERMEDIATE_SEASONAL === true,
+    ANNIVERSARY: src.ANNIVERSARY === true,
+    LONG_DURATION: src.LONG_DURATION === true,
+    CUSTOM_PINNED: src.CUSTOM_PINNED === true,
+  };
+}
+
 export interface ScriptWorkspaceSnapshot {
   symbol: string;
   savedAt: number;
@@ -116,7 +128,7 @@ export function hasMeaningfulScriptWork(snap: ScriptWorkspaceSnapshot): boolean 
   if (snap.xAxisTimeMode && snap.xAxisTimeMode !== "CALENDAR_DATES") return true;
   if (snap.customScaleLocked || snap.scaleLockMode !== "AUTO_FIT") return true;
   if (snap.timeframe && snap.timeframe !== "1D") return true;
-  if (Object.values(snap.importantDateToggles || {}).some(Boolean)) return true;
+  if (Object.values(sanitizeImportantDateToggles(snap.importantDateToggles)).some(Boolean)) return true;
   if (Object.values(snap.shortTermRanges || {}).some(Boolean)) return true;
   return false;
 }
@@ -240,6 +252,7 @@ async function hydrateWorkspacesFromDesktopDisk(): Promise<void> {
             symbol: key,
             chartMode: sanitizeChartMode((snap as ScriptWorkspaceSnapshot).chartMode),
             xAxisTimeMode: sanitizeXAxisTimeMode((snap as ScriptWorkspaceSnapshot).xAxisTimeMode),
+            importantDateToggles: sanitizeImportantDateToggles((snap as ScriptWorkspaceSnapshot).importantDateToggles),
           };
         }
       }
@@ -371,6 +384,7 @@ export function saveScriptWorkspace(symbol: string, snap: ScriptWorkspaceSnapsho
     lineDrawings: cleanLines,
     measurementScaleMode: sanitizeMeasurementScaleMode(snap.measurementScaleMode),
     transparentOverlay: sanitizeTransparentOverlayConfig(snap.transparentOverlay),
+    importantDateToggles: sanitizeImportantDateToggles(snap.importantDateToggles),
     lowestSeed: snap.lowestSeed,
     highestSeed: snap.highestSeed,
     customSeeds: snap.customSeeds || [],
@@ -481,6 +495,7 @@ export function loadScriptWorkspace(symbol: string): ScriptWorkspaceSnapshot | n
     lineDrawings: cleanLines,
     measurementScaleMode: cleanScaleMode,
     transparentOverlay: sanitizeTransparentOverlayConfig(snap?.transparentOverlay),
+    importantDateToggles: sanitizeImportantDateToggles(snap?.importantDateToggles),
     lowestSeed: derivedAnchors.lowestSeed,
     highestSeed: derivedAnchors.highestSeed,
     customSeeds: derivedAnchors.customSeeds,

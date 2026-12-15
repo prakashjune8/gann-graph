@@ -107,6 +107,13 @@ export const MENU_LABEL_DEFINITIONS: readonly MenuLabelDefinition[] = [
   { key: "cycles.sec.XAXIS_MODE", group: "TIME_CYCLES", defaultLabel: "X-AXIS TIME DISPLAY", description: "X-Axis Time Display section header" },
   { key: "cycles.xaxis.T_PLUS_ONLY", group: "TIME_CYCLES", defaultLabel: "T+no Only", description: "X-Axis T+no Only display mode" },
   { key: "cycles.xaxis.CALENDAR_DATES", group: "TIME_CYCLES", defaultLabel: "Calendar", description: "X-Axis Calendar display mode" },
+  { key: "cycles.sec.MASTER_TABLE", group: "TIME_CYCLES", defaultLabel: "TIME-CYCLE MASTER TABLE", description: "Time-Cycle Master Table section header" },
+  { key: "cycles.cat.SEASONAL", group: "TIME_CYCLES", defaultLabel: "Solar Cardinal Dates", description: "Solar Cardinal Dates toggle row" },
+  { key: "cycles.cat.INTERMEDIATE_SEASONAL", group: "TIME_CYCLES", defaultLabel: "Intermediate Seasonal Dates", description: "Intermediate Seasonal Dates toggle row" },
+  { key: "cycles.cat.LONG_DURATION", group: "TIME_CYCLES", defaultLabel: "Circle Degree Dates (° & 1/8)", description: "Circle Degree Dates toggle row" },
+  { key: "cycles.cat.SHORT_TERM", group: "TIME_CYCLES", defaultLabel: "Important Month Durations", description: "Important Month Durations toggle row" },
+  { key: "cycles.cat.ANNIVERSARY", group: "TIME_CYCLES", defaultLabel: "Seed & Instrument Anniversaries", description: "Seed & Instrument Anniversaries toggle row" },
+  { key: "cycles.cat.CUSTOM_PINNED", group: "TIME_CYCLES", defaultLabel: "Custom Pinned Dates", description: "Custom Pinned Dates toggle row" },
   { key: "cycles.sec.SHORT_TERM", group: "TIME_CYCLES", defaultLabel: "SHORT-TERM DAY-RANGE SHADING", description: "Short-Term Day-Range Shading header" },
   { key: "cycles.sec.CUSTOM_DATES", group: "TIME_CYCLES", defaultLabel: "CUSTOM PINNED DATES", description: "Custom Pinned Dates section header" },
 

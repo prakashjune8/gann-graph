@@ -86,6 +86,7 @@ export interface ImportantDateEntry {
   categoryName: string;
   color: string;
   tag: string;
+  pillTag?: string;
 }
 
 export interface ImportantDateMarker {
@@ -95,7 +96,8 @@ export interface ImportantDateMarker {
   category: ImportantDateCategory;
   categoryName: string;
   color: string;
-  tag: string;       // Primary compact badge tag, e.g. "Mar 21", "1Y Anniv", "144d", "45d"
+  tag: string;       // Full badge tag, e.g. "Cardinal 0° Spring Eq"
+  pillTag?: string;  // Compact X-axis pill tag, e.g. "0° Eq", "90° Sol", "180° Eq", "270° Sol"
   entries: ImportantDateEntry[]; // All matching categories on this bar (confluence-safe)
 }
 
@@ -104,13 +106,13 @@ export const IMPORTANT_DATE_COLORS: Record<
   { color: string; shortName: string; label: string; desc: string }
 > = {
   SEASONAL: {
-    color: "#059669",
+    color: "#047857",
     shortName: "Cardinal",
     label: "Solar Cardinal Dates",
-    desc: "Mar 21 (Cardinal 0° Spring Eq), Jun 22 (Cardinal 90° Summer Sol), Sep 23 (Cardinal 180° Fall Eq), Dec 22 (Cardinal 270° Winter Sol)",
+    desc: "Astronomical IST Equinoxes & Solstices (Meeus): 0° Spring Eq (Mar 20–21), 90° Summer Sol (Jun 21), 180° Fall Eq (Sep 22–23), 270° Winter Sol (Dec 21–22)",
   },
   INTERMEDIATE_SEASONAL: {
-    color: "#0D9488",
+    color: "#0E7490",
     shortName: "Seasonal",
     label: "Intermediate Seasonal Dates",
     desc: "Jan 5-6 (Seas), Feb 5 (7/8 Yr • 315°), May 6 (1/8 Yr • 45°), Jul 7 (Seas), Aug 8 (3/8 Yr • 135°), Nov 8 (5/8 Yr • 225°)",
@@ -633,6 +635,140 @@ export function buildMarkerColMap(markers: ImportantDateMarker[]): Map<number, I
  * Computes all active Important Date Markers across the loaded candles for the enabled categories.
  * Strictly read-only: never modifies manual seeds or candle prices.
  */
+const dailyIndexCache = new WeakMap<CandleData[], { col: number; date: string; ms: number }[]>();
+
+/**
+ * Pure-TS Jean Meeus (Astronomical Algorithms Ch. 27, Table 27.B) Solar Cardinal solver.
+ * Returns exact IST (UTC+05:30) equinox & solstice calendar dates for any year 1900–2100 (~1 min precision) (P1-1).
+ */
+const MEEUS_PERIODIC_TERMS: readonly [number, number, number][] = [
+  [485, 324.96, 1934.136],
+  [203, 337.23, 32964.467],
+  [199, 342.08, 20.186],
+  [182, 27.85, 445267.112],
+  [156, 73.14, 45036.886],
+  [136, 171.52, 22518.443],
+  [77, 222.54, 65928.934],
+  [74, 296.72, 3034.906],
+  [70, 243.58, 9037.513],
+  [58, 119.81, 33718.147],
+  [52, 297.17, 150.678],
+  [50, 21.02, 2281.226],
+  [45, 247.54, 29929.562],
+  [44, 325.15, 31555.956],
+];
+
+interface SolarCardinalEvent {
+  dayMs: number;
+  istMs: number;
+  tag: string;
+  pillTag: string;
+}
+
+const solarCardinalYearCache = new Map<number, SolarCardinalEvent[]>();
+
+export function computeSolarCardinalDatesIST(year: number): SolarCardinalEvent[] {
+  const cached = solarCardinalYearCache.get(year);
+  if (cached) return cached;
+
+  const Y = (year - 2000) / 1000;
+  const Y2 = Y * Y;
+  const Y3 = Y2 * Y;
+  const Y4 = Y3 * Y;
+
+  const specs: { jde0: number; tag: string; pillTag: string }[] = [
+    {
+      jde0: 2451623.80984 + 365242.37404 * Y + 0.05169 * Y2 - 0.00411 * Y3 - 0.00057 * Y4,
+      tag: "Cardinal 0° Spring Eq",
+      pillTag: "0° Eq",
+    },
+    {
+      jde0: 2451716.56767 + 365241.62603 * Y + 0.00325 * Y2 + 0.00888 * Y3 - 0.00030 * Y4,
+      tag: "Cardinal 90° Summer Sol",
+      pillTag: "90° Sol",
+    },
+    {
+      jde0: 2451810.21715 + 365242.01767 * Y - 0.11575 * Y2 + 0.00337 * Y3 + 0.00078 * Y4,
+      tag: "Cardinal 180° Fall Eq",
+      pillTag: "180° Eq",
+    },
+    {
+      jde0: 2451900.05952 + 365242.74049 * Y - 0.06223 * Y2 - 0.00823 * Y3 + 0.00032 * Y4,
+      tag: "Cardinal 270° Winter Sol",
+      pillTag: "270° Sol",
+    },
+  ];
+
+  const DEG2RAD = Math.PI / 180;
+  const events: SolarCardinalEvent[] = specs.map((sp) => {
+    const T = (sp.jde0 - 2451545.0) / 36525.0;
+    const W = (35999.373 * T - 2.47) * DEG2RAD;
+    const dLambda = 1 + 0.0334 * Math.cos(W) + 0.0007 * Math.cos(2 * W);
+    let S = 0;
+    for (let i = 0; i < MEEUS_PERIODIC_TERMS.length; i++) {
+      const [A, B, C] = MEEUS_PERIODIC_TERMS[i];
+      S += A * Math.cos((B + C * T) * DEG2RAD);
+    }
+    const jde = sp.jde0 + (0.00001 * S) / dLambda;
+    // Convert JDE -> UTC ms (subtract ~69s Delta-T for modern era), then project to IST (+05:30)
+    const utcMs = (jde - 2440587.5) * MS_PER_DAY - 69_000;
+    const istMs = utcMs + IST_OFFSET_MS;
+    const istDt = new Date(istMs);
+    const dayMs = Date.UTC(istDt.getUTCFullYear(), istDt.getUTCMonth(), istDt.getUTCDate());
+    return { dayMs, istMs, tag: sp.tag, pillTag: sp.pillTag };
+  });
+
+  solarCardinalYearCache.set(year, events);
+  return events;
+}
+
+function getIsoWeekMondayMs(utcDayMs: number): number {
+  const dow = new Date(utcDayMs).getUTCDay(); // 0=Sun..6=Sat
+  const offsetFromMon = dow === 0 ? 6 : dow - 1;
+  return utcDayMs - offsetFromMon * MS_PER_DAY;
+}
+
+function countWeekdaysForward(fromDayMs: number, toDayMs: number): number {
+  if (toDayMs <= fromDayMs) return 0;
+  const totalDays = Math.round((toDayMs - fromDayMs) / MS_PER_DAY);
+  const fullWeeks = Math.floor(totalDays / 7);
+  let weekdays = fullWeeks * 5;
+  let cur = fromDayMs + fullWeeks * 7 * MS_PER_DAY;
+  while (cur < toDayMs) {
+    cur += MS_PER_DAY;
+    const dow = new Date(cur).getUTCDay();
+    if (dow !== 0 && dow !== 6) weekdays++;
+  }
+  return weekdays;
+}
+
+function getCachedDailyIndex(candles: CandleData[]): { col: number; date: string; ms: number }[] {
+  const cached = dailyIndexCache.get(candles);
+  if (cached) return cached;
+
+  const parsed: { col: number; date: string; ms: number }[] = [];
+  let lastDayPrefix = "";
+  let lastAddedDayMs = -1;
+  for (let i = 0; i < candles.length; i++) {
+    const c = candles[i];
+    if (c.gridCol < 0 || !c.timestamp) continue;
+    // Fast-path prefix dedup avoids 99.7% of regex parses on 50k+ intraday bars (P2-2)
+    if (c.timestamp.length >= 10 && !EXPLICIT_TZ_RE.test(c.timestamp)) {
+      const prefix = c.timestamp.slice(0, 10);
+      if (prefix === lastDayPrefix) continue;
+      lastDayPrefix = prefix;
+    }
+    const ms = parseISODateUTC(c.timestamp);
+    if (ms !== null) {
+      if (ms === lastAddedDayMs) continue;
+      lastAddedDayMs = ms;
+      parsed.push({ col: c.gridCol, date: formatISODateUTC(ms), ms });
+    }
+  }
+  dailyIndexCache.set(candles, parsed);
+  return parsed;
+}
+
 export function computeImportantDateMarkers(params: {
   candles: CandleData[];
   lowestSeed: ManualSeedPoint | null;
@@ -654,24 +790,33 @@ export function computeImportantDateMarkers(params: {
     toggles.CUSTOM_PINNED;
   if (!anyEnabled) return [];
 
-  // Build parsed timestamp table once: O(n), deduplicating intraday bars to the session-open bar per day
-  const parsedCandles: { col: number; date: string; ms: number }[] = [];
-  let lastAddedDayMs = -1;
-  for (let i = 0; i < candles.length; i++) {
-    const c = candles[i];
-    if (c.gridCol < 0) continue;
-    const ms = parseISODateUTC(c.timestamp);
-    if (ms !== null) {
-      if (ms === lastAddedDayMs) continue; // Keep session-open bar for each calendar day
-      lastAddedDayMs = ms;
-      parsedCandles.push({ col: c.gridCol, date: formatISODateUTC(ms), ms });
-    }
-  }
+  // Cached deduplicated daily bar index (fast-path O(N) once per candles reference — P2-2)
+  const parsedCandles = getCachedDailyIndex(candles);
   if (parsedCandles.length === 0) return [];
 
-  const minMs = parsedCandles[0].ms;
-  const maxMs = parsedCandles[parsedCandles.length - 1].ms;
+  const firstParsed = parsedCandles[0];
+  const lastParsed = parsedCandles[parsedCandles.length - 1];
+  const minMs = firstParsed.ms;
+  const maxMs = lastParsed.ms;
+  const tfMinutes = getTimeframeMinutes(timePerUnit || "1D") ?? 1440;
+  const isIntraday = tfMinutes < 1440;
+  const isMonthly = isMonthlyTimeframe(timePerUnit);
+  const isWeekly = isWeeklyTimeframe(timePerUnit);
+  const isDaily = !isIntraday && !isMonthly && !isWeekly;
   const snapTolerance = getSnapToleranceDays(timePerUnit);
+
+  // Precompute anchors for exact 1W / 1M / Intraday calendar & future mapping (P0-1, P1-2, P1-3)
+  const firstMondayMs = getIsoWeekMondayMs(firstParsed.ms);
+  const firstDt = new Date(firstParsed.ms);
+  const firstYear = firstDt.getUTCFullYear();
+  const firstMonth = firstDt.getUTCMonth();
+  const isMcxIntraday = isIntraday ? detectMcxIntradaySession(candles) : false;
+  const sessionStartMin = isMcxIntraday ? 9 * 60 : 9 * 60 + 15;
+  const sessionEndMin = isMcxIntraday ? 23 * 60 + 30 : 15 * 60 + 30;
+  const intradayBarsPerDay = isIntraday
+    ? Math.max(1, Math.ceil((sessionEndMin - sessionStartMin) / Math.max(1, tfMinutes)))
+    : 1;
+  const lastCandleCol = candles[candles.length - 1]?.gridCol ?? lastParsed.col;
 
   // Binary search helper: find trading session bar closest to targetMs within maxToleranceDays
   const findNearestCandle = (targetMs: number, maxToleranceDays: number = snapTolerance) => {
@@ -699,13 +844,54 @@ export function computeImportantDateMarkers(params: {
     return bestDiff <= tolMs ? best : null;
   };
 
+  // Exact calendar & future-capable gridCol resolver for Solar Cardinal Dates (P0-1, P1-2, P1-3, P2-3)
+  const resolveCalendarOrFutureCol = (targetDayMs: number): { col: number; date: string } | null => {
+    const targetDateStr = formatISODateUTC(targetDayMs);
+    if (isDaily) {
+      const col = firstParsed.col + Math.round((targetDayMs - firstParsed.ms) / MS_PER_DAY);
+      return col >= 0 ? { col, date: targetDateStr } : null;
+    }
+    if (isWeekly) {
+      const targetMondayMs = getIsoWeekMondayMs(targetDayMs);
+      const col = firstParsed.col + Math.round((targetMondayMs - firstMondayMs) / (7 * MS_PER_DAY));
+      return col >= 0 ? { col, date: targetDateStr } : null;
+    }
+    if (isMonthly) {
+      const dt = new Date(targetDayMs);
+      const col = firstParsed.col + (dt.getUTCFullYear() - firstYear) * 12 + (dt.getUTCMonth() - firstMonth);
+      return col >= 0 ? { col, date: targetDateStr } : null;
+    }
+    // Intraday: historical -> first session day at-or-after targetDayMs (so Sat/Sun lands on Mon open, not Fri — P2-3)
+    if (targetDayMs < minMs) return null;
+    if (targetDayMs <= maxMs) {
+      let lo = 0;
+      let hi = parsedCandles.length - 1;
+      while (lo < hi) {
+        const mid = (lo + hi) >> 1;
+        if (parsedCandles[mid].ms < targetDayMs) lo = mid + 1;
+        else hi = mid;
+      }
+      const match = parsedCandles[lo];
+      if (match && match.ms - targetDayMs <= 4 * MS_PER_DAY) {
+        return { col: match.col, date: targetDateStr };
+      }
+      return null;
+    }
+    // Intraday future projection beyond latest candle using NSE/MCX weekday session density (P0-1)
+    const wdForward = countWeekdaysForward(maxMs, targetDayMs);
+    if (wdForward <= 0) return null;
+    const col = Math.max(0, lastCandleCol + wdForward * intradayBarsPerDay);
+    return { col, date: targetDateStr };
+  };
+
   // Confluence-safe marker map: preserves ALL matching categories on a bar while picking
   // primary display color/tag by CATEGORY_PRIORITY (CUSTOM_PINNED > ANNIVERSARY > LONG_DURATION > SEASONAL > SHORT_TERM)
   const markerMap = new Map<number, ImportantDateMarker>();
   const addMarker = (
     c: { col: number; date: string },
     category: ImportantDateCategory,
-    tag: string
+    tag: string,
+    pillTag?: string
   ) => {
     const info = IMPORTANT_DATE_COLORS[category];
     const entry: ImportantDateEntry = {
@@ -713,6 +899,7 @@ export function computeImportantDateMarkers(params: {
       categoryName: info.shortName,
       color: info.color,
       tag,
+      pillTag,
     };
 
     const existing = markerMap.get(c.col);
@@ -725,6 +912,7 @@ export function computeImportantDateMarkers(params: {
         categoryName: info.shortName,
         color: info.color,
         tag,
+        pillTag,
         entries: [entry],
       });
       return;
@@ -741,23 +929,37 @@ export function computeImportantDateMarkers(params: {
       existing.categoryName = info.shortName;
       existing.color = info.color;
       existing.tag = tag;
+      existing.pillTag = pillTag;
     }
   };
 
-  // 1a. SOLAR CARDINAL DATES (Emerald #059669): Mar 21 (0°), Jun 22 (90°), Sep 23 (180°), Dec 22 (270°)
-  // 1b. INTERMEDIATE SEASONAL DATES (Teal #0D9488): Jan 5-6, Feb 5 (7/8 • 315°), May 6 (1/8 • 45°), Jul 7, Aug 8 (3/8 • 135°), Nov 8 (5/8 • 225°)
-  if (toggles.SEASONAL || toggles.INTERMEDIATE_SEASONAL) {
+  // 1a. SOLAR CARDINAL DATES (Emerald #047857): Exact Meeus IST Equinoxes & Solstices + Future Projection (P0-1, P1-1..P1-3)
+  if (toggles.SEASONAL) {
+    const startYear = new Date(minMs).getUTCFullYear();
+    const futureYears = isIntraday ? 1 : 2;
+    const endYear = new Date(maxMs).getUTCFullYear() + futureYears;
+    for (let yr = startYear; yr <= endYear; yr++) {
+      const cardinals = computeSolarCardinalDatesIST(yr);
+      for (const ev of cardinals) {
+        const resolved = resolveCalendarOrFutureCol(ev.dayMs);
+        if (resolved) {
+          addMarker(resolved, "SEASONAL", ev.tag, ev.pillTag);
+        }
+      }
+    }
+  }
+
+  // 1b. INTERMEDIATE SEASONAL DATES (Cyan-Slate #0E7490): Jan 5-6, Feb 5 (7/8 • 315°), May 6 (1/8 • 45°), Jul 7, Aug 8, Nov 8
+  if (toggles.INTERMEDIATE_SEASONAL) {
     const startYear = new Date(minMs).getUTCFullYear();
     const endYear = new Date(maxMs).getUTCFullYear();
     for (let yr = startYear; yr <= endYear; yr++) {
       for (const s of SEASONAL_MONTH_DAYS) {
-        const isCardinal = s.kind === "CARDINAL";
-        if (isCardinal && !toggles.SEASONAL) continue;
-        if (!isCardinal && !toggles.INTERMEDIATE_SEASONAL) continue;
+        if (s.kind === "CARDINAL") continue;
         const targetMs = Date.UTC(yr, s.month - 1, s.day);
         const match = findNearestCandle(targetMs, snapTolerance);
         if (match) {
-          addMarker(match, isCardinal ? "SEASONAL" : "INTERMEDIATE_SEASONAL", s.tag);
+          addMarker(match, "INTERMEDIATE_SEASONAL", s.tag);
         }
       }
     }
@@ -986,10 +1188,12 @@ export function computeShortTermCorrectionBands(params: {
 }
 
 /**
- * Computes per-category live match counts and next/latest key date for the Visual Time-Cycle Master Table.
+ * Computes per-category live match counts and true next upcoming key date (>= referenceMs, defaulting to today IST)
+ * for the Visual Time-Cycle Master Table (P1-4).
  */
 export function computeTimeCycleTableSummary(
-  markers: ImportantDateMarker[]
+  markers: ImportantDateMarker[],
+  referenceMs?: number
 ): Record<ImportantDateCategory, TimeCycleCategorySummary> {
   const categories: ImportantDateCategory[] = [
     "SEASONAL",
@@ -1000,20 +1204,36 @@ export function computeTimeCycleTableSummary(
     "CUSTOM_PINNED",
   ];
 
+  const istNow = new Date(Date.now() + IST_OFFSET_MS);
+  const refMs =
+    referenceMs ??
+    Date.UTC(istNow.getUTCFullYear(), istNow.getUTCMonth(), istNow.getUTCDate());
+
   const result = {} as Record<ImportantDateCategory, TimeCycleCategorySummary>;
+  const hasUpcoming = {} as Record<ImportantDateCategory, boolean>;
   for (const cat of categories) {
     result[cat] = { category: cat, count: 0, nextDate: "—", nextTag: "" };
+    hasUpcoming[cat] = false;
   }
 
   for (const m of markers) {
+    const mMs = parseISODateUTC(m.date);
+    const isUpcoming = mMs !== null && mMs >= refMs;
     const seen = new Set<ImportantDateCategory>();
     for (const e of m.entries) {
       if (!seen.has(e.category)) {
         seen.add(e.category);
         result[e.category].count += 1;
-        // Track latest chronological matched bar date & tag in dataset
-        result[e.category].nextDate = m.shortDate;
-        result[e.category].nextTag = e.tag;
+        if (isUpcoming && !hasUpcoming[e.category]) {
+          // Lock the nearest upcoming date >= referenceMs
+          hasUpcoming[e.category] = true;
+          result[e.category].nextDate = m.shortDate;
+          result[e.category].nextTag = e.tag;
+        } else if (!hasUpcoming[e.category]) {
+          // Fallback to latest matched historical date only when no upcoming marker exists
+          result[e.category].nextDate = m.shortDate;
+          result[e.category].nextTag = e.tag;
+        }
       }
     }
   }

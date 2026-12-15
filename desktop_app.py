@@ -460,6 +460,16 @@ class VaultJsApi:
                 entry["xAxisTimeMode"] = "T_PLUS_ONLY"
             else:
                 entry["xAxisTimeMode"] = "CALENDAR_DATES"
+            raw_toggles = entry.get("importantDateToggles")
+            raw_toggles_dict = raw_toggles if isinstance(raw_toggles, dict) else {}
+            entry["importantDateToggles"] = {
+                "SHORT_TERM": raw_toggles_dict.get("SHORT_TERM") is True,
+                "SEASONAL": raw_toggles_dict.get("SEASONAL") is True,
+                "INTERMEDIATE_SEASONAL": raw_toggles_dict.get("INTERMEDIATE_SEASONAL") is True,
+                "ANNIVERSARY": raw_toggles_dict.get("ANNIVERSARY") is True,
+                "LONG_DURATION": raw_toggles_dict.get("LONG_DURATION") is True,
+                "CUSTOM_PINNED": raw_toggles_dict.get("CUSTOM_PINNED") is True,
+            }
             clean_map[sym_key] = entry
         return clean_map
 

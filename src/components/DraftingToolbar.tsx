@@ -185,6 +185,170 @@ const LineDrawingsPopoverList: React.FC<{
   );
 };
 
+const TimeCycleMasterTableSection: React.FC<{
+  activeSymbol: string;
+  xAxisTimeMode: XAxisTimeMode;
+  activeTimeCyclesCount: number;
+  onSwitchToCalendar: () => void;
+  buttonStyle: React.CSSProperties;
+  getLabel: (key: string, fallback?: string) => string;
+  onRenameContext: (
+    key: string,
+    fallbackDefault?: string,
+    contextTitle?: string
+  ) => (e: React.MouseEvent) => void;
+}> = ({
+  activeSymbol,
+  xAxisTimeMode,
+  activeTimeCyclesCount,
+  onSwitchToCalendar,
+  buttonStyle,
+  getLabel,
+  onRenameContext,
+}) => {
+  const candles = useGridState((s) => s.candles);
+  const lowestSeed = useGridState((s) => s.lowestSeed);
+  const highestSeed = useGridState((s) => s.highestSeed);
+  const customPinnedDates = useGridState((s) => s.customPinnedDates);
+  const timePerUnit = useGridState((s) => s.timePerUnit);
+  const importantDateToggles = useGridState((s) => s.importantDateToggles);
+  const toggleImportantDateCategory = useGridState((s) => s.toggleImportantDateCategory);
+
+  const timeCycleSummary = useMemo(() => {
+    if (candles.length === 0) {
+      return computeTimeCycleTableSummary([]);
+    }
+    const markers = computeImportantDateMarkers({
+      candles,
+      lowestSeed,
+      highestSeed,
+      toggles: {
+        SHORT_TERM: true,
+        SEASONAL: true,
+        INTERMEDIATE_SEASONAL: true,
+        ANNIVERSARY: true,
+        LONG_DURATION: true,
+        CUSTOM_PINNED: true,
+      },
+      customPinnedDates,
+      timePerUnit,
+      activeSymbol,
+    });
+    return computeTimeCycleTableSummary(markers);
+  }, [candles, lowestSeed, highestSeed, customPinnedDates, timePerUnit, activeSymbol]);
+
+  return (
+    <>
+      {xAxisTimeMode === "T_PLUS_ONLY" && activeTimeCyclesCount > 0 && (
+        <div
+          style={{
+            display: "flex",
+            alignItems: "center",
+            justifyContent: "space-between",
+            gap: "6px",
+            padding: "4px 6px",
+            backgroundColor: "#FFFBEB",
+            border: "1px solid rgba(217, 119, 6, 0.35)",
+            borderRadius: "4px",
+            fontSize: "8.5px",
+            color: "#92400E",
+          }}
+        >
+          <span>X-axis date pills hidden in T+no Only</span>
+          <button
+            type="button"
+            onClick={onSwitchToCalendar}
+            style={{
+              border: "1px solid #047857",
+              backgroundColor: "#ECFDF5",
+              color: "#047857",
+              borderRadius: "3px",
+              padding: "1px 5px",
+              fontSize: "8px",
+              fontWeight: "bold",
+              cursor: "pointer",
+              whiteSpace: "nowrap",
+              fontFamily: "'Courier New', Courier, monospace",
+            }}
+          >
+            Switch to Calendar
+          </button>
+        </div>
+      )}
+
+      <div
+        onContextMenu={onRenameContext("cycles.sec.MASTER_TABLE", "TIME-CYCLE MASTER TABLE", "Time-Cycle Master Table Header")}
+        title="Right-click to rename"
+        style={{
+          fontSize: "9.5px",
+          fontWeight: "bold",
+          color: "#4A7866",
+          borderBottom: "1px solid rgba(74, 120, 102, 0.22)",
+          paddingBottom: "3px",
+          marginTop: "3px",
+          display: "flex",
+          justifyContent: "space-between",
+          alignItems: "center",
+        }}
+      >
+        <span>{getLabel("cycles.sec.MASTER_TABLE", "TIME-CYCLE MASTER TABLE")}</span>
+        <span style={{ fontSize: "8.5px", fontWeight: "normal", color: "#546E7A" }}>
+          {lowestSeed || highestSeed ? "Manual Seed" : "Origin Base"}
+        </span>
+      </div>
+      {(
+        ["SEASONAL", "INTERMEDIATE_SEASONAL", "LONG_DURATION", "SHORT_TERM", "ANNIVERSARY", "CUSTOM_PINNED"] as ImportantDateCategory[]
+      ).map((cat) => {
+        const info = IMPORTANT_DATE_COLORS[cat];
+        const isOn = importantDateToggles[cat];
+        const summary = timeCycleSummary[cat];
+        const matchCount = summary?.count ?? 0;
+        const nextDateStr = summary?.nextDate || "—";
+        const catKey = `cycles.cat.${cat}`;
+        return (
+          <button
+            key={cat}
+            type="button"
+            aria-pressed={isOn}
+            onClick={() => toggleImportantDateCategory(cat)}
+            onContextMenu={onRenameContext(catKey, info.label, `Time-Cycle Layer: ${info.label}`)}
+            title={`${info.desc} (Right-click to rename)`}
+            style={{
+              ...buttonStyle,
+              width: "100%",
+              justifyContent: "space-between",
+              padding: "5px 8px",
+              backgroundColor: isOn ? `${info.color}16` : "#FFFFFF",
+              borderColor: isOn ? info.color : "rgba(74, 120, 102, 0.30)",
+              color: isOn ? info.color : "#555",
+              fontWeight: isOn ? "bold" : "normal",
+              fontSize: "9.5px",
+            }}
+          >
+            <span style={{ display: "flex", alignItems: "center", gap: "6px" }}>
+              <span
+                style={{
+                  width: "8px",
+                  height: "8px",
+                  borderRadius: "50%",
+                  backgroundColor: info.color,
+                  display: "inline-block",
+                  flexShrink: 0,
+                }}
+              />
+              {getLabel(catKey, info.label)}
+            </span>
+            <span style={{ display: "flex", alignItems: "center", gap: "5px" }}>
+              <span style={{ fontSize: "8.5px", opacity: 0.78 }}>{nextDateStr} · ({matchCount})</span>
+              <span>{isOn ? "✓ ON" : "OFF"}</span>
+            </span>
+          </button>
+        );
+      })}
+    </>
+  );
+};
+
 interface DraftingToolbarProps {
   onOpenVaultBackup?: () => void;
   onToggleZenMode?: () => void;
@@ -213,15 +377,12 @@ export const DraftingToolbar: React.FC<DraftingToolbarProps> = ({
   const toggleAxisTransparency = useGridState((s) => s.toggleAxisTransparency);
   const toggleCrosshair = useGridState((s) => s.toggleCrosshair);
   const clearAllData = useGridState((s) => s.clearAllData);
-  const lowestSeed = useGridState((s) => s.lowestSeed);
-  const highestSeed = useGridState((s) => s.highestSeed);
   const tieredSeedsCount = useGridState((s) => s.tieredSeeds.length);
   const isTieredSeedPickArmed = useGridState((s) => Boolean(s.activeTieredSeedPick));
   const setActiveSymbolInStore = useGridState((s) => s.setActiveSymbol);
   const hydrateTieredSeedsFromDisk = useGridState((s) => s.hydrateTieredSeedsFromDisk);
   const undoStack = useGridState((s) => s.undoStack);
   const redoStack = useGridState((s) => s.redoStack);
-  const candles = useGridState((s) => s.candles);
   const hasCandles = useGridState((s) => s.candles.length > 0);
   const autoFitY = useGridState((s) => s.autoFitY);
   const vaultSyncBadge = useGridState((s) => s.vaultSyncBadge);
@@ -237,7 +398,6 @@ export const DraftingToolbar: React.FC<DraftingToolbarProps> = ({
   const xAxisTimeMode = useGridState((s) => s.xAxisTimeMode);
   const setXAxisTimeMode = useGridState((s) => s.setXAxisTimeMode);
   const importantDateToggles = useGridState((s) => s.importantDateToggles);
-  const toggleImportantDateCategory = useGridState((s) => s.toggleImportantDateCategory);
   const shortTermRanges = useGridState((s) => s.shortTermRanges);
   const toggleShortTermRange = useGridState((s) => s.toggleShortTermRange);
   const customPinnedDates = useGridState((s) => s.customPinnedDates);
@@ -370,30 +530,6 @@ export const DraftingToolbar: React.FC<DraftingToolbarProps> = ({
       window.removeEventListener("keydown", onKey);
     };
   }, [isMoreMenuOpen]);
-
-  // Live Visual Time-Cycle Master Table summary (counts + latest matched date/tag per layer)
-  const timeCycleSummary = useMemo(() => {
-    if (openMenu !== "TIME_CYCLES" || candles.length === 0) {
-      return computeTimeCycleTableSummary([]);
-    }
-    const markers = computeImportantDateMarkers({
-      candles,
-      lowestSeed,
-      highestSeed,
-      toggles: {
-        SHORT_TERM: true,
-        SEASONAL: true,
-        INTERMEDIATE_SEASONAL: true,
-        ANNIVERSARY: true,
-        LONG_DURATION: true,
-        CUSTOM_PINNED: true,
-      },
-      customPinnedDates,
-      timePerUnit,
-      activeSymbol: DataDisplayCoordinator.getState().activeSymbol,
-    });
-    return computeTimeCycleTableSummary(markers);
-  }, [openMenu, candles, lowestSeed, highestSeed, customPinnedDates, timePerUnit]);
 
   // Centralized outside-click & Escape dismissal managed by MenuBarController
   useEffect(() => {
@@ -2910,70 +3046,16 @@ export const DraftingToolbar: React.FC<DraftingToolbarProps> = ({
                 })}
               </div>
 
-              {/* Sub-group E: Color-Coded Important Date Highlights */}
-              <div
-                style={{
-                  fontSize: "9.5px",
-                  fontWeight: "bold",
-                  color: "#4A7866",
-                  borderBottom: "1px solid rgba(74, 120, 102, 0.22)",
-                  paddingBottom: "3px",
-                  marginTop: "3px",
-                  display: "flex",
-                  justifyContent: "space-between",
-                  alignItems: "center",
-                }}
-              >
-                <span>TIME-CYCLE MASTER TABLE</span>
-                <span style={{ fontSize: "8.5px", fontWeight: "normal", color: "#546E7A" }}>
-                  {lowestSeed || highestSeed ? "Manual Seed" : "Origin Base"}
-                </span>
-              </div>
-              {(
-                ["SEASONAL", "INTERMEDIATE_SEASONAL", "LONG_DURATION", "SHORT_TERM", "ANNIVERSARY", "CUSTOM_PINNED"] as ImportantDateCategory[]
-              ).map((cat) => {
-                const info = IMPORTANT_DATE_COLORS[cat];
-                const isOn = importantDateToggles[cat];
-                const summary = timeCycleSummary[cat];
-                const matchCount = summary?.count ?? 0;
-                const nextDateStr = summary?.nextDate || "—";
-                return (
-                  <button
-                    key={cat}
-                    onClick={() => toggleImportantDateCategory(cat)}
-                    title={info.desc}
-                    style={{
-                      ...buttonStyle,
-                      width: "100%",
-                      justifyContent: "space-between",
-                      padding: "5px 8px",
-                      backgroundColor: isOn ? `${info.color}16` : "#FFFFFF",
-                      borderColor: isOn ? info.color : "rgba(74, 120, 102, 0.30)",
-                      color: isOn ? info.color : "#555",
-                      fontWeight: isOn ? "bold" : "normal",
-                      fontSize: "9.5px",
-                    }}
-                  >
-                    <span style={{ display: "flex", alignItems: "center", gap: "6px" }}>
-                      <span
-                        style={{
-                          width: "8px",
-                          height: "8px",
-                          borderRadius: "50%",
-                          backgroundColor: info.color,
-                          display: "inline-block",
-                          flexShrink: 0,
-                        }}
-                      />
-                      {info.label}
-                    </span>
-                    <span style={{ display: "flex", alignItems: "center", gap: "5px" }}>
-                      <span style={{ fontSize: "8.5px", opacity: 0.78 }}>{nextDateStr} · ({matchCount})</span>
-                      <span>{isOn ? "✓ ON" : "OFF"}</span>
-                    </span>
-                  </button>
-                );
-              })}
+              {/* Sub-group E: Color-Coded Important Date Highlights (isolated child avoids top-level candles re-renders — P1-11) */}
+              <TimeCycleMasterTableSection
+                activeSymbol={coordinatorState.activeSymbol}
+                xAxisTimeMode={xAxisTimeMode}
+                activeTimeCyclesCount={activeTimeCyclesCount}
+                onSwitchToCalendar={() => setXAxisTimeMode("CALENDAR_DATES")}
+                buttonStyle={buttonStyle}
+                getLabel={getLabel}
+                onRenameContext={onRenameContext}
+              />
 
               {/* Dedicated Short-Term Correction Day-Range Highlighter Pill Strip */}
               <div

@@ -7,6 +7,7 @@ import {
   loadScriptWorkspace,
   sanitizeChartMode,
   sanitizeXAxisTimeMode,
+  sanitizeImportantDateToggles,
   saveChartModeForSymbol,
   getChartModeForSymbol,
   onWorkspacesHydrated,
@@ -40,6 +41,7 @@ import {
 
 let userTouchedTransparentOverlay = false;
 let userTouchedXAxisTimeMode = false;
+let userTouchedImportantDateToggles = false;
 let overlaySaveDebounceTimer: ReturnType<typeof setTimeout> | null = null;
 function scheduleTransparentOverlayWorkspaceSave(
   saveFn: (sym: string, tf: string) => void,
@@ -989,13 +991,17 @@ export const useGridState = create<GridState>((set, get) => ({
         [id]: !s.shortTermRanges[id],
       },
     })),
-  toggleImportantDateCategory: (cat) =>
+  toggleImportantDateCategory: (cat) => {
+    userTouchedImportantDateToggles = true;
     set((s) => ({
       importantDateToggles: {
         ...s.importantDateToggles,
         [cat]: !s.importantDateToggles[cat],
       },
-    })),
+    }));
+    const s = get();
+    s.saveCurrentScriptWorkspace(s.activeSymbol, s.timePerUnit);
+  },
   addCustomPinnedDate: (date, label) => {
     const ms = parseISODateUTC(date);
     if (ms === null) return;
@@ -1806,14 +1812,7 @@ export const useGridState = create<GridState>((set, get) => ({
             priceRepeat: clampMaster360Repeat(snap.master360Circle.priceRepeat),
           }
         : { ...DEFAULT_MASTER_360_CIRCLE_CONFIG, enabled: false },
-      importantDateToggles: {
-        SHORT_TERM: Boolean(snap.importantDateToggles?.SHORT_TERM),
-        SEASONAL: Boolean(snap.importantDateToggles?.SEASONAL),
-        INTERMEDIATE_SEASONAL: Boolean(snap.importantDateToggles?.INTERMEDIATE_SEASONAL),
-        ANNIVERSARY: Boolean(snap.importantDateToggles?.ANNIVERSARY),
-        LONG_DURATION: Boolean(snap.importantDateToggles?.LONG_DURATION),
-        CUSTOM_PINNED: Boolean(snap.importantDateToggles?.CUSTOM_PINNED),
-      },
+      importantDateToggles: sanitizeImportantDateToggles(snap.importantDateToggles),
       shortTermRanges: {
         D7_14: Boolean(snap.shortTermRanges?.D7_14),
         D21_28: Boolean(snap.shortTermRanges?.D21_28),
@@ -2382,6 +2381,14 @@ onWorkspacesHydrated(() => {
     const diskXMode = sanitizeXAxisTimeMode(snap.xAxisTimeMode);
     if (diskXMode !== "CALENDAR_DATES" && s.xAxisTimeMode === "CALENDAR_DATES" && !userTouchedXAxisTimeMode) {
       updates.xAxisTimeMode = diskXMode;
+    }
+    if (!userTouchedImportantDateToggles) {
+      const diskToggles = sanitizeImportantDateToggles(snap.importantDateToggles);
+      const anyDiskOn = Object.values(diskToggles).some(Boolean);
+      const anyLocalOn = Object.values(s.importantDateToggles).some(Boolean);
+      if (anyDiskOn && !anyLocalOn) {
+        updates.importantDateToggles = diskToggles;
+      }
     }
   }
   if (Object.keys(updates).length > 0) {
