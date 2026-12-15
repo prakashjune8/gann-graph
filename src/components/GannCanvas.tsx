@@ -1745,10 +1745,10 @@ export const GannCanvas: React.FC = () => {
         xAxisTimeMode === "CALENDAR_DATES" ? (isIntradayAxis ? 86 : 78) : 66;
 
       // Pre-compute priority-ordered, collision-safe X-axis pills for active highlighted Important Dates
-      // Shown in both T_PLUS_KEY_DATES and CALENDAR_DATES modes (zero overlap with baseline labels)
+      // Shown in CALENDAR_DATES mode (zero overlap with baseline labels)
       const keyPillPositions: { sx: number; marker: (typeof importantDateMarkers)[number] }[] = [];
       if (
-        (xAxisTimeMode === "T_PLUS_KEY_DATES" || xAxisTimeMode === "CALENDAR_DATES") &&
+        xAxisTimeMode === "CALENDAR_DATES" &&
         importantDateMarkers.length > 0
       ) {
         const visibleCandidates: { sx: number; marker: (typeof importantDateMarkers)[number] }[] = [];

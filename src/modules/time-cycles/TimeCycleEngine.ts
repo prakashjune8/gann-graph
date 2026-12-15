@@ -1,7 +1,7 @@
 import { CandleData, ManualSeedPoint } from "../../types/gann";
 import { getTimeframeMinutes } from "../../utils/indianInstrumentFilter";
 
-export type XAxisTimeMode = "T_PLUS_ONLY" | "CALENDAR_DATES" | "T_PLUS_KEY_DATES";
+export type XAxisTimeMode = "T_PLUS_ONLY" | "CALENDAR_DATES";
 
 export type ImportantDateCategory =
   | "SHORT_TERM"

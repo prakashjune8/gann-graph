@@ -2872,12 +2872,11 @@ export const DraftingToolbar: React.FC<DraftingToolbarProps> = ({
               >
                 {getLabel("cycles.sec.XAXIS_MODE", "X-AXIS TIME DISPLAY")}
               </div>
-              <div style={{ display: "grid", gridTemplateColumns: "repeat(3, 1fr)", gap: "4px" }}>
+              <div style={{ display: "grid", gridTemplateColumns: "repeat(2, 1fr)", gap: "4px" }}>
                 {(
                   [
                     { id: "T_PLUS_ONLY", label: "T+no Only" },
                     { id: "CALENDAR_DATES", label: "Calendar" },
-                    { id: "T_PLUS_KEY_DATES", label: "T+no + Key" },
                   ] as { id: XAxisTimeMode; label: string }[]
                 ).map((mode) => {
                   const isActive = xAxisTimeMode === mode.id;
