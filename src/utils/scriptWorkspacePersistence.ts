@@ -69,7 +69,6 @@ export function sanitizeXAxisTimeMode(raw: unknown): XAxisTimeMode {
 export function sanitizeImportantDateToggles(raw: unknown): Record<ImportantDateCategory, boolean> {
   const src = raw && typeof raw === "object" && !Array.isArray(raw) ? (raw as Record<string, unknown>) : {};
   return {
-    SHORT_TERM: src.SHORT_TERM === true,
     SEASONAL: src.SEASONAL === true,
     INTERMEDIATE_SEASONAL: src.INTERMEDIATE_SEASONAL === true,
     ANNIVERSARY: src.ANNIVERSARY === true,
@@ -493,7 +492,6 @@ export function loadScriptWorkspace(symbol: string): ScriptWorkspaceSnapshot | n
       lineDrawings: [],
       transparentOverlay: { ...DEFAULT_TRANSPARENT_OVERLAY_CONFIG, enabled: false },
       importantDateToggles: {
-        SHORT_TERM: false,
         SEASONAL: false,
         INTERMEDIATE_SEASONAL: false,
         ANNIVERSARY: false,

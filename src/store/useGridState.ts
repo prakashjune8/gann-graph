@@ -903,7 +903,6 @@ export const useGridState = create<GridState>((set, get) => ({
   // Dual X-Axis Time Display & Color-Coded Important Dates State & Actions
   xAxisTimeMode: "CALENDAR_DATES",
   importantDateToggles: {
-    SHORT_TERM: false,
     SEASONAL: false,
     INTERMEDIATE_SEASONAL: false,
     ANNIVERSARY: false,
@@ -1829,7 +1828,6 @@ export const useGridState = create<GridState>((set, get) => ({
       transparentOverlay: { ...DEFAULT_TRANSPARENT_OVERLAY_CONFIG, enabled: false },
       master360Circle: { ...DEFAULT_MASTER_360_CIRCLE_CONFIG, enabled: false },
       importantDateToggles: {
-        SHORT_TERM: false,
         SEASONAL: false,
         INTERMEDIATE_SEASONAL: false,
         ANNIVERSARY: false,

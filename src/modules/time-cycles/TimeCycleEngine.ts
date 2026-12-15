@@ -5,7 +5,6 @@ import { TieredSeed, isSeedVisibleOnTimeframe, isHTFTimeframe } from "../manual-
 export type XAxisTimeMode = "T_PLUS_ONLY" | "CALENDAR_DATES";
 
 export type ImportantDateCategory =
-  | "SHORT_TERM"
   | "SEASONAL"
   | "INTERMEDIATE_SEASONAL"
   | "ANNIVERSARY"
@@ -283,12 +282,6 @@ export const IMPORTANT_DATE_COLORS: Record<
     label: "Intermediate Seasonal Dates",
     desc: "Jan 5-6 (Seas), Feb 5 (7/8 Yr • 315°), May 6 (1/8 Yr • 45°), Jul 7 (Seas), Aug 8 (3/8 Yr • 135°), Nov 8 (5/8 Yr • 225°)",
   },
-  SHORT_TERM: {
-    color: "#D97706",
-    shortName: "Month Dur",
-    label: "Important Month Durations",
-    desc: "30d–360d monthly durations (1 Mo..12 Mo with fractions) + ~23d (1/16 Yr) + 7/10/14/20/21 sub-checkpoints",
-  },
   LONG_DURATION: {
     color: "#7C3AED",
     shortName: "Circle Deg",
@@ -470,12 +463,11 @@ export function getInstrumentAnniversaryBases(symbol?: string): InstrumentAnnive
 
 // Display priority when multiple categories land on the same bar or collide on axis pills
 export const CATEGORY_PRIORITY: Record<ImportantDateCategory, number> = {
-  CUSTOM_PINNED: 6,
-  ANNIVERSARY: 5,
-  SEASONAL: 4,
-  LONG_DURATION: 3,
-  INTERMEDIATE_SEASONAL: 2,
-  SHORT_TERM: 1,
+  CUSTOM_PINNED: 5,
+  ANNIVERSARY: 4,
+  SEASONAL: 3,
+  LONG_DURATION: 2,
+  INTERMEDIATE_SEASONAL: 1,
 };
 
 const MONTH_NAMES = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
@@ -970,7 +962,6 @@ export function computeImportantDateMarkers(params: {
   if (!candles || candles.length === 0) return [];
 
   const anyEnabled =
-    toggles.SHORT_TERM ||
     toggles.SEASONAL ||
     toggles.INTERMEDIATE_SEASONAL ||
     toggles.ANNIVERSARY ||
@@ -1211,20 +1202,6 @@ export function computeImportantDateMarkers(params: {
   const activeSeeds = hasManualSeeds
     ? manualSeeds
     : [{ ms: parsedCandles[0].ms, prefix: "O" }];
-  const multiSeed = activeSeeds.length > 1;
-
-  // 2. IMPORTANT MONTH DURATIONS (Amber #D97706): 30d..360d monthly steps + 23d (1/16 Yr) + 7/10/14/20/21 sub-checkpoints
-  if (toggles.SHORT_TERM) {
-    for (const seed of activeSeeds) {
-      for (const spec of MONTH_DURATION_SPECS) {
-        const match = findNearestCandle(seed.ms + spec.days * MS_PER_DAY, snapTolerance);
-        if (match) {
-          const fullTag = multiSeed ? `${seed.prefix}: ${spec.tag}` : spec.tag;
-          addMarker(match, "SHORT_TERM", fullTag, undefined, `${seed.ms}:${spec.days}`);
-        }
-      }
-    }
-  }
 
   // 3. CIRCLE DEGREE DATES (Violet #7C3AED): 45° (1/8) .. 360° (8/8) + 144d across repeating 360° circle revolutions
   // Supports optional user-defined anchor date (circleDegreeAnchorDate); otherwise anchors to active Manual Seeds / Origin Base.
@@ -1510,7 +1487,6 @@ export function computeTimeCycleTableSummary(
     "SEASONAL",
     "INTERMEDIATE_SEASONAL",
     "LONG_DURATION",
-    "SHORT_TERM",
     "ANNIVERSARY",
     "CUSTOM_PINNED",
   ];
