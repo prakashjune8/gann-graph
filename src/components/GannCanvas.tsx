@@ -1276,11 +1276,6 @@ export const GannCanvas: React.FC = () => {
             alpha = 0.54 * lodAlphaScale;
             lineWidth = 1.5;
             dash = [8, 4];
-          } else if (marker.category === "INTERMEDIATE_SEASONAL") {
-            tierKey = "INTERMEDIATE";
-            alpha = 0.38 * lodAlphaScale;
-            lineWidth = 1.0;
-            dash = [3, 4];
           } else if (
             marker.category === "ANNIVERSARY" ||
             marker.category === "LONG_DURATION" ||

@@ -70,7 +70,6 @@ export function sanitizeImportantDateToggles(raw: unknown): Record<ImportantDate
   const src = raw && typeof raw === "object" && !Array.isArray(raw) ? (raw as Record<string, unknown>) : {};
   return {
     SEASONAL: src.SEASONAL === true,
-    INTERMEDIATE_SEASONAL: src.INTERMEDIATE_SEASONAL === true,
     ANNIVERSARY: src.ANNIVERSARY === true,
     LONG_DURATION: src.LONG_DURATION === true,
     CUSTOM_PINNED: src.CUSTOM_PINNED === true,
@@ -493,7 +492,6 @@ export function loadScriptWorkspace(symbol: string): ScriptWorkspaceSnapshot | n
       transparentOverlay: { ...DEFAULT_TRANSPARENT_OVERLAY_CONFIG, enabled: false },
       importantDateToggles: {
         SEASONAL: false,
-        INTERMEDIATE_SEASONAL: false,
         ANNIVERSARY: false,
         LONG_DURATION: false,
         CUSTOM_PINNED: false,

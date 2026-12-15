@@ -247,7 +247,6 @@ const TimeCycleMasterTableSection: React.FC<{
       tieredSeeds,
       toggles: {
         SEASONAL: true,
-        INTERMEDIATE_SEASONAL: true,
         ANNIVERSARY: true,
         LONG_DURATION: true,
         CUSTOM_PINNED: true,
@@ -333,7 +332,7 @@ const TimeCycleMasterTableSection: React.FC<{
         </span>
       </div>
       {(
-        ["SEASONAL", "INTERMEDIATE_SEASONAL", "LONG_DURATION", "ANNIVERSARY", "CUSTOM_PINNED"] as ImportantDateCategory[]
+        ["SEASONAL", "LONG_DURATION", "ANNIVERSARY", "CUSTOM_PINNED"] as ImportantDateCategory[]
       ).map((cat) => {
         const info = IMPORTANT_DATE_COLORS[cat];
         const isOn = importantDateToggles[cat];

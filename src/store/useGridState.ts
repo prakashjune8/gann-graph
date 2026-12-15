@@ -904,7 +904,6 @@ export const useGridState = create<GridState>((set, get) => ({
   xAxisTimeMode: "CALENDAR_DATES",
   importantDateToggles: {
     SEASONAL: false,
-    INTERMEDIATE_SEASONAL: false,
     ANNIVERSARY: false,
     LONG_DURATION: false,
     CUSTOM_PINNED: false,
@@ -1829,7 +1828,6 @@ export const useGridState = create<GridState>((set, get) => ({
       master360Circle: { ...DEFAULT_MASTER_360_CIRCLE_CONFIG, enabled: false },
       importantDateToggles: {
         SEASONAL: false,
-        INTERMEDIATE_SEASONAL: false,
         ANNIVERSARY: false,
         LONG_DURATION: false,
         CUSTOM_PINNED: false,

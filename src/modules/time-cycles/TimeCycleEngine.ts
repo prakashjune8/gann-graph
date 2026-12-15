@@ -6,7 +6,6 @@ export type XAxisTimeMode = "T_PLUS_ONLY" | "CALENDAR_DATES";
 
 export type ImportantDateCategory =
   | "SEASONAL"
-  | "INTERMEDIATE_SEASONAL"
   | "ANNIVERSARY"
   | "LONG_DURATION"
   | "CUSTOM_PINNED";
@@ -276,12 +275,6 @@ export const IMPORTANT_DATE_COLORS: Record<
     label: "Solar Cardinal Dates",
     desc: "Astronomical IST Equinoxes & Solstices (Meeus): 0° Spring Eq (Mar 20–21), 90° Summer Sol (Jun 21), 180° Fall Eq (Sep 22–23), 270° Winter Sol (Dec 21–22)",
   },
-  INTERMEDIATE_SEASONAL: {
-    color: "#0E7490",
-    shortName: "Seasonal",
-    label: "Intermediate Seasonal Dates",
-    desc: "Jan 5-6 (Seas), Feb 5 (7/8 Yr • 315°), May 6 (1/8 Yr • 45°), Jul 7 (Seas), Aug 8 (3/8 Yr • 135°), Nov 8 (5/8 Yr • 225°)",
-  },
   LONG_DURATION: {
     color: "#7C3AED",
     shortName: "Circle Deg",
@@ -463,11 +456,10 @@ export function getInstrumentAnniversaryBases(symbol?: string): InstrumentAnnive
 
 // Display priority when multiple categories land on the same bar or collide on axis pills
 export const CATEGORY_PRIORITY: Record<ImportantDateCategory, number> = {
-  CUSTOM_PINNED: 5,
-  ANNIVERSARY: 4,
-  SEASONAL: 3,
-  LONG_DURATION: 2,
-  INTERMEDIATE_SEASONAL: 1,
+  CUSTOM_PINNED: 4,
+  ANNIVERSARY: 3,
+  SEASONAL: 2,
+  LONG_DURATION: 1,
 };
 
 const MONTH_NAMES = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
@@ -963,7 +955,6 @@ export function computeImportantDateMarkers(params: {
 
   const anyEnabled =
     toggles.SEASONAL ||
-    toggles.INTERMEDIATE_SEASONAL ||
     toggles.ANNIVERSARY ||
     toggles.LONG_DURATION ||
     toggles.CUSTOM_PINNED;
@@ -1137,22 +1128,6 @@ export function computeImportantDateMarkers(params: {
         const resolved = resolveCalendarOrFutureCol(ev.dayMs);
         if (resolved) {
           addMarker(resolved, "SEASONAL", ev.tag, ev.pillTag);
-        }
-      }
-    }
-  }
-
-  // 1b. INTERMEDIATE SEASONAL DATES (Cyan-Slate #0E7490): Jan 5-6, Feb 5 (7/8 • 315°), May 6 (1/8 • 45°), Jul 7, Aug 8, Nov 8
-  if (toggles.INTERMEDIATE_SEASONAL) {
-    const startYear = new Date(minMs).getUTCFullYear();
-    const endYear = new Date(maxMs).getUTCFullYear();
-    for (let yr = startYear; yr <= endYear; yr++) {
-      for (const s of SEASONAL_MONTH_DAYS) {
-        if (s.kind === "CARDINAL") continue;
-        const targetMs = Date.UTC(yr, s.month - 1, s.day);
-        const match = findNearestCandle(targetMs, snapTolerance);
-        if (match) {
-          addMarker(match, "INTERMEDIATE_SEASONAL", s.tag);
         }
       }
     }
@@ -1485,7 +1460,6 @@ export function computeTimeCycleTableSummary(
 ): Record<ImportantDateCategory, TimeCycleCategorySummary> {
   const categories: ImportantDateCategory[] = [
     "SEASONAL",
-    "INTERMEDIATE_SEASONAL",
     "LONG_DURATION",
     "ANNIVERSARY",
     "CUSTOM_PINNED",
