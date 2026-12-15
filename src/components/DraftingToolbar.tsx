@@ -2815,8 +2815,8 @@ export const DraftingToolbar: React.FC<DraftingToolbarProps> = ({
         <div style={{ position: "relative" }}>
           <button
             onClick={() => {
-              setIsSeedModalOpen(false);
-              setOpenMenu((prev) => (prev === "TIME_CYCLES" ? "NONE" : "TIME_CYCLES"));
+              setIsMoreMenuOpen(false);
+              MenuBarController.toggleFrontline("TIME_CYCLES");
             }}
             onContextMenu={onRenameContext("frontline.TIME_CYCLES", "Cycles", "Frontline Time Cycles Menu")}
             style={MenuBarUISupport.getFrontlinePillStyle({
@@ -2838,21 +2838,11 @@ export const DraftingToolbar: React.FC<DraftingToolbarProps> = ({
           {openMenu === "TIME_CYCLES" && (
             <div
               style={{
-                position: "absolute",
-                top: "100%",
-                left: 0,
-                marginTop: "6px",
-                width: "312px",
-                maxHeight: "calc(100vh - 110px)",
-                overflowY: "auto",
-                backgroundColor: "#FAF9F5",
-                border: "1.5px solid #2E7D32",
-                borderRadius: "6px",
+                ...MenuBarUISupport.getPopoverStyle({
+                  width: "312px",
+                  borderColor: "#2E7D32",
+                }),
                 padding: "9px",
-                boxShadow: "0 8px 24px rgba(30, 42, 36, 0.22)",
-                zIndex: 1000,
-                display: "flex",
-                flexDirection: "column",
                 gap: "7px",
                 fontFamily: "'Courier New', Courier, monospace",
               }}
@@ -2872,18 +2862,37 @@ export const DraftingToolbar: React.FC<DraftingToolbarProps> = ({
               >
                 {getLabel("cycles.sec.XAXIS_MODE", "X-AXIS TIME DISPLAY")}
               </div>
-              <div style={{ display: "grid", gridTemplateColumns: "repeat(2, 1fr)", gap: "4px" }}>
+              <div
+                role="radiogroup"
+                aria-label="X-Axis Time Display"
+                style={{ display: "grid", gridTemplateColumns: "repeat(2, 1fr)", gap: "4px" }}
+              >
                 {(
                   [
-                    { id: "T_PLUS_ONLY", label: "T+no Only" },
-                    { id: "CALENDAR_DATES", label: "Calendar" },
-                  ] as { id: XAxisTimeMode; label: string }[]
+                    {
+                      id: "T_PLUS_ONLY",
+                      key: "cycles.xaxis.T_PLUS_ONLY",
+                      label: "T+no Only",
+                      tooltip: "Display pure K&E inch and T+bar column numbers on the X-axis (Right-click to rename)",
+                    },
+                    {
+                      id: "CALENDAR_DATES",
+                      key: "cycles.xaxis.CALENDAR_DATES",
+                      label: "Calendar",
+                      tooltip: "Display calendar dates / intraday HH:MM times plus active Time-Cycle Key Date pills (Right-click to rename)",
+                    },
+                  ] as { id: XAxisTimeMode; key: string; label: string; tooltip: string }[]
                 ).map((mode) => {
                   const isActive = xAxisTimeMode === mode.id;
                   return (
                     <button
                       key={mode.id}
+                      type="button"
+                      role="radio"
+                      aria-checked={isActive}
                       onClick={() => setXAxisTimeMode(mode.id)}
+                      onContextMenu={onRenameContext(mode.key, mode.label, `X-Axis Time Mode: ${mode.label}`)}
+                      title={mode.tooltip}
                       style={{
                         ...buttonStyle,
                         padding: "4px 3px",
@@ -2895,7 +2904,7 @@ export const DraftingToolbar: React.FC<DraftingToolbarProps> = ({
                         fontWeight: isActive ? "bold" : "normal",
                       }}
                     >
-                      {mode.label}
+                      {getLabel(mode.key, mode.label)}
                     </button>
                   );
                 })}
@@ -3601,13 +3610,11 @@ export const DraftingToolbar: React.FC<DraftingToolbarProps> = ({
       )}
 
       {/* Quick Rename Dialog (Right-Click any frontline menu or shelf component) */}
-      <div data-rename-dialog="true">
-        <QuickRenameDialog
-          target={quickRenameTarget}
-          onClose={() => setQuickRenameTarget(null)}
-          onConfirmed={(msg) => MenuBarController.showToast(msg)}
-        />
-      </div>
+      <QuickRenameDialog
+        target={quickRenameTarget}
+        onClose={() => setQuickRenameTarget(null)}
+        onConfirmed={(msg) => MenuBarController.showToast(msg)}
+      />
 
       {/* Full Rename Menus & Components Manager Modal */}
       <RenameMenuManagerModal

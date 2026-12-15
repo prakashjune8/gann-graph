@@ -313,12 +313,24 @@ export const CATEGORY_PRIORITY: Record<ImportantDateCategory, number> = {
 const MONTH_NAMES = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
 const MS_PER_DAY = 86400000;
 
+const IST_OFFSET_MS = 330 * 60_000;
+const EXPLICIT_TZ_RE = /(?:Z|[+-]\d{2}:?\d{2})$/i;
+
 /**
- * Parses YYYY-MM-DD, YYYY/MM/DD, ISO timestamps, or DD-MM-YYYY into UTC midnight ms.
+ * Parses YYYY-MM-DD, YYYY/MM/DD, ISO timestamps (with optional Z/offset projected to IST), or DD-MM-YYYY into UTC midnight ms.
  */
 export function parseISODateUTC(dateStr: string | undefined): number | null {
   if (!dateStr) return null;
   const trimmed = dateStr.trim();
+
+  // Explicit UTC/offset ISO timestamp -> project to IST (+05:30) before reading calendar date (P1-7)
+  if (EXPLICIT_TZ_RE.test(trimmed)) {
+    const parsed = Date.parse(trimmed);
+    if (Number.isFinite(parsed)) {
+      const ist = new Date(parsed + IST_OFFSET_MS);
+      return Date.UTC(ist.getUTCFullYear(), ist.getUTCMonth(), ist.getUTCDate());
+    }
+  }
 
   // YYYY-MM-DD or YYYY/MM/DD (optionally followed by time)
   const isoMatch = trimmed.match(/^(\d{4})[-/](\d{1,2})[-/](\d{1,2})/);
@@ -377,6 +389,15 @@ export function formatCompactDayMonth(dateStr: string): string {
 function parseWallClockMs(ts: string | undefined): number | null {
   if (!ts) return null;
   const trimmed = ts.trim();
+
+  // Explicit UTC/offset ISO timestamp -> project to IST (+05:30) wall-clock ms (P1-7)
+  if (EXPLICIT_TZ_RE.test(trimmed)) {
+    const parsed = Date.parse(trimmed);
+    if (Number.isFinite(parsed)) {
+      return parsed + IST_OFFSET_MS;
+    }
+  }
+
   const ymd = trimmed.match(/^(\d{4})[-/](\d{1,2})[-/](\d{1,2})(?:[ T](\d{1,2}):(\d{1,2})(?::(\d{1,2}))?)?/);
   if (ymd) {
     const y = parseInt(ymd[1], 10);
@@ -388,7 +409,98 @@ function parseWallClockMs(ts: string | undefined): number | null {
     const ms = Date.UTC(y, mo, d, hh, mi, ss);
     return Number.isFinite(ms) ? ms : null;
   }
+
+  // DD-MM-YYYY HH:MM(:SS) Indian format support (P1-7)
+  const dmy = trimmed.match(/^(\d{1,2})[-/](\d{1,2})[-/](\d{4})(?:[ T](\d{1,2}):(\d{1,2})(?::(\d{1,2}))?)?/);
+  if (dmy) {
+    const d = parseInt(dmy[1], 10);
+    const mo = parseInt(dmy[2], 10) - 1;
+    const y = parseInt(dmy[3], 10);
+    const hh = dmy[4] ? parseInt(dmy[4], 10) : 0;
+    const mi = dmy[5] ? parseInt(dmy[5], 10) : 0;
+    const ss = dmy[6] ? parseInt(dmy[6], 10) : 0;
+    const ms = Date.UTC(y, mo, d, hh, mi, ss);
+    return Number.isFinite(ms) ? ms : null;
+  }
+
   return parseISODateUTC(trimmed);
+}
+
+/**
+ * Detects whether an intraday series belongs to MCX (09:00–23:30 IST) vs NSE/BSE (09:15–15:30 IST)
+ * by inspecting recent candle wall-clock times (cached per candles array reference via WeakMap).
+ */
+const mcxSessionCache = new WeakMap<CandleData[], boolean>();
+function detectMcxIntradaySession(candles: CandleData[]): boolean {
+  const cached = mcxSessionCache.get(candles);
+  if (cached !== undefined) return cached;
+  const start = Math.max(0, candles.length - 80);
+  let isMcx = false;
+  for (let i = start; i < candles.length; i++) {
+    const wc = parseWallClockMs(candles[i]?.timestamp);
+    if (wc === null) continue;
+    const dt = new Date(wc);
+    const mins = dt.getUTCHours() * 60 + dt.getUTCMinutes();
+    if (mins >= 16 * 60 || (mins >= 9 * 60 && mins < 9 * 60 + 15)) {
+      isMcx = true;
+      break;
+    }
+  }
+  mcxSessionCache.set(candles, isMcx);
+  return isMcx;
+}
+
+/**
+ * Steps a wall-clock IST timestamp by `diffCols` intraday bars strictly within exchange trading sessions
+ * (NSE/BSE: 09:15–15:30 IST Mon–Fri; MCX: 09:00–23:30 IST Mon–Fri) in O(1) time (P0-3).
+ */
+function stepIntradaySessionMs(
+  baseWcMs: number,
+  diffCols: number,
+  tfMinutes: number,
+  isMcx: boolean
+): number {
+  const safeTf = Math.max(1, tfMinutes);
+  const sessionStartMin = isMcx ? 9 * 60 : 9 * 60 + 15; // 09:00 MCX | 09:15 NSE
+  const sessionEndMin = isMcx ? 23 * 60 + 30 : 15 * 60 + 30; // 23:30 MCX | 15:30 NSE
+  const barsPerDay = Math.max(1, Math.ceil((sessionEndMin - sessionStartMin) / safeTf));
+
+  const dt = new Date(baseWcMs);
+  let dayMs = Date.UTC(dt.getUTCFullYear(), dt.getUTCMonth(), dt.getUTCDate());
+  const curMin = dt.getUTCHours() * 60 + dt.getUTCMinutes();
+  const barIdxInDay = Math.max(
+    0,
+    Math.min(barsPerDay - 1, Math.floor((curMin - sessionStartMin) / safeTf))
+  );
+
+  const totalBars = barIdxInDay + diffCols;
+  const tradingDayOffset = Math.floor(totalBars / barsPerDay);
+  const newBarIdx = ((totalBars % barsPerDay) + barsPerDay) % barsPerDay;
+  const newMin = Math.min(sessionEndMin - 1, sessionStartMin + newBarIdx * safeTf);
+
+  // Advance dayMs by `tradingDayOffset` weekday (Mon–Fri) steps in O(1)
+  if (tradingDayOffset !== 0) {
+    const dir = tradingDayOffset > 0 ? 1 : -1;
+    let remaining = Math.abs(tradingDayOffset);
+    const fullWeeks = Math.floor(remaining / 5);
+    dayMs += dir * fullWeeks * 7 * MS_PER_DAY;
+    remaining -= fullWeeks * 5;
+    while (remaining > 0) {
+      dayMs += dir * MS_PER_DAY;
+      const dow = new Date(dayMs).getUTCDay();
+      if (dow !== 0 && dow !== 6) {
+        remaining--;
+      }
+    }
+    // If base day itself was a weekend, nudge off weekend
+    let finalDow = new Date(dayMs).getUTCDay();
+    while (finalDow === 0 || finalDow === 6) {
+      dayMs += dir * MS_PER_DAY;
+      finalDow = new Date(dayMs).getUTCDay();
+    }
+  }
+
+  return dayMs + newMin * 60_000;
 }
 
 function formatWallClockDateTime(ms: number): string {
@@ -442,7 +554,9 @@ export function resolveDateForGridCol(
 
   const baseCandle = candles[bestIdx];
   const nextCandle = bestIdx + 1 < candles.length ? candles[bestIdx + 1] : null;
-  if (nextCandle && Math.abs(nextCandle.gridCol - gridCol) < Math.abs(baseCandle.gridCol - gridCol)) {
+  // Restrict nextCandle snap to fractional rounding (< 0.5 col) so 1D weekend/holiday gap columns
+  // extrapolate cleanly by calendar days instead of mislabeling Sundays as Mondays (P0-2)
+  if (nextCandle && Math.abs(nextCandle.gridCol - gridCol) < 0.5) {
     if (isIntraday) {
       const wc = parseWallClockMs(nextCandle.timestamp);
       return wc !== null ? formatWallClockDateTime(wc) : nextCandle.timestamp.slice(0, 16);
@@ -456,7 +570,8 @@ export function resolveDateForGridCol(
     const baseWc = parseWallClockMs(baseCandle.timestamp);
     if (baseWc === null) return baseCandle.timestamp.slice(0, 16);
     if (diffCols === 0) return formatWallClockDateTime(baseWc);
-    return formatWallClockDateTime(baseWc + diffCols * tfMinutes * 60_000);
+    const isMcx = detectMcxIntradaySession(candles);
+    return formatWallClockDateTime(stepIntradaySessionMs(baseWc, diffCols, tfMinutes, isMcx));
   }
 
   const baseMs = parseISODateUTC(baseCandle.timestamp);
@@ -464,12 +579,19 @@ export function resolveDateForGridCol(
     return baseMs !== null ? formatISODateUTC(baseMs) : baseCandle.timestamp.slice(0, 10);
   }
 
-  // Exact calendar-column scaling: 1D uses 1.0 calendar day per column (natural calendar grid)
-  const daysPerCol = isMonthlyTimeframe(timePerUnit)
-    ? 30.4375
-    : isWeeklyTimeframe(timePerUnit)
-    ? 7
-    : 1.0;
+  // Exact UTC-month projection with month-end clamping so 1M never skips February on day 29–31 (P1-6)
+  if (isMonthlyTimeframe(timePerUnit)) {
+    const dt = new Date(baseMs);
+    const totalMonths = dt.getUTCFullYear() * 12 + dt.getUTCMonth() + diffCols;
+    const targetY = Math.floor(totalMonths / 12);
+    const targetMo = ((totalMonths % 12) + 12) % 12;
+    const lastDay = new Date(Date.UTC(targetY, targetMo + 1, 0)).getUTCDate();
+    const clampedDay = Math.min(dt.getUTCDate(), lastDay);
+    return formatISODateUTC(Date.UTC(targetY, targetMo, clampedDay));
+  }
+
+  // Exact calendar-column scaling: 1W = 7 days, 1D = 1.0 natural calendar day per column
+  const daysPerCol = isWeeklyTimeframe(timePerUnit) ? 7 : 1.0;
 
   return formatISODateUTC(baseMs + Math.round(diffCols * daysPerCol) * MS_PER_DAY);
 }

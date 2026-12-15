@@ -1,6 +1,7 @@
 import { ChartDisplayMode, ManualSeedPoint, CustomSeedPoint } from "../types/gann";
 import { CustomGannAngle } from "../modules/custom-angles";
 import {
+  XAxisTimeMode,
   ImportantDateCategory,
   ShortTermRangeId,
   CustomPinnedDate,
@@ -52,11 +53,19 @@ export function sanitizeChartMode(raw: unknown): ChartDisplayMode {
   return "CANDLESTICK";
 }
 
+export function sanitizeXAxisTimeMode(raw: unknown): XAxisTimeMode {
+  if (typeof raw === "string" && raw.trim().toUpperCase() === "T_PLUS_ONLY") {
+    return "T_PLUS_ONLY";
+  }
+  return "CALENDAR_DATES";
+}
+
 export interface ScriptWorkspaceSnapshot {
   symbol: string;
   savedAt: number;
   timeframe: string;
   chartMode?: ChartDisplayMode;
+  xAxisTimeMode?: XAxisTimeMode;
   lowestSeed: ManualSeedPoint | null;
   highestSeed: ManualSeedPoint | null;
   customSeeds: CustomSeedPoint[];
@@ -104,6 +113,7 @@ export function hasMeaningfulScriptWork(snap: ScriptWorkspaceSnapshot): boolean 
     return true;
   }
   if (snap.chartMode && snap.chartMode !== "CANDLESTICK") return true;
+  if (snap.xAxisTimeMode && snap.xAxisTimeMode !== "CALENDAR_DATES") return true;
   if (snap.customScaleLocked || snap.scaleLockMode !== "AUTO_FIT") return true;
   if (snap.timeframe && snap.timeframe !== "1D") return true;
   if (Object.values(snap.importantDateToggles || {}).some(Boolean)) return true;
@@ -229,6 +239,7 @@ async function hydrateWorkspacesFromDesktopDisk(): Promise<void> {
             ...(snap as ScriptWorkspaceSnapshot),
             symbol: key,
             chartMode: sanitizeChartMode((snap as ScriptWorkspaceSnapshot).chartMode),
+            xAxisTimeMode: sanitizeXAxisTimeMode((snap as ScriptWorkspaceSnapshot).xAxisTimeMode),
           };
         }
       }
@@ -351,6 +362,7 @@ export function saveScriptWorkspace(symbol: string, snap: ScriptWorkspaceSnapsho
     symbol: key,
     savedAt: Date.now(),
     chartMode: cleanChartMode,
+    xAxisTimeMode: sanitizeXAxisTimeMode(snap.xAxisTimeMode),
     pricePerUnit: clampPersistedScale(snap.pricePerUnit),
     autoFitY: !isLocked,
     customScaleLocked: isLocked,
@@ -460,6 +472,7 @@ export function loadScriptWorkspace(symbol: string): ScriptWorkspaceSnapshot | n
       scaleLockMode: "AUTO_FIT",
     }),
     chartMode: cleanChartMode,
+    xAxisTimeMode: sanitizeXAxisTimeMode(snap?.xAxisTimeMode),
     pricePerUnit: safePricePerUnit,
     autoFitY: migratedAutoFitY,
     customScaleLocked: migratedCustomScaleLocked,

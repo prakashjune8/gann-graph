@@ -388,7 +388,7 @@ class MenuBarControllerClass {
     const handleEsc = (e: KeyboardEvent) => {
       const active = useGridState.getState().activeToolbarPanel;
       if (active === "NONE") return;
-      if (document.querySelector("[data-rename-dialog] input")) return;
+      if (document.querySelector("[data-rename-dialog]")) return;
       if (e.key === "Escape") {
         e.preventDefault();
         this.closeAll();

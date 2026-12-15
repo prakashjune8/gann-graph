@@ -105,6 +105,8 @@ export const MENU_LABEL_DEFINITIONS: readonly MenuLabelDefinition[] = [
 
   // Time Cycles Components
   { key: "cycles.sec.XAXIS_MODE", group: "TIME_CYCLES", defaultLabel: "X-AXIS TIME DISPLAY", description: "X-Axis Time Display section header" },
+  { key: "cycles.xaxis.T_PLUS_ONLY", group: "TIME_CYCLES", defaultLabel: "T+no Only", description: "X-Axis T+no Only display mode" },
+  { key: "cycles.xaxis.CALENDAR_DATES", group: "TIME_CYCLES", defaultLabel: "Calendar", description: "X-Axis Calendar display mode" },
   { key: "cycles.sec.SHORT_TERM", group: "TIME_CYCLES", defaultLabel: "SHORT-TERM DAY-RANGE SHADING", description: "Short-Term Day-Range Shading header" },
   { key: "cycles.sec.CUSTOM_DATES", group: "TIME_CYCLES", defaultLabel: "CUSTOM PINNED DATES", description: "Custom Pinned Dates section header" },
 

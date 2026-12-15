@@ -6,6 +6,7 @@ import {
   saveScriptWorkspace,
   loadScriptWorkspace,
   sanitizeChartMode,
+  sanitizeXAxisTimeMode,
   saveChartModeForSymbol,
   getChartModeForSymbol,
   onWorkspacesHydrated,
@@ -38,6 +39,7 @@ import {
 } from "../modules/transparent-overlay";
 
 let userTouchedTransparentOverlay = false;
+let userTouchedXAxisTimeMode = false;
 let overlaySaveDebounceTimer: ReturnType<typeof setTimeout> | null = null;
 function scheduleTransparentOverlayWorkspaceSave(
   saveFn: (sym: string, tf: string) => void,
@@ -972,7 +974,14 @@ export const useGridState = create<GridState>((set, get) => ({
     return nextState.label;
   },
 
-  setXAxisTimeMode: (mode) => set({ xAxisTimeMode: mode }),
+  setXAxisTimeMode: (mode) => {
+    const clean = sanitizeXAxisTimeMode(mode);
+    userTouchedXAxisTimeMode = true;
+    if (get().xAxisTimeMode === clean) return;
+    set({ xAxisTimeMode: clean });
+    const s = get();
+    s.saveCurrentScriptWorkspace(s.activeSymbol, s.timePerUnit);
+  },
   toggleShortTermRange: (id) =>
     set((s) => ({
       shortTermRanges: {
@@ -1730,6 +1739,7 @@ export const useGridState = create<GridState>((set, get) => ({
       showLeftAxis: true,
       showRightAxis: true,
       isAxisTransparent: false,
+      xAxisTimeMode: "CALENDAR_DATES",
       chartMode: "CANDLESTICK",
       autoFitY: true,
       customScaleLocked: false,
@@ -1815,6 +1825,7 @@ export const useGridState = create<GridState>((set, get) => ({
       showLeftAxis: snap.showLeftAxis !== undefined ? Boolean(snap.showLeftAxis) : true,
       showRightAxis: snap.showRightAxis !== undefined ? Boolean(snap.showRightAxis) : true,
       isAxisTransparent: Boolean(snap.isAxisTransparent),
+      xAxisTimeMode: sanitizeXAxisTimeMode(snap.xAxisTimeMode),
       chartMode: sanitizeChartMode(snap.chartMode),
       pricePerUnit:
         Number.isFinite(snap.pricePerUnit) && snap.pricePerUnit > 0
@@ -1862,6 +1873,7 @@ export const useGridState = create<GridState>((set, get) => ({
       showLeftAxis: s.showLeftAxis,
       showRightAxis: s.showRightAxis,
       isAxisTransparent: s.isAxisTransparent,
+      xAxisTimeMode: s.xAxisTimeMode,
       chartMode: s.chartMode,
       pricePerUnit: s.pricePerUnit,
       autoFitY: s.autoFitY,
@@ -2366,6 +2378,10 @@ onWorkspacesHydrated(() => {
     if (snap.isAxisTransparent === true && !s.isAxisTransparent) updates.isAxisTransparent = true;
     if (snap.transparentOverlay?.enabled && !s.transparentOverlay.enabled && !userTouchedTransparentOverlay) {
       updates.transparentOverlay = sanitizeTransparentOverlayConfig(snap.transparentOverlay);
+    }
+    const diskXMode = sanitizeXAxisTimeMode(snap.xAxisTimeMode);
+    if (diskXMode !== "CALENDAR_DATES" && s.xAxisTimeMode === "CALENDAR_DATES" && !userTouchedXAxisTimeMode) {
+      updates.xAxisTimeMode = diskXMode;
     }
   }
   if (Object.keys(updates).length > 0) {

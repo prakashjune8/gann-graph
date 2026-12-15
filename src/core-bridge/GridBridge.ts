@@ -13,6 +13,7 @@
 
 import { useGridState, GridState } from "../store/useGridState";
 import { Point2D, GridCoord, SwingPoint, CandleData, ChartDisplayMode, ManualSeedPoint } from "../types/gann";
+import { XAxisTimeMode } from "../modules/time-cycles";
 
 export type OverlayRenderer = (
   ctx: CanvasRenderingContext2D,
@@ -39,6 +40,7 @@ export interface IGridBridge {
   getCandles(): readonly CandleData[];
   getSwingPoints(): readonly SwingPoint[];
   getChartMode(): ChartDisplayMode;
+  getXAxisTimeMode(): XAxisTimeMode;
 
   // Read-Only Cursor State
   getCursorScreen(): Point2D;
@@ -80,6 +82,7 @@ export interface IGridBridge {
 
   // Chart Mode & Feature Dispatchers
   setChartMode(mode: ChartDisplayMode): void;
+  setXAxisTimeMode(mode: XAxisTimeMode): void;
 
   // Manual Seed Accessors & Dispatchers
   getLowestSeed(): ManualSeedPoint | null;
@@ -173,6 +176,10 @@ class CoreGridBridge implements IGridBridge {
 
   getChartMode(): ChartDisplayMode {
     return useGridState.getState().chartMode;
+  }
+
+  getXAxisTimeMode(): XAxisTimeMode {
+    return useGridState.getState().xAxisTimeMode;
   }
 
   // Read-Only Cursor State
@@ -269,6 +276,10 @@ class CoreGridBridge implements IGridBridge {
   // Chart Mode & Feature Dispatchers
   setChartMode(mode: ChartDisplayMode): void {
     useGridState.getState().setChartMode(mode);
+  }
+
+  setXAxisTimeMode(mode: XAxisTimeMode): void {
+    useGridState.getState().setXAxisTimeMode(mode);
   }
 
   getLowestSeed(): ManualSeedPoint | null {

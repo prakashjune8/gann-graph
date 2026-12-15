@@ -455,6 +455,11 @@ class VaultJsApi:
                 entry["chartMode"] = raw_cm.strip().upper()
             else:
                 entry["chartMode"] = "CANDLESTICK"
+            raw_xmode = entry.get("xAxisTimeMode")
+            if isinstance(raw_xmode, str) and raw_xmode.strip().upper() == "T_PLUS_ONLY":
+                entry["xAxisTimeMode"] = "T_PLUS_ONLY"
+            else:
+                entry["xAxisTimeMode"] = "CALENDAR_DATES"
             clean_map[sym_key] = entry
         return clean_map
 
