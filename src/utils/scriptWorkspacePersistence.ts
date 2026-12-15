@@ -364,9 +364,16 @@ export function saveScriptWorkspace(symbol: string, snap: ScriptWorkspaceSnapsho
   const cleanLines = sanitizeLineDrawingsList(snap.lineDrawings);
   const cleanScaleMode = sanitizeMeasurementScaleMode(snap.measurementScaleMode);
   const cleanChartMode = sanitizeChartMode(snap.chartMode);
-  SeedDiskBridge.saveSeedsForSymbol(key, cleanTiered);
-  LineDiskBridge.saveLinesForSymbol(key, cleanLines);
-  LineDiskBridge.saveMeasurementScaleForSymbol(key, cleanScaleMode);
+  // Guard unhydrated disk bridges so cold-start workspace toggles never wipe saved disk seeds/lines (P0-3)
+  if (SeedDiskBridge.hasHydrated() || cleanTiered.length > 0) {
+    SeedDiskBridge.saveSeedsForSymbol(key, cleanTiered);
+  }
+  if (LineDiskBridge.hasHydrated() || cleanLines.length > 0) {
+    LineDiskBridge.saveLinesForSymbol(key, cleanLines);
+  }
+  if (LineDiskBridge.hasHydrated() || cleanScaleMode !== "PRICE_TIME") {
+    LineDiskBridge.saveMeasurementScaleForSymbol(key, cleanScaleMode);
+  }
   saveChartModeForSymbol(key, cleanChartMode);
   const isLocked =
     Boolean(snap.customScaleLocked) || snap.scaleLockMode === "CUSTOM" || snap.autoFitY === false;

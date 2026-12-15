@@ -600,7 +600,13 @@ class DataDisplayCoordinatorEngine {
     })();
 
     if (!canServeFromLaneCache) {
-      void this.displayVaultSeries({ symbol: this.state.activeSymbol, timeframe: newTimeframe });
+      const sym = this.state.activeSymbol;
+      useGridState.getState().setTimePerUnit(newTimeframe);
+      void this.displayVaultSeries({ symbol: sym, timeframe: newTimeframe }).then((res) => {
+        if (res.success && this.state.activeSymbol === sym && this.state.activeTimeframe === newTimeframe) {
+          useGridState.getState().saveCurrentScriptWorkspace(sym, newTimeframe);
+        }
+      });
       return {
         success: true,
         symbol: this.state.activeSymbol,
@@ -685,7 +691,7 @@ class DataDisplayCoordinatorEngine {
       }
     }
 
-    return this.dispatchToChart(
+    const dispatched = this.dispatchToChart(
       this.state.activeSymbol,
       newTimeframe,
       displayCandles,
@@ -693,6 +699,10 @@ class DataDisplayCoordinatorEngine {
       this.state.metadata?.source || "vault",
       true
     );
+    if (dispatched.success) {
+      useGridState.getState().saveCurrentScriptWorkspace(this.state.activeSymbol, newTimeframe);
+    }
+    return dispatched;
   }
 
   /**

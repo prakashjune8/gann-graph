@@ -1,5 +1,6 @@
 import { CandleData, ManualSeedPoint } from "../../types/gann";
 import { getTimeframeMinutes } from "../../utils/indianInstrumentFilter";
+import { TieredSeed, isSeedVisibleOnTimeframe, isHTFTimeframe } from "../manual-seeds";
 
 export type XAxisTimeMode = "T_PLUS_ONLY" | "CALENDAR_DATES";
 
@@ -87,6 +88,7 @@ export interface ImportantDateEntry {
   color: string;
   tag: string;
   pillTag?: string;
+  sourceKey?: string;
 }
 
 export interface ImportantDateMarker {
@@ -98,6 +100,7 @@ export interface ImportantDateMarker {
   color: string;
   tag: string;       // Full badge tag, e.g. "Cardinal 0° Spring Eq"
   pillTag?: string;  // Compact X-axis pill tag, e.g. "0° Eq", "90° Sol", "180° Eq", "270° Sol"
+  confluenceCount?: number; // True distinct-source confluence count (same-seed alias pairs count once)
   entries: ImportantDateEntry[]; // All matching categories on this bar (confluence-safe)
 }
 
@@ -127,7 +130,7 @@ export const IMPORTANT_DATE_COLORS: Record<
     color: "#7C3AED",
     shortName: "Circle Deg",
     label: "Circle Degree Dates (° & 1/8)",
-    desc: "45° (1/8), 90° (2/8), 120° (1/3), 135° (3/8), 180° (4/8), 225° (5/8), 240° (2/3), 270° (6/8), 315° (7/8), 360° (8/8) + multi-year",
+    desc: "45° (1/8), 90° (2/8), 120° (1/3), 135° (3/8), 144d (Sq12), 180° (4/8), 225° (5/8), 240° (2/3), 270° (6/8), 315° (7/8), 360° (8/8) + 540d (1.5Y), 720d (2Y), 1080d (3Y), 1800d (5Y), 2520d (7×360°), 3600d (10×360°)",
   },
   ANNIVERSARY: {
     color: "#2563EB",
@@ -166,27 +169,27 @@ export const MONTH_DURATION_SPECS: { days: number; tag: string }[] = [
 ];
 
 export const LONG_DURATION_DAY_COUNTS = [45, 90, 120, 135, 144, 180, 225, 240, 270, 315, 360];
-export const CIRCLE_DEGREE_SPECS: { days: number; tag: string }[] = [
-  { days: 45, tag: "45° (1/8)" },
-  { days: 90, tag: "90° (2/8)" },
-  { days: 120, tag: "120° (1/3)" },
-  { days: 135, tag: "135° (3/8)" },
-  { days: 144, tag: "144d (Sq12)" },
-  { days: 180, tag: "180° (4/8)" },
-  { days: 225, tag: "225° (5/8)" },
-  { days: 240, tag: "240° (2/3)" },
-  { days: 270, tag: "270° (6/8)" },
-  { days: 315, tag: "315° (7/8)" },
-  { days: 360, tag: "360° (8/8)" },
+export const CIRCLE_DEGREE_SPECS: { days: number; tag: string; pillTag: string }[] = [
+  { days: 45, tag: "45° (1/8)", pillTag: "45°" },
+  { days: 90, tag: "90° (2/8)", pillTag: "90°" },
+  { days: 120, tag: "120° (1/3)", pillTag: "120°" },
+  { days: 135, tag: "135° (3/8)", pillTag: "135°" },
+  { days: 144, tag: "144d (Sq12)", pillTag: "144d" },
+  { days: 180, tag: "180° (4/8)", pillTag: "180°" },
+  { days: 225, tag: "225° (5/8)", pillTag: "225°" },
+  { days: 240, tag: "240° (2/3)", pillTag: "240°" },
+  { days: 270, tag: "270° (6/8)", pillTag: "270°" },
+  { days: 315, tag: "315° (7/8)", pillTag: "315°" },
+  { days: 360, tag: "360° (8/8)", pillTag: "360°" },
 ];
 
-export const MULTI_YEAR_LONG_CYCLES: { days: number; tag: string }[] = [
-  { days: 540, tag: "540d (1.5Y)" },
-  { days: 720, tag: "720d (2Y)" },
-  { days: 1080, tag: "1080d (3Y)" },
-  { days: 1800, tag: "1800d (5Y)" },
-  { days: 2555, tag: "7Y Cyc" },
-  { days: 3650, tag: "10Y Cyc" },
+export const MULTI_YEAR_LONG_CYCLES: { days: number; tag: string; pillTag: string }[] = [
+  { days: 540, tag: "540d (1.5Y)", pillTag: "1.5Y" },
+  { days: 720, tag: "720d (2Y)", pillTag: "2Y" },
+  { days: 1080, tag: "1080d (3Y)", pillTag: "3Y" },
+  { days: 1800, tag: "1800d (5Y)", pillTag: "5Y" },
+  { days: 2520, tag: "2520d (7×360°)", pillTag: "7×360°" },
+  { days: 3600, tag: "3600d (10×360°)", pillTag: "10×360°" },
 ];
 
 export interface NaturalSeasonalPeriod {
@@ -773,12 +776,13 @@ export function computeImportantDateMarkers(params: {
   candles: CandleData[];
   lowestSeed: ManualSeedPoint | null;
   highestSeed: ManualSeedPoint | null;
+  tieredSeeds?: TieredSeed[];
   toggles: Record<ImportantDateCategory, boolean>;
   customPinnedDates: CustomPinnedDate[];
   timePerUnit?: string;
   activeSymbol?: string;
 }): ImportantDateMarker[] {
-  const { candles, lowestSeed, highestSeed, toggles, customPinnedDates, timePerUnit, activeSymbol } = params;
+  const { candles, lowestSeed, highestSeed, tieredSeeds, toggles, customPinnedDates, timePerUnit, activeSymbol } = params;
   if (!candles || candles.length === 0) return [];
 
   const anyEnabled =
@@ -877,21 +881,30 @@ export function computeImportantDateMarkers(params: {
       }
       return null;
     }
-    // Intraday future projection beyond latest candle using NSE/MCX weekday session density (P0-1)
+    // Intraday future projection beyond latest candle using NSE/MCX weekday session density (P0-1, P1-2)
+    // Post-Friday weekend dates (wdForward === 0) project forward to Monday open (effectiveWd = 1)
     const wdForward = countWeekdaysForward(maxMs, targetDayMs);
-    if (wdForward <= 0) return null;
-    const col = Math.max(0, lastCandleCol + wdForward * intradayBarsPerDay);
+    const effectiveWd = wdForward > 0 ? wdForward : 1;
+    const col = Math.max(0, lastCandleCol + effectiveWd * intradayBarsPerDay);
     return { col, date: targetDateStr };
   };
 
   // Confluence-safe marker map: preserves ALL matching categories on a bar while picking
-  // primary display color/tag by CATEGORY_PRIORITY (CUSTOM_PINNED > ANNIVERSARY > LONG_DURATION > SEASONAL > SHORT_TERM)
+  // primary display color/tag by CATEGORY_PRIORITY (CUSTOM_PINNED > ANNIVERSARY > SEASONAL > LONG_DURATION > INTERMEDIATE_SEASONAL > SHORT_TERM)
   const markerMap = new Map<number, ImportantDateMarker>();
+  const computeTrueConfluenceCount = (entries: ImportantDateEntry[]): number => {
+    const distinctSources = new Set<string>();
+    for (const e of entries) {
+      distinctSources.add(e.sourceKey || `${e.category}:${e.tag}`);
+    }
+    return distinctSources.size;
+  };
   const addMarker = (
     c: { col: number; date: string },
     category: ImportantDateCategory,
     tag: string,
-    pillTag?: string
+    pillTag?: string,
+    sourceKey?: string
   ) => {
     const info = IMPORTANT_DATE_COLORS[category];
     const entry: ImportantDateEntry = {
@@ -900,6 +913,7 @@ export function computeImportantDateMarkers(params: {
       color: info.color,
       tag,
       pillTag,
+      sourceKey,
     };
 
     const existing = markerMap.get(c.col);
@@ -913,6 +927,7 @@ export function computeImportantDateMarkers(params: {
         color: info.color,
         tag,
         pillTag,
+        confluenceCount: 1,
         entries: [entry],
       });
       return;
@@ -921,6 +936,9 @@ export function computeImportantDateMarkers(params: {
     // Avoid duplicate identical category+tag on same bar
     if (!existing.entries.some((e) => e.category === category && e.tag === tag)) {
       existing.entries.push(entry);
+      // Keep entries sorted by CATEGORY_PRIORITY descending so primary category always leads (P1-4)
+      existing.entries.sort((a, b) => CATEGORY_PRIORITY[b.category] - CATEGORY_PRIORITY[a.category]);
+      existing.confluenceCount = computeTrueConfluenceCount(existing.entries);
     }
 
     // Upgrade primary display color/tag if new category has strictly higher priority
@@ -965,20 +983,51 @@ export function computeImportantDateMarkers(params: {
     }
   }
 
-  // Collect active manual seeds (read-only; falls back to origin bar only when no manual seed is set)
+  // Collect active lane-aware 3-Tier Manual Seeds first, falling back to legacy lowestSeed/highestSeed,
+  // then origin bar only when no manual seed is active (P0-2)
+  const activeTf = timePerUnit || "1D";
   const manualSeeds: { ms: number; prefix: string }[] = [];
-  if (lowestSeed?.date) {
-    const ms = parseISODateUTC(lowestSeed.date);
-    if (ms !== null) manualSeeds.push({ ms, prefix: "L" });
+  const seenSeedKeys = new Set<string>();
+  const pushUniqueSeed = (ms: number, prefix: string) => {
+    const key = `${ms}|${prefix}`;
+    if (seenSeedKeys.has(key)) return;
+    seenSeedKeys.add(key);
+    manualSeeds.push({ ms, prefix });
+  };
+
+  if (tieredSeeds && tieredSeeds.length > 0) {
+    const visibleActive = tieredSeeds.filter(
+      (sd) => sd.active && sd.date && isSeedVisibleOnTimeframe(sd, activeTf)
+    );
+    if (visibleActive.length > 0) {
+      const targetLane = isHTFTimeframe(activeTf) ? "HTF" : "INTRADAY";
+      const laneMatched = visibleActive.filter((sd) => sd.lane === targetLane);
+      const pool = laneMatched.length > 0 ? laneMatched : visibleActive;
+      for (const sd of pool) {
+        const ms = parseISODateUTC(sd.date);
+        if (ms !== null) {
+          pushUniqueSeed(ms, sd.polarity === "HIGH" ? "H" : "L");
+        }
+      }
+    }
   }
-  if (highestSeed?.date) {
-    const ms = parseISODateUTC(highestSeed.date);
-    if (ms !== null) manualSeeds.push({ ms, prefix: "H" });
+
+  if (manualSeeds.length === 0) {
+    if (lowestSeed?.date) {
+      const ms = parseISODateUTC(lowestSeed.date);
+      if (ms !== null) pushUniqueSeed(ms, "L");
+    }
+    if (highestSeed?.date) {
+      const ms = parseISODateUTC(highestSeed.date);
+      if (ms !== null) pushUniqueSeed(ms, "H");
+    }
   }
+
   const hasManualSeeds = manualSeeds.length > 0;
   const activeSeeds = hasManualSeeds
     ? manualSeeds
     : [{ ms: parsedCandles[0].ms, prefix: "O" }];
+  const multiSeed = activeSeeds.length > 1;
 
   // 2. IMPORTANT MONTH DURATIONS (Amber #D97706): 30d..360d monthly steps + 23d (1/16 Yr) + 7/10/14/20/21 sub-checkpoints
   if (toggles.SHORT_TERM) {
@@ -986,25 +1035,36 @@ export function computeImportantDateMarkers(params: {
       for (const spec of MONTH_DURATION_SPECS) {
         const match = findNearestCandle(seed.ms + spec.days * MS_PER_DAY, snapTolerance);
         if (match) {
-          addMarker(match, "SHORT_TERM", spec.tag);
+          const fullTag = multiSeed ? `${seed.prefix}: ${spec.tag}` : spec.tag;
+          addMarker(match, "SHORT_TERM", fullTag, undefined, `${seed.ms}:${spec.days}`);
         }
       }
     }
   }
 
-  // 3. CIRCLE DEGREE DATES (Violet #7C3AED): 45° (1/8) .. 360° (8/8) + 144d + multi-year structural marks
+  // 3. CIRCLE DEGREE DATES (Violet #7C3AED): 45° (1/8) .. 360° (8/8) + 144d + pure 360° multi-year cycles
+  // Uses resolveCalendarOrFutureCol so upcoming future Circle Degree dates project cleanly beyond latest bar (P0-1, P1-1, P1-3, P2-1, P2-2)
   if (toggles.LONG_DURATION) {
+    const intradayMaxFutureMs = maxMs + 365 * MS_PER_DAY;
     for (const seed of activeSeeds) {
       for (const spec of CIRCLE_DEGREE_SPECS) {
-        const match = findNearestCandle(seed.ms + spec.days * MS_PER_DAY, snapTolerance);
-        if (match) {
-          addMarker(match, "LONG_DURATION", spec.tag);
+        const targetMs = seed.ms + spec.days * MS_PER_DAY;
+        if (isIntraday && targetMs > intradayMaxFutureMs) continue;
+        const resolved = resolveCalendarOrFutureCol(targetMs);
+        if (resolved) {
+          const fullTag = multiSeed ? `${seed.prefix}: ${spec.tag}` : spec.tag;
+          const compactPill = multiSeed ? `${seed.prefix}${spec.pillTag}` : spec.pillTag;
+          addMarker(resolved, "LONG_DURATION", fullTag, compactPill, `${seed.ms}:${spec.days}`);
         }
       }
       for (const cyc of MULTI_YEAR_LONG_CYCLES) {
-        const match = findNearestCandle(seed.ms + cyc.days * MS_PER_DAY, snapTolerance);
-        if (match) {
-          addMarker(match, "LONG_DURATION", cyc.tag);
+        const targetMs = seed.ms + cyc.days * MS_PER_DAY;
+        if (isIntraday && targetMs > intradayMaxFutureMs) continue;
+        const resolved = resolveCalendarOrFutureCol(targetMs);
+        if (resolved) {
+          const fullTag = multiSeed ? `${seed.prefix}: ${cyc.tag}` : cyc.tag;
+          const compactPill = multiSeed ? `${seed.prefix}${cyc.pillTag}` : cyc.pillTag;
+          addMarker(resolved, "LONG_DURATION", fullTag, compactPill, `${seed.ms}:${cyc.days}`);
         }
       }
     }

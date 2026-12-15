@@ -199,12 +199,13 @@ export const GannCanvas: React.FC = () => {
         candles,
         lowestSeed,
         highestSeed,
+        tieredSeeds,
         toggles: importantDateToggles,
         customPinnedDates,
         timePerUnit,
         activeSymbol,
       }),
-    [candles, lowestSeed, highestSeed, importantDateToggles, customPinnedDates, timePerUnit, activeSymbol]
+    [candles, lowestSeed, highestSeed, tieredSeeds, importantDateToggles, customPinnedDates, timePerUnit, activeSymbol]
   );
 
   // O(1) lookup by gridCol (and date fallback for intraday bars on Solar Cardinal Dates — P2-3)
@@ -1059,17 +1060,26 @@ export const GannCanvas: React.FC = () => {
         const lodAlphaScale = avgGapPx < 12 ? 0.45 : avgGapPx < 24 ? 0.65 : 1.0;
         const decimateDense = avgGapPx < 12;
 
-        // Batch vertical lines by (color, tier) into ≤ 8 strokes/frame (P1-7, P1-9)
+        // Sort once by CATEGORY_PRIORITY desc, then true confluence count desc, then mx asc (P1-4, P2-3)
+        const prioritized = [...visibleMarkers].sort(
+          (a, b) =>
+            CATEGORY_PRIORITY[b.marker.category] - CATEGORY_PRIORITY[a.marker.category] ||
+            (b.marker.confluenceCount ?? b.marker.entries.length) -
+              (a.marker.confluenceCount ?? a.marker.entries.length) ||
+            a.mx - b.mx
+        );
+
+        // Batch vertical lines by (color, tier) into ≤ 8 strokes/frame; priority-ordered LOD decimation (P1-7, P1-9, P2-3)
         const buckets = new Map<
           string,
           { color: string; alpha: number; width: number; dash: number[]; xs: number[] }
         >();
-        let lastDenseX = -Infinity;
-        for (const { mx, marker } of visibleMarkers) {
+        const placedGuideXs: number[] = [];
+        for (const { mx, marker } of prioritized) {
           if (decimateDense) {
             const isAnnualSpring = marker.category === "SEASONAL" && marker.pillTag === "0° Eq";
-            if (!isAnnualSpring && mx - lastDenseX < 10) continue;
-            lastDenseX = mx;
+            if (!isAnnualSpring && placedGuideXs.some((px) => Math.abs(px - mx) < 10)) continue;
+            placedGuideXs.push(mx);
           }
 
           let tierKey = "MINOR";
@@ -1121,12 +1131,7 @@ export const GannCanvas: React.FC = () => {
           ctx.stroke();
         }
 
-        // Priority-ordered exact-interval collision-safe top badges positioned below DraftingToolbar & HUD (P0-2)
-        const prioritized = [...visibleMarkers].sort(
-          (a, b) =>
-            CATEGORY_PRIORITY[b.marker.category] - CATEGORY_PRIORITY[a.marker.category] ||
-            a.mx - b.mx
-        );
+        // Priority-ordered exact-interval collision-safe top badges positioned below DraftingToolbar & HUD (P0-2, P1-4)
         const placedIntervals: { left: number; right: number }[] = [];
         ctx.setLineDash([]);
         ctx.font = "bold 8.5px 'Courier New', Courier, monospace";
@@ -1135,10 +1140,11 @@ export const GannCanvas: React.FC = () => {
 
         const badgeY = topRulerClip + 44;
         for (const { mx, marker } of prioritized) {
-          const isConfluence = marker.entries.length >= 2;
+          const trueConf = marker.confluenceCount ?? marker.entries.length;
+          const isConfluence = trueConf >= 2;
           const displayTag = marker.pillTag || marker.tag;
           const labelStr = isConfluence
-            ? `⚡${marker.entries.length}× ${displayTag}`
+            ? `⚡${trueConf}× ${displayTag}`
             : displayTag;
           const tw = ctx.measureText(labelStr).width + 8;
           const bx = Math.max(q1ClipLeft + 2, Math.min(mainRight - tw - 2, mx - tw / 2));
@@ -1723,6 +1729,8 @@ export const GannCanvas: React.FC = () => {
       visibleCandidates.sort(
         (a, b) =>
           CATEGORY_PRIORITY[b.marker.category] - CATEGORY_PRIORITY[a.marker.category] ||
+          (b.marker.confluenceCount ?? b.marker.entries.length) -
+            (a.marker.confluenceCount ?? a.marker.entries.length) ||
           a.sx - b.sx
       );
       for (const cand of visibleCandidates) {
@@ -2595,7 +2603,10 @@ export const GannCanvas: React.FC = () => {
       ? activeDateMarker.entries.map((e) => `${e.categoryName}: ${e.tag}`)
       : [];
     const allCycleTags = [...markerTags, ...activeBandTags];
-    const confluencePrefix = allCycleTags.length >= 2 ? "⚡CONFLUENCE " : "";
+    const trueMarkerConf = activeDateMarker
+      ? (activeDateMarker.confluenceCount ?? activeDateMarker.entries.length)
+      : 0;
+    const confluencePrefix = trueMarkerConf + activeBandTags.length >= 2 ? "⚡CONFLUENCE " : "";
     const cycleSuffix =
       allCycleTags.length > 0 ? ` | ${confluencePrefix}${allCycleTags.join(" · ")}` : "";
 
@@ -2665,12 +2676,18 @@ export const GannCanvas: React.FC = () => {
       newDirtyRects.push({ x: mainRight - 1, y: cy - 11, w: rightRulerWidth + 2, h: 22 });
     }
 
-    // Top Time Indicator (Always shows T+no, exact Calendar Date when loaded, and active cycle tag if present)
+    // Top Time Indicator (Always shows T+no, exact Calendar Date when loaded, and active cycle tag + ⚡N× confluence if present — P2-6)
     const baseAxisTimeTag = hasCalendarDate
       ? `T+${cursorGrid.col} · ${cursorDateStr}`
       : `T+${cursorGrid.col}`;
-    const axisTimeTag = activeDateMarker
-      ? `${baseAxisTimeTag} · ${activeDateMarker.tag}`
+    const axisConfTag =
+      activeDateMarker && trueMarkerConf >= 2
+        ? `⚡${trueMarkerConf}× ${activeDateMarker.pillTag || activeDateMarker.tag}`
+        : activeDateMarker
+        ? activeDateMarker.tag
+        : "";
+    const axisTimeTag = axisConfTag
+      ? `${baseAxisTimeTag} · ${axisConfTag}`
       : baseAxisTimeTag;
     const axisTimeBg = activeDateMarker ? activeDateMarker.color : "#1B5E20";
 

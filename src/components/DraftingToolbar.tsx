@@ -44,7 +44,7 @@ import {
   formatTrendlineSpan,
 } from "../modules/line-tools";
 import { resolveAngleDisplayCol } from "../modules/custom-angles";
-import { SeedPopover } from "../modules/manual-seeds";
+import { SeedPopover, isSeedVisibleOnTimeframe } from "../modules/manual-seeds";
 
 const LineDrawingsPopoverList: React.FC<{
   selectedLineId: string | null;
@@ -209,10 +209,19 @@ const TimeCycleMasterTableSection: React.FC<{
   const candles = useGridState((s) => s.candles);
   const lowestSeed = useGridState((s) => s.lowestSeed);
   const highestSeed = useGridState((s) => s.highestSeed);
+  const tieredSeeds = useGridState((s) => s.tieredSeeds);
   const customPinnedDates = useGridState((s) => s.customPinnedDates);
   const timePerUnit = useGridState((s) => s.timePerUnit);
   const importantDateToggles = useGridState((s) => s.importantDateToggles);
   const toggleImportantDateCategory = useGridState((s) => s.toggleImportantDateCategory);
+
+  const visibleActiveSeeds = useMemo(
+    () =>
+      tieredSeeds.filter(
+        (sd) => sd.active && sd.date && isSeedVisibleOnTimeframe(sd, timePerUnit || "1D")
+      ),
+    [tieredSeeds, timePerUnit]
+  );
 
   const timeCycleSummary = useMemo(() => {
     if (candles.length === 0) {
@@ -222,6 +231,7 @@ const TimeCycleMasterTableSection: React.FC<{
       candles,
       lowestSeed,
       highestSeed,
+      tieredSeeds,
       toggles: {
         SHORT_TERM: true,
         SEASONAL: true,
@@ -235,7 +245,7 @@ const TimeCycleMasterTableSection: React.FC<{
       activeSymbol,
     });
     return computeTimeCycleTableSummary(markers);
-  }, [candles, lowestSeed, highestSeed, customPinnedDates, timePerUnit, activeSymbol]);
+  }, [candles, lowestSeed, highestSeed, tieredSeeds, customPinnedDates, timePerUnit, activeSymbol]);
 
   return (
     <>
@@ -292,8 +302,21 @@ const TimeCycleMasterTableSection: React.FC<{
         }}
       >
         <span>{getLabel("cycles.sec.MASTER_TABLE", "TIME-CYCLE MASTER TABLE")}</span>
-        <span style={{ fontSize: "8.5px", fontWeight: "normal", color: "#546E7A" }}>
-          {lowestSeed || highestSeed ? "Manual Seed" : "Origin Base"}
+        <span
+          style={{ fontSize: "8.5px", fontWeight: "normal", color: "#546E7A" }}
+          title={
+            visibleActiveSeeds.length > 0
+              ? `Anchored to ${visibleActiveSeeds.length} active 3-Tier seed(s): ${visibleActiveSeeds.map((sd) => sd.date).join(", ")}`
+              : lowestSeed || highestSeed
+              ? "Anchored to manual seed"
+              : "No active manual seed — anchored to chart origin bar"
+          }
+        >
+          {visibleActiveSeeds.length > 0
+            ? `Manual Seed (${visibleActiveSeeds.length})`
+            : lowestSeed || highestSeed
+            ? "Manual Seed"
+            : "Origin Base"}
         </span>
       </div>
       {(
@@ -315,8 +338,11 @@ const TimeCycleMasterTableSection: React.FC<{
             title={`${info.desc} (Right-click to rename)`}
             style={{
               ...buttonStyle,
-              width: "100%",
+              display: "flex",
+              alignItems: "center",
               justifyContent: "space-between",
+              gap: "6px",
+              width: "100%",
               padding: "5px 8px",
               backgroundColor: isOn ? `${info.color}16` : "#FFFFFF",
               borderColor: isOn ? info.color : "rgba(74, 120, 102, 0.30)",
@@ -325,7 +351,7 @@ const TimeCycleMasterTableSection: React.FC<{
               fontSize: "9.5px",
             }}
           >
-            <span style={{ display: "flex", alignItems: "center", gap: "6px" }}>
+            <span style={{ display: "flex", alignItems: "center", gap: "6px", minWidth: 0, overflow: "hidden" }}>
               <span
                 style={{
                   width: "8px",
@@ -336,9 +362,11 @@ const TimeCycleMasterTableSection: React.FC<{
                   flexShrink: 0,
                 }}
               />
-              {getLabel(catKey, info.label)}
+              <span style={{ overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
+                {getLabel(catKey, info.label)}
+              </span>
             </span>
-            <span style={{ display: "flex", alignItems: "center", gap: "5px" }}>
+            <span style={{ display: "flex", alignItems: "center", gap: "5px", flexShrink: 0, whiteSpace: "nowrap" }}>
               <span style={{ fontSize: "8.5px", opacity: 0.78 }}>{nextDateStr} · ({matchCount})</span>
               <span>{isOn ? "✓ ON" : "OFF"}</span>
             </span>

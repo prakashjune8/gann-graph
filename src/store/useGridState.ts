@@ -41,7 +41,8 @@ import {
 
 let userTouchedTransparentOverlay = false;
 let userTouchedXAxisTimeMode = false;
-let userTouchedImportantDateToggles = false;
+const userTouchedImportantDateSymbols = new Set<string>();
+const userTouchedSeedSymbols = new Set<string>();
 let overlaySaveDebounceTimer: ReturnType<typeof setTimeout> | null = null;
 function scheduleTransparentOverlayWorkspaceSave(
   saveFn: (sym: string, tf: string) => void,
@@ -992,7 +993,8 @@ export const useGridState = create<GridState>((set, get) => ({
       },
     })),
   toggleImportantDateCategory: (cat) => {
-    userTouchedImportantDateToggles = true;
+    const activeSym = (get().activeSymbol || "NIFTY 50").trim().toUpperCase();
+    userTouchedImportantDateSymbols.add(activeSym);
     set((s) => ({
       importantDateToggles: {
         ...s.importantDateToggles,
@@ -1480,6 +1482,7 @@ export const useGridState = create<GridState>((set, get) => ({
       if (!target) return s;
       const nextSeeds = s.tieredSeeds.filter((ts) => ts.id !== id);
       const anchors = deriveLegacyAnchorsFromTieredSeeds(nextSeeds);
+      userTouchedSeedSymbols.add((s.activeSymbol || "NIFTY 50").trim().toUpperCase());
       SeedDiskBridge.saveSeedsForSymbol(s.activeSymbol, nextSeeds);
       return {
         undoStack: captureUndoSnapshot(s, `Delete ${target.tier} Seed`),
@@ -1509,6 +1512,7 @@ export const useGridState = create<GridState>((set, get) => ({
       if (s.tieredSeeds.length === 0) {
         return { activeTieredSeedPick: null, seedPlacementBanner: null };
       }
+      userTouchedSeedSymbols.add((s.activeSymbol || "NIFTY 50").trim().toUpperCase());
       SeedDiskBridge.saveSeedsForSymbol(s.activeSymbol, []);
       return {
         undoStack: captureUndoSnapshot(s, "Clear All Seeds"),
@@ -1534,7 +1538,7 @@ export const useGridState = create<GridState>((set, get) => ({
   hydrateTieredSeedsFromDisk: (symbol) =>
     set((s) => {
       const sym = (symbol || s.activeSymbol || "NIFTY 50").trim().toUpperCase();
-      if (s.tieredSeeds.length > 0 && s.activeSymbol === sym) return s;
+      if (userTouchedSeedSymbols.has(sym) && s.activeSymbol === sym) return s;
       const diskSeeds = SeedDiskBridge.getSeedsForSymbol(sym);
       if (diskSeeds.length === 0) {
         return s.activeSymbol === sym ? s : { activeSymbol: sym };
@@ -2382,11 +2386,12 @@ onWorkspacesHydrated(() => {
     if (diskXMode !== "CALENDAR_DATES" && s.xAxisTimeMode === "CALENDAR_DATES" && !userTouchedXAxisTimeMode) {
       updates.xAxisTimeMode = diskXMode;
     }
-    if (!userTouchedImportantDateToggles) {
+    if (!userTouchedImportantDateSymbols.has(sym)) {
       const diskToggles = sanitizeImportantDateToggles(snap.importantDateToggles);
-      const anyDiskOn = Object.values(diskToggles).some(Boolean);
-      const anyLocalOn = Object.values(s.importantDateToggles).some(Boolean);
-      if (anyDiskOn && !anyLocalOn) {
+      const togglesDiffer = (Object.keys(diskToggles) as ImportantDateCategory[]).some(
+        (k) => diskToggles[k] !== s.importantDateToggles[k]
+      );
+      if (togglesDiffer) {
         updates.importantDateToggles = diskToggles;
       }
     }
