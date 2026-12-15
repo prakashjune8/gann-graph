@@ -14,12 +14,14 @@ export {
   parseISODateUTC,
   formatISODateUTC,
   sanitizeIsoAnchorDate,
+  sanitizeMonthlyLookbackMonths,
   formatShortDate,
   formatCompactDayMonth,
   resolveDateForGridCol,
   buildMarkerColMap,
   computeImportantDateMarkers,
   computeShortTermCorrectionBands,
+  computeMonthlyImportantDayBands,
   computeTimeCycleTableSummary,
 } from "./TimeCycleEngine";
 
@@ -29,6 +31,7 @@ export type {
   ShortTermRangeId,
   ShortTermRangeSpec,
   ShortTermCorrectionBand,
+  MonthlyImportantBand,
   TimeCycleCategorySummary,
   CustomPinnedDate,
   ImportantDateEntry,

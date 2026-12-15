@@ -6,6 +6,7 @@ import {
   ShortTermRangeId,
   CustomPinnedDate,
   sanitizeIsoAnchorDate,
+  sanitizeMonthlyLookbackMonths,
 } from "../modules/time-cycles";
 import {
   TransparentOverlayConfig,
@@ -91,6 +92,8 @@ export interface ScriptWorkspaceSnapshot {
   master360Circle?: Master360CircleConfig;
   importantDateToggles: Record<ImportantDateCategory, boolean>;
   circleDegreeAnchorDate?: string | null;
+  showMonthlyImportantDays?: boolean;
+  monthlyImportantLookbackMonths?: number;
   shortTermRanges: Record<ShortTermRangeId, boolean>;
   showSwingVisualizer?: boolean;
   showTopAxis?: boolean;
@@ -132,6 +135,7 @@ export function hasMeaningfulScriptWork(snap: ScriptWorkspaceSnapshot): boolean 
   if (snap.timeframe && snap.timeframe !== "1D") return true;
   if (Object.values(sanitizeImportantDateToggles(snap.importantDateToggles)).some(Boolean)) return true;
   if (sanitizeIsoAnchorDate(snap.circleDegreeAnchorDate)) return true;
+  if (snap.showMonthlyImportantDays) return true;
   if (Object.values(snap.shortTermRanges || {}).some(Boolean)) return true;
   return false;
 }
@@ -507,6 +511,8 @@ export function loadScriptWorkspace(symbol: string): ScriptWorkspaceSnapshot | n
     transparentOverlay: sanitizeTransparentOverlayConfig(snap?.transparentOverlay),
     importantDateToggles: sanitizeImportantDateToggles(snap?.importantDateToggles),
     circleDegreeAnchorDate: sanitizeIsoAnchorDate(snap?.circleDegreeAnchorDate),
+    showMonthlyImportantDays: Boolean(snap?.showMonthlyImportantDays),
+    monthlyImportantLookbackMonths: sanitizeMonthlyLookbackMonths(snap?.monthlyImportantLookbackMonths),
     lowestSeed: derivedAnchors.lowestSeed,
     highestSeed: derivedAnchors.highestSeed,
     customSeeds: derivedAnchors.customSeeds,

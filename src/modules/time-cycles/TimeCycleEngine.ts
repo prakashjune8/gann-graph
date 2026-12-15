@@ -69,6 +69,18 @@ export interface ShortTermCorrectionBand {
   highlightLabel?: string;
 }
 
+export interface MonthlyImportantBand {
+  id: string;
+  windowKind: "EARLY" | "MID" | "END";
+  label: string;       // e.g. "Apr 1–3"
+  shortLabel: string;  // e.g. "1–3", "14–16", "28–30"
+  startCol: number;
+  endCol: number;
+  startDate: string;   // YYYY-MM-DD
+  endDate: string;     // YYYY-MM-DD
+  isUpcoming: boolean; // true if window overlaps or is after the latest 1D candle
+}
+
 export interface TimeCycleCategorySummary {
   category: ImportantDateCategory;
   count: number;
@@ -1387,4 +1399,135 @@ export function computeTimeCycleTableSummary(
   }
 
   return result;
+}
+
+export function sanitizeMonthlyLookbackMonths(raw: unknown): number {
+  const n = Number(raw);
+  if (!Number.isFinite(n)) return 3;
+  return Math.max(0, Math.min(120, Math.round(n)));
+}
+
+/**
+ * Computes Gann Fixed Monthly Important Date shaded zones (1st–3rd, 14th–16th, 28th–EOM)
+ * strictly for the Daily (1D) chart.
+ * - Look-Back Period: User-defined months (0..120; 0 = upcoming only)
+ * - Look-Up (Forward) Period: Fixed 1 Year (365 calendar days ahead of latest 1D bar)
+ */
+export function computeMonthlyImportantDayBands(params: {
+  candles: CandleData[];
+  enabled: boolean;
+  timePerUnit?: string;
+  lookbackMonths: number;
+  lookAheadDays?: number;
+}): MonthlyImportantBand[] {
+  const { candles, enabled, timePerUnit, lookbackMonths, lookAheadDays = 365 } = params;
+  if (!enabled || !candles || candles.length === 0) return [];
+
+  // Strictly Day (1D) chart only
+  const tfRaw = (timePerUnit || "1D").trim();
+  const tfMinutes = getTimeframeMinutes(tfRaw) ?? 1440;
+  const isDaily = tfMinutes === 1440 && !isWeeklyTimeframe(tfRaw) && !isMonthlyTimeframe(tfRaw);
+  if (!isDaily) return [];
+
+  const parsedCandles = getCachedDailyIndex(candles);
+  if (parsedCandles.length === 0) return [];
+
+  const firstParsed = parsedCandles[0];
+  const lastParsed = parsedCandles[parsedCandles.length - 1];
+  const minMs = firstParsed.ms;
+  const maxMs = lastParsed.ms;
+  const lastCol = lastParsed.col;
+
+  const safeLookback = sanitizeMonthlyLookbackMonths(lookbackMonths);
+  const lastDt = new Date(maxMs);
+  const lookbackStartMs =
+    safeLookback === 0
+      ? maxMs + MS_PER_DAY
+      : Math.max(
+          minMs,
+          Date.UTC(lastDt.getUTCFullYear(), lastDt.getUTCMonth() - safeLookback, lastDt.getUTCDate())
+        );
+  const lookAheadEndMs = maxMs + Math.max(1, Math.round(lookAheadDays)) * MS_PER_DAY;
+
+  // Map any calendar date (historical or future) to a Quadrant I (>= 0) 1D column
+  const resolveDailyCol = (targetMs: number): number => {
+    if (targetMs > maxMs) {
+      const daysAhead = Math.round((targetMs - maxMs) / MS_PER_DAY);
+      return Math.max(0, lastCol + daysAhead);
+    }
+    if (targetMs <= minMs) {
+      return Math.max(0, firstParsed.col);
+    }
+    let lo = 0;
+    let hi = parsedCandles.length - 1;
+    while (lo <= hi) {
+      const mid = (lo + hi) >> 1;
+      const midMs = parsedCandles[mid].ms;
+      if (midMs === targetMs) return Math.max(0, parsedCandles[mid].col);
+      if (midMs < targetMs) lo = mid + 1;
+      else hi = mid - 1;
+    }
+    const right = lo < parsedCandles.length ? parsedCandles[lo] : null;
+    const left = hi >= 0 ? parsedCandles[hi] : null;
+    if (left && right) {
+      const dLeft = Math.abs(targetMs - left.ms);
+      const dRight = Math.abs(right.ms - targetMs);
+      return Math.max(0, dLeft <= dRight ? left.col : right.col);
+    }
+    return Math.max(0, (right ?? left ?? firstParsed).col);
+  };
+
+  const MONTH_NAMES = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+  const startDt = new Date(lookbackStartMs);
+  const endDt = new Date(lookAheadEndMs);
+  let curYear = startDt.getUTCFullYear();
+  let curMonth = startDt.getUTCMonth();
+  const endYear = endDt.getUTCFullYear();
+  const endMonth = endDt.getUTCMonth();
+
+  const bands: MonthlyImportantBand[] = [];
+  let guard = 0;
+  while ((curYear < endYear || (curYear === endYear && curMonth <= endMonth)) && guard < 180) {
+    guard++;
+    const lastDayOfMonth = new Date(Date.UTC(curYear, curMonth + 1, 0)).getUTCDate();
+    const monLabel = MONTH_NAMES[curMonth];
+
+    const windows: { kind: "EARLY" | "MID" | "END"; d1: number; d2: number; shortLabel: string }[] = [
+      { kind: "EARLY", d1: 1, d2: 3, shortLabel: "1–3" },
+      { kind: "MID", d1: 14, d2: 16, shortLabel: "14–16" },
+      { kind: "END", d1: 28, d2: lastDayOfMonth, shortLabel: `28–${lastDayOfMonth}` },
+    ];
+
+    for (const w of windows) {
+      const wStartMs = Date.UTC(curYear, curMonth, w.d1);
+      const wEndMs = Date.UTC(curYear, curMonth, w.d2);
+      if (wEndMs < lookbackStartMs || wStartMs > lookAheadEndMs) continue;
+
+      const clampedStartMs = Math.max(lookbackStartMs, wStartMs);
+      const clampedEndMs = Math.min(lookAheadEndMs, wEndMs);
+      const sCol = resolveDailyCol(clampedStartMs);
+      const eCol = Math.max(sCol, resolveDailyCol(clampedEndMs));
+      const isUpcoming = wEndMs >= maxMs;
+
+      bands.push({
+        id: `${curYear}-${String(curMonth + 1).padStart(2, "0")}-${w.kind}`,
+        windowKind: w.kind,
+        label: `${monLabel} ${w.shortLabel}`,
+        shortLabel: w.shortLabel,
+        startCol: sCol,
+        endCol: eCol,
+        startDate: formatISODateUTC(clampedStartMs),
+        endDate: formatISODateUTC(clampedEndMs),
+        isUpcoming,
+      });
+    }
+
+    curMonth += 1;
+    if (curMonth > 11) {
+      curMonth = 0;
+      curYear += 1;
+    }
+  }
+
+  return bands;
 }

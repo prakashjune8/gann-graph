@@ -551,6 +551,16 @@ export const DraftingToolbar: React.FC<DraftingToolbarProps> = ({
   const importantDateToggles = useGridState((s) => s.importantDateToggles);
   const shortTermRanges = useGridState((s) => s.shortTermRanges);
   const toggleShortTermRange = useGridState((s) => s.toggleShortTermRange);
+  const showMonthlyImportantDays = useGridState((s) => s.showMonthlyImportantDays);
+  const monthlyImportantLookbackMonths = useGridState((s) => s.monthlyImportantLookbackMonths);
+  const toggleMonthlyImportantDays = useGridState((s) => s.toggleMonthlyImportantDays);
+  const setMonthlyImportantLookbackMonths = useGridState((s) => s.setMonthlyImportantLookbackMonths);
+  const [monthlyLookbackDraft, setMonthlyLookbackDraft] = useState<string>(
+    String(monthlyImportantLookbackMonths)
+  );
+  useEffect(() => {
+    setMonthlyLookbackDraft(String(monthlyImportantLookbackMonths));
+  }, [monthlyImportantLookbackMonths]);
   const customPinnedDates = useGridState((s) => s.customPinnedDates);
   const addCustomPinnedDate = useGridState((s) => s.addCustomPinnedDate);
   const deleteCustomPinnedDate = useGridState((s) => s.deleteCustomPinnedDate);
@@ -707,7 +717,9 @@ export const DraftingToolbar: React.FC<DraftingToolbarProps> = ({
       (t) => t.id !== "toggle-gann-swings-v2" && (t.isActive ? t.isActive(GridBridge) : false)
     ).length;
 
-  const activeTimeCyclesCount = Object.values(importantDateToggles).filter(Boolean).length;
+  const activeTimeCyclesCount =
+    Object.values(importantDateToggles).filter(Boolean).length +
+    (showMonthlyImportantDays ? 1 : 0);
 
   const [coordinatorState, setCoordinatorState] = useState(DataDisplayCoordinator.getState());
 
@@ -3259,6 +3271,167 @@ export const DraftingToolbar: React.FC<DraftingToolbarProps> = ({
                       </button>
                     );
                   })}
+                </div>
+              </div>
+
+              {/* Monthly Important Days Shaded Area (1st–3rd, 14th–16th, 28th–EOM — Strictly 1D Chart Only) */}
+              <div
+                style={{
+                  marginTop: "3px",
+                  paddingTop: "5px",
+                  borderTop: "1px solid rgba(217, 119, 6, 0.25)",
+                  display: "flex",
+                  flexDirection: "column",
+                  gap: "4px",
+                }}
+              >
+                <div
+                  onContextMenu={onRenameContext("cycles.sec.MONTHLY_IMPORTANT", "MONTHLY IMPORTANT DAYS (1D)", "Monthly Important Days Header")}
+                  title="Right-click to rename"
+                  style={{
+                    display: "flex",
+                    justifyContent: "space-between",
+                    alignItems: "center",
+                    fontSize: "8.5px",
+                    fontWeight: "bold",
+                    color: "#B45309",
+                  }}
+                >
+                  <span>{getLabel("cycles.sec.MONTHLY_IMPORTANT", "MONTHLY IMPORTANT DAYS (1D)")}</span>
+                  <span style={{ fontWeight: "normal", opacity: 0.85 }}>
+                    {timePerUnit === "1D" ? "Shaded · +1 Yr" : "1D Chart Only"}
+                  </span>
+                </div>
+
+                <button
+                  type="button"
+                  aria-pressed={showMonthlyImportantDays}
+                  onClick={() => toggleMonthlyImportantDays()}
+                  title="Shade classic Gann Monthly Important Days (1st–3rd, 14th–16th, 28th–EOM) across your Look-Back period and +1 Year upcoming on the 1D chart only"
+                  style={{
+                    ...buttonStyle,
+                    display: "flex",
+                    alignItems: "center",
+                    justifyContent: "space-between",
+                    width: "100%",
+                    padding: "4px 7px",
+                    fontSize: "9px",
+                    backgroundColor: showMonthlyImportantDays ? "#FEF3C7" : "#FFFFFF",
+                    borderColor: showMonthlyImportantDays ? "#D97706" : "rgba(217, 119, 6, 0.35)",
+                    color: showMonthlyImportantDays ? "#92400E" : "#555",
+                    fontWeight: showMonthlyImportantDays ? "bold" : "normal",
+                  }}
+                >
+                  <span>1st–3rd · 14th–16th · 28th–EOM</span>
+                  <span>{showMonthlyImportantDays ? "✓ ON" : "OFF"}</span>
+                </button>
+
+                {timePerUnit !== "1D" && showMonthlyImportantDays && (
+                  <div style={{ fontSize: "8px", color: "#B45309", opacity: 0.9 }}>
+                    Active on 1D chart only (current: {timePerUnit})
+                  </div>
+                )}
+
+                <div
+                  style={{
+                    display: "flex",
+                    alignItems: "center",
+                    justifyContent: "space-between",
+                    gap: "4px",
+                    fontSize: "8px",
+                    color: "#78350F",
+                  }}
+                >
+                  <span style={{ fontWeight: "bold" }}>Look-Back (Mo):</span>
+                  <div style={{ display: "flex", alignItems: "center", gap: "3px" }}>
+                    {[
+                      { label: "0M", val: 0 },
+                      { label: "3M", val: 3 },
+                      { label: "6M", val: 6 },
+                      { label: "1Y", val: 12 },
+                      { label: "2Y", val: 24 },
+                    ].map((preset) => {
+                      const active = monthlyImportantLookbackMonths === preset.val;
+                      return (
+                        <button
+                          key={preset.label}
+                          type="button"
+                          onClick={() => setMonthlyImportantLookbackMonths(preset.val)}
+                          title={
+                            preset.val === 0
+                              ? "0 months look-back (Upcoming +1 Year only)"
+                              : `Look back ${preset.val} months + 1 Year upcoming`
+                          }
+                          style={{
+                            ...buttonStyle,
+                            padding: "1px 4px",
+                            fontSize: "8px",
+                            backgroundColor: active ? "#D97706" : "#FFFFFF",
+                            borderColor: active ? "#B45309" : "rgba(217, 119, 6, 0.35)",
+                            color: active ? "#FFFFFF" : "#78350F",
+                            fontWeight: active ? "bold" : "normal",
+                          }}
+                        >
+                          {preset.label}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+
+                <div style={{ display: "flex", alignItems: "center", gap: "4px" }}>
+                  <input
+                    type="number"
+                    min={0}
+                    max={120}
+                    step={1}
+                    value={monthlyLookbackDraft}
+                    onChange={(e) => setMonthlyLookbackDraft(e.target.value)}
+                    onBlur={() => setMonthlyImportantLookbackMonths(Number(monthlyLookbackDraft))}
+                    onKeyDown={(e) => {
+                      if (e.key === "Enter") {
+                        e.preventDefault();
+                        setMonthlyImportantLookbackMonths(Number(monthlyLookbackDraft));
+                      }
+                    }}
+                    title="Custom look-back period in months (0 = Upcoming only, up to 120 months)"
+                    style={{
+                      width: "54px",
+                      padding: "2px 4px",
+                      fontSize: "8.5px",
+                      fontFamily: "'Courier New', Courier, monospace",
+                      border: "1px solid rgba(217, 119, 6, 0.45)",
+                      borderRadius: "3px",
+                      backgroundColor: "#FFFFFF",
+                      color: "#2C3E35",
+                    }}
+                  />
+                  <button
+                    type="button"
+                    onClick={() => setMonthlyImportantLookbackMonths(Number(monthlyLookbackDraft))}
+                    style={{
+                      ...buttonStyle,
+                      padding: "2px 6px",
+                      fontSize: "8px",
+                      fontWeight: "bold",
+                      backgroundColor: "#FEF3C7",
+                      borderColor: "#D97706",
+                      color: "#92400E",
+                    }}
+                  >
+                    Set Mo
+                  </button>
+                  <span
+                    style={{
+                      marginLeft: "auto",
+                      fontSize: "8px",
+                      color: "#92400E",
+                      fontWeight: "bold",
+                      whiteSpace: "nowrap",
+                    }}
+                  >
+                    Look-Up: 1 Yr
+                  </span>
                 </div>
               </div>
 

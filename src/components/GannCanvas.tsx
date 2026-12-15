@@ -20,6 +20,7 @@ import {
 import {
   computeImportantDateMarkers,
   computeShortTermCorrectionBands,
+  computeMonthlyImportantDayBands,
   buildMarkerColMap,
   CATEGORY_PRIORITY,
   resolveDateForGridCol,
@@ -151,6 +152,8 @@ export const GannCanvas: React.FC = () => {
   const xAxisTimeMode = useGridState((s) => s.xAxisTimeMode);
   const importantDateToggles = useGridState((s) => s.importantDateToggles);
   const circleDegreeAnchorDate = useGridState((s) => s.circleDegreeAnchorDate);
+  const showMonthlyImportantDays = useGridState((s) => s.showMonthlyImportantDays);
+  const monthlyImportantLookbackMonths = useGridState((s) => s.monthlyImportantLookbackMonths);
   const shortTermRanges = useGridState((s) => s.shortTermRanges);
   const customPinnedDates = useGridState((s) => s.customPinnedDates);
   const isCustomDatePickMode = useGridState((s) => s.isCustomDatePickMode);
@@ -235,6 +238,19 @@ export const GannCanvas: React.FC = () => {
         timePerUnit,
       }),
     [candles, lowestSeed, highestSeed, shortTermRanges, timePerUnit]
+  );
+
+  // Memoized Gann Fixed Monthly Important Days Shaded Bands (1st–3rd, 14th–16th, 28th–EOM — strictly 1D chart only)
+  const monthlyImportantBands = useMemo(
+    () =>
+      computeMonthlyImportantDayBands({
+        candles,
+        enabled: showMonthlyImportantDays,
+        timePerUnit,
+        lookbackMonths: monthlyImportantLookbackMonths,
+        lookAheadDays: 365,
+      }),
+    [candles, showMonthlyImportantDays, timePerUnit, monthlyImportantLookbackMonths]
   );
 
   const [, setHoveredSeedCandle] = useState<CandleData | null>(null);
@@ -948,6 +964,107 @@ export const GannCanvas: React.FC = () => {
       ctx.restore();
     }
 
+    // 5a00. Monthly Important Days Shaded Areas (1st–3rd, 14th–16th, 28th–EOM — Strictly 1D Chart Only & Quadrant I Clipped)
+    if (monthlyImportantBands.length > 0) {
+      ctx.save();
+      const topRulerClip = showTopAxis ? 30 : 0;
+      const q1ClipLeft = Math.max(mainLeft, Math.round(pan.x));
+      const q1ClipBottom = Math.min(mainBottom, Math.round(pan.y));
+      const q1ClipW = Math.max(0, mainRight - q1ClipLeft);
+      const q1ClipH = Math.max(0, q1ClipBottom - topRulerClip);
+
+      if (q1ClipW > 0 && q1ClipH > 0) {
+        ctx.beginPath();
+        ctx.rect(q1ClipLeft, topRulerClip, q1ClipW, q1ClipH);
+        ctx.clip();
+
+        const halfColPx = Math.max(2, scaledBase * 0.45);
+        const upcomingEdges: number[] = [];
+        const pastEdges: number[] = [];
+        const visibleBadges: { midX: number; label: string; isUpcoming: boolean }[] = [];
+
+        for (const band of monthlyImportantBands) {
+          const rawX1 = pan.x + band.startCol * scaledBase - halfColPx;
+          const rawX2 = pan.x + band.endCol * scaledBase + halfColPx;
+          if (rawX2 < q1ClipLeft || rawX1 > mainRight) continue;
+
+          const drawX1 = Math.max(q1ClipLeft, rawX1);
+          const drawX2 = Math.min(mainRight, rawX2);
+          const drawW = Math.max(3, drawX2 - drawX1);
+
+          // Translucent amber-gold wash: crisper for upcoming (+1 Yr), softer for look-back history
+          ctx.fillStyle = band.isUpcoming
+            ? "rgba(217, 119, 6, 0.135)"
+            : "rgba(217, 119, 6, 0.065)";
+          ctx.fillRect(drawX1, topRulerClip, drawW, q1ClipH);
+
+          const e1 = Math.round(rawX1) + 0.5;
+          const e2 = Math.round(rawX2) + 0.5;
+          const targetEdges = band.isUpcoming ? upcomingEdges : pastEdges;
+          if (e1 >= q1ClipLeft && e1 <= mainRight) targetEdges.push(e1);
+          if (e2 >= q1ClipLeft && e2 <= mainRight) targetEdges.push(e2);
+
+          visibleBadges.push({
+            midX: (drawX1 + drawX2) / 2,
+            label: band.isUpcoming ? band.label : band.shortLabel,
+            isUpcoming: band.isUpcoming,
+          });
+        }
+
+        // Batched vertical dashed edge lines (at most 2 stroke calls per frame)
+        if (pastEdges.length > 0) {
+          ctx.strokeStyle = "rgba(180, 83, 9, 0.30)";
+          ctx.lineWidth = 0.9;
+          ctx.setLineDash([2, 3]);
+          ctx.beginPath();
+          for (let i = 0; i < pastEdges.length; i++) {
+            ctx.moveTo(pastEdges[i], topRulerClip);
+            ctx.lineTo(pastEdges[i], q1ClipBottom);
+          }
+          ctx.stroke();
+        }
+        if (upcomingEdges.length > 0) {
+          ctx.strokeStyle = "rgba(180, 83, 9, 0.62)";
+          ctx.lineWidth = 1.1;
+          ctx.setLineDash([4, 3]);
+          ctx.beginPath();
+          for (let i = 0; i < upcomingEdges.length; i++) {
+            ctx.moveTo(upcomingEdges[i], topRulerClip);
+            ctx.lineTo(upcomingEdges[i], q1ClipBottom);
+          }
+          ctx.stroke();
+        }
+
+        // Collision-safe compact top ribbon badges (positioned below cycle pills & short-term ribbons)
+        ctx.setLineDash([]);
+        ctx.font = "bold 8px 'Courier New', Courier, monospace";
+        ctx.textAlign = "center";
+        ctx.textBaseline = "middle";
+        const ry = topRulerClip + 76;
+        let lastBadgeRight = -Infinity;
+        for (const b of visibleBadges) {
+          const rw = ctx.measureText(b.label).width + 8;
+          const rx = b.midX - rw / 2;
+          if (rx < q1ClipLeft + 2 || rx + rw > mainRight - 2) continue;
+          if (rx < lastBadgeRight + 4) continue;
+          lastBadgeRight = rx + rw;
+
+          ctx.fillStyle = b.isUpcoming ? "rgba(255, 251, 235, 0.94)" : "rgba(255, 251, 235, 0.78)";
+          ctx.strokeStyle = b.isUpcoming ? "#D97706" : "rgba(217, 119, 6, 0.45)";
+          ctx.lineWidth = b.isUpcoming ? 1.0 : 0.8;
+          ctx.beginPath();
+          if (ctx.roundRect) ctx.roundRect(rx, ry, rw, 12, 3);
+          else ctx.rect(rx, ry, rw, 12);
+          ctx.fill();
+          ctx.stroke();
+
+          ctx.fillStyle = b.isUpcoming ? "#92400E" : "rgba(146, 64, 14, 0.75)";
+          ctx.fillText(b.label, b.midX, ry + 6);
+        }
+      }
+      ctx.restore();
+    }
+
     // 5a0. Short-Term Correction Shaded Day-Range Bands (7-14d, 21-28d ~23d 1/16 Yr, 28-34d Drift)
     if (shortTermBands.length > 0) {
       ctx.save();
@@ -1462,6 +1579,7 @@ export const GannCanvas: React.FC = () => {
     customAngles,
     importantDateMarkers,
     shortTermBands,
+    monthlyImportantBands,
     customSeeds,
     tieredSeeds,
     timePerUnit,

@@ -30,6 +30,7 @@ import {
   parseISODateUTC,
   formatISODateUTC,
   sanitizeIsoAnchorDate,
+  sanitizeMonthlyLookbackMonths,
 } from "../modules/time-cycles";
 import {
   TransparentOverlayConfig,
@@ -44,6 +45,7 @@ let userTouchedTransparentOverlay = false;
 let userTouchedXAxisTimeMode = false;
 const userTouchedImportantDateSymbols = new Set<string>();
 const userTouchedCircleAnchorSymbols = new Set<string>();
+const userTouchedMonthlyImportantSymbols = new Set<string>();
 const userTouchedSeedSymbols = new Set<string>();
 let overlaySaveDebounceTimer: ReturnType<typeof setTimeout> | null = null;
 function scheduleTransparentOverlayWorkspaceSave(
@@ -343,6 +345,8 @@ export interface GridState {
   xAxisTimeMode: XAxisTimeMode;
   importantDateToggles: Record<ImportantDateCategory, boolean>;
   circleDegreeAnchorDate: string | null;
+  showMonthlyImportantDays: boolean;
+  monthlyImportantLookbackMonths: number;
   shortTermRanges: Record<ShortTermRangeId, boolean>;
   customPinnedDates: CustomPinnedDate[];
   isCustomDatePickMode: boolean;
@@ -387,6 +391,8 @@ export interface GridState {
   setXAxisTimeMode: (mode: XAxisTimeMode) => void;
   toggleImportantDateCategory: (cat: ImportantDateCategory) => void;
   setCircleDegreeAnchorDate: (date: string | null) => void;
+  toggleMonthlyImportantDays: () => void;
+  setMonthlyImportantLookbackMonths: (months: number) => void;
   toggleShortTermRange: (id: ShortTermRangeId) => void;
   addCustomPinnedDate: (date: string, label?: string) => void;
   addCustomPinnedDatesBatch: (entries: { date: string; label?: string }[]) => void;
@@ -896,6 +902,8 @@ export const useGridState = create<GridState>((set, get) => ({
     CUSTOM_PINNED: false,
   },
   circleDegreeAnchorDate: null,
+  showMonthlyImportantDays: false,
+  monthlyImportantLookbackMonths: 3,
   shortTermRanges: { D7_14: false, D21_28: false, D28_34: false },
   customPinnedDates: [],
   isCustomDatePickMode: false,
@@ -1025,6 +1033,21 @@ export const useGridState = create<GridState>((set, get) => ({
     } else {
       set({ circleDegreeAnchorDate: null });
     }
+    const s = get();
+    s.saveCurrentScriptWorkspace(s.activeSymbol, s.timePerUnit);
+  },
+  toggleMonthlyImportantDays: () => {
+    const activeSym = (get().activeSymbol || "NIFTY 50").trim().toUpperCase();
+    userTouchedMonthlyImportantSymbols.add(activeSym);
+    set((s) => ({ showMonthlyImportantDays: !s.showMonthlyImportantDays }));
+    const s = get();
+    s.saveCurrentScriptWorkspace(s.activeSymbol, s.timePerUnit);
+  },
+  setMonthlyImportantLookbackMonths: (months) => {
+    const activeSym = (get().activeSymbol || "NIFTY 50").trim().toUpperCase();
+    userTouchedMonthlyImportantSymbols.add(activeSym);
+    const clean = sanitizeMonthlyLookbackMonths(months);
+    set({ monthlyImportantLookbackMonths: clean });
     const s = get();
     s.saveCurrentScriptWorkspace(s.activeSymbol, s.timePerUnit);
   },
@@ -1767,6 +1790,8 @@ export const useGridState = create<GridState>((set, get) => ({
         CUSTOM_PINNED: false,
       },
       circleDegreeAnchorDate: null,
+      showMonthlyImportantDays: false,
+      monthlyImportantLookbackMonths: 3,
       shortTermRanges: { D7_14: false, D21_28: false, D28_34: false },
       showSwingVisualizer: false,
       showTopAxis: true,
@@ -1843,6 +1868,8 @@ export const useGridState = create<GridState>((set, get) => ({
         : { ...DEFAULT_MASTER_360_CIRCLE_CONFIG, enabled: false },
       importantDateToggles: sanitizeImportantDateToggles(snap.importantDateToggles),
       circleDegreeAnchorDate: sanitizeIsoAnchorDate(snap.circleDegreeAnchorDate),
+      showMonthlyImportantDays: Boolean(snap.showMonthlyImportantDays),
+      monthlyImportantLookbackMonths: sanitizeMonthlyLookbackMonths(snap.monthlyImportantLookbackMonths),
       shortTermRanges: {
         D7_14: Boolean(snap.shortTermRanges?.D7_14),
         D21_28: Boolean(snap.shortTermRanges?.D21_28),
@@ -1896,6 +1923,8 @@ export const useGridState = create<GridState>((set, get) => ({
       master360Circle: s.master360Circle,
       importantDateToggles: s.importantDateToggles,
       circleDegreeAnchorDate: s.circleDegreeAnchorDate,
+      showMonthlyImportantDays: s.showMonthlyImportantDays,
+      monthlyImportantLookbackMonths: s.monthlyImportantLookbackMonths,
       shortTermRanges: s.shortTermRanges,
       showSwingVisualizer: s.showSwingVisualizer,
       showTopAxis: s.showTopAxis,
@@ -2426,6 +2455,16 @@ onWorkspacesHydrated(() => {
       const diskCircleAnchor = sanitizeIsoAnchorDate(snap.circleDegreeAnchorDate);
       if (diskCircleAnchor !== s.circleDegreeAnchorDate) {
         updates.circleDegreeAnchorDate = diskCircleAnchor;
+      }
+    }
+    if (!userTouchedMonthlyImportantSymbols.has(sym)) {
+      const diskMonthlyOn = Boolean(snap.showMonthlyImportantDays);
+      const diskLookback = sanitizeMonthlyLookbackMonths(snap.monthlyImportantLookbackMonths);
+      if (diskMonthlyOn !== s.showMonthlyImportantDays) {
+        updates.showMonthlyImportantDays = diskMonthlyOn;
+      }
+      if (diskLookback !== s.monthlyImportantLookbackMonths) {
+        updates.monthlyImportantLookbackMonths = diskLookback;
       }
     }
   }
