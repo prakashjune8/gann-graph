@@ -3,7 +3,6 @@ import { CustomGannAngle } from "../modules/custom-angles";
 import {
   XAxisTimeMode,
   ImportantDateCategory,
-  ShortTermRangeId,
   MonthlyImportantMode,
   MonthlyZoneToggles,
   sanitizeIsoAnchorDate,
@@ -95,7 +94,6 @@ export interface ScriptWorkspaceSnapshot {
   monthlyImportantLookbackMonths?: number;
   monthlyImportantMode?: MonthlyImportantMode;
   monthlyZoneToggles?: MonthlyZoneToggles;
-  shortTermRanges: Record<ShortTermRangeId, boolean>;
   showSwingVisualizer?: boolean;
   showTopAxis?: boolean;
   showBottomAxis?: boolean;
@@ -143,7 +141,6 @@ export function hasMeaningfulScriptWork(snap: ScriptWorkspaceSnapshot): boolean 
   ) {
     return true;
   }
-  if (Object.values(snap.shortTermRanges || {}).some(Boolean)) return true;
   return false;
 }
 
@@ -490,7 +487,6 @@ export function loadScriptWorkspace(symbol: string): ScriptWorkspaceSnapshot | n
         ANNIVERSARY: false,
         LONG_DURATION: false,
       },
-      shortTermRanges: { D7_14: false, D21_28: false, D28_34: false },
       showSwingVisualizer: false,
       showTopAxis: true,
       showBottomAxis: true,

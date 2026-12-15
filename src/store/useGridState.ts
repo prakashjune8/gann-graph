@@ -25,7 +25,6 @@ import {
 import {
   XAxisTimeMode,
   ImportantDateCategory,
-  ShortTermRangeId,
   MonthlyImportantMode,
   MonthlyZoneToggles,
   DEFAULT_MONTHLY_ZONE_TOGGLES,
@@ -349,7 +348,6 @@ export interface GridState {
   monthlyImportantLookbackMonths: number;
   monthlyImportantMode: MonthlyImportantMode;
   monthlyZoneToggles: MonthlyZoneToggles;
-  shortTermRanges: Record<ShortTermRangeId, boolean>;
   undoStack: DraftingUndoSnapshot[];
   redoStack: DraftingUndoSnapshot[];
   undoLastChange: () => string | null;
@@ -395,7 +393,6 @@ export interface GridState {
   setMonthlyImportantLookbackMonths: (months: number) => void;
   setMonthlyImportantMode: (mode: MonthlyImportantMode) => void;
   toggleMonthlyZoneMode: (mode: MonthlyImportantMode) => void;
-  toggleShortTermRange: (id: ShortTermRangeId) => void;
   setSelectedAngleId: (id: string | null) => void;
   measurementScaleMode: MeasurementScaleMode;
   setMeasurementScaleMode: (mode: MeasurementScaleMode) => void;
@@ -899,7 +896,6 @@ export const useGridState = create<GridState>((set, get) => ({
   monthlyImportantLookbackMonths: 3,
   monthlyImportantMode: "FIXED_MONTHLY",
   monthlyZoneToggles: { ...DEFAULT_MONTHLY_ZONE_TOGGLES },
-  shortTermRanges: { D7_14: false, D21_28: false, D28_34: false },
   undoStack: [],
   redoStack: [],
   undoLastChange: () => {
@@ -987,13 +983,6 @@ export const useGridState = create<GridState>((set, get) => ({
     const s = get();
     s.saveCurrentScriptWorkspace(s.activeSymbol, s.timePerUnit);
   },
-  toggleShortTermRange: (id) =>
-    set((s) => ({
-      shortTermRanges: {
-        ...s.shortTermRanges,
-        [id]: !s.shortTermRanges[id],
-      },
-    })),
   toggleImportantDateCategory: (cat) => {
     const activeSym = (get().activeSymbol || "NIFTY 50").trim().toUpperCase();
     userTouchedImportantDateSymbols.add(activeSym);
@@ -1732,7 +1721,6 @@ export const useGridState = create<GridState>((set, get) => ({
       monthlyImportantLookbackMonths: 3,
       monthlyImportantMode: "FIXED_MONTHLY",
       monthlyZoneToggles: { ...DEFAULT_MONTHLY_ZONE_TOGGLES },
-      shortTermRanges: { D7_14: false, D21_28: false, D28_34: false },
       showSwingVisualizer: false,
       showTopAxis: true,
       showBottomAxis: true,
@@ -1816,11 +1804,6 @@ export const useGridState = create<GridState>((set, get) => ({
         snap.showMonthlyImportantDays,
         snap.monthlyImportantMode
       ),
-      shortTermRanges: {
-        D7_14: Boolean(snap.shortTermRanges?.D7_14),
-        D21_28: Boolean(snap.shortTermRanges?.D21_28),
-        D28_34: Boolean(snap.shortTermRanges?.D28_34),
-      },
       showSwingVisualizer: Boolean(snap.showSwingVisualizer),
       showTopAxis: snap.showTopAxis !== undefined ? Boolean(snap.showTopAxis) : true,
       showBottomAxis: snap.showBottomAxis !== undefined ? Boolean(snap.showBottomAxis) : true,
@@ -1871,7 +1854,6 @@ export const useGridState = create<GridState>((set, get) => ({
       monthlyImportantLookbackMonths: s.monthlyImportantLookbackMonths,
       monthlyImportantMode: s.monthlyImportantMode,
       monthlyZoneToggles: s.monthlyZoneToggles,
-      shortTermRanges: s.shortTermRanges,
       showSwingVisualizer: s.showSwingVisualizer,
       showTopAxis: s.showTopAxis,
       showBottomAxis: s.showBottomAxis,

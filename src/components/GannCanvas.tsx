@@ -19,7 +19,6 @@ import {
 } from "../modules/custom-angles";
 import {
   computeImportantDateMarkers,
-  computeShortTermCorrectionBands,
   computeMonthlyImportantDayBands,
   buildMarkerColMap,
   CATEGORY_PRIORITY,
@@ -152,7 +151,6 @@ export const GannCanvas: React.FC = () => {
   const circleDegreeAnchorDate = useGridState((s) => s.circleDegreeAnchorDate);
   const monthlyImportantLookbackMonths = useGridState((s) => s.monthlyImportantLookbackMonths);
   const monthlyZoneToggles = useGridState((s) => s.monthlyZoneToggles);
-  const shortTermRanges = useGridState((s) => s.shortTermRanges);
   const customSeeds = useGridState((s) => s.customSeeds);
   const setActiveCustomSeedPick = useGridState((s) => s.setActiveCustomSeedPick);
   const tieredSeeds = useGridState((s) => s.tieredSeeds);
@@ -219,19 +217,6 @@ export const GannCanvas: React.FC = () => {
     }
     return map;
   }, [importantDateMarkers]);
-
-  // Memoized Short-Term Correction Day-Range Bands (7-14d, 21-28d ~23d 1/16 Yr, 28-34d Drift)
-  const shortTermBands = useMemo(
-    () =>
-      computeShortTermCorrectionBands({
-        candles,
-        lowestSeed,
-        highestSeed,
-        activeRanges: shortTermRanges,
-        timePerUnit,
-      }),
-    [candles, lowestSeed, highestSeed, shortTermRanges, timePerUnit]
-  );
 
   // Memoized Monthly Time Period Zone Shaded Bands (3 dedicated push-button modes — strictly 1D chart only)
   const monthlyImportantBands = useMemo(
@@ -1074,12 +1059,12 @@ export const GannCanvas: React.FC = () => {
           ctx.stroke();
         }
 
-        // Collision-safe compact top ribbon badges (positioned below cycle pills & short-term ribbons)
+        // Collision-safe compact top ribbon badges (positioned below top-row cycle pills)
         ctx.setLineDash([]);
         ctx.font = "bold 8px 'Courier New', Courier, monospace";
         ctx.textAlign = "center";
         ctx.textBaseline = "middle";
-        const ry = topRulerClip + 76;
+        const ry = topRulerClip + 60;
         let lastBadgeRight = -Infinity;
         for (const b of visibleBadges) {
           const rw = ctx.measureText(b.label).width + 8;
@@ -1118,90 +1103,6 @@ export const GannCanvas: React.FC = () => {
               ? "#92400E"
               : "rgba(146, 64, 14, 0.75)";
           ctx.fillText(b.label, b.midX, ry + 6);
-        }
-      }
-      ctx.restore();
-    }
-
-    // 5a0. Short-Term Correction Shaded Day-Range Bands (7-14d, 21-28d ~23d 1/16 Yr, 28-34d Drift)
-    if (shortTermBands.length > 0) {
-      ctx.save();
-      const topRulerClip = showTopAxis ? 30 : 0;
-      const q1ClipLeft = Math.max(mainLeft, Math.round(pan.x));
-      const q1ClipBottom = Math.min(mainBottom, Math.round(pan.y));
-      const q1ClipW = Math.max(0, mainRight - q1ClipLeft);
-      const q1ClipH = Math.max(0, q1ClipBottom - topRulerClip);
-
-      if (q1ClipW > 0 && q1ClipH > 0) {
-        ctx.beginPath();
-        ctx.rect(q1ClipLeft, topRulerClip, q1ClipW, q1ClipH);
-        ctx.clip();
-
-        for (const band of shortTermBands) {
-          const x1 = Math.round(pan.x + band.startCol * scaledBase) + 0.5;
-          const x2 = Math.round(pan.x + band.endCol * scaledBase) + 0.5;
-          if (x2 < q1ClipLeft || x1 > mainRight) continue;
-
-          const drawX1 = Math.max(q1ClipLeft, x1);
-          const drawX2 = Math.min(mainRight, x2);
-          const drawW = Math.max(2, drawX2 - drawX1);
-
-          // Subtle translucent amber day-range wash (candles & wicks remain crisp)
-          ctx.fillStyle = "rgba(217, 119, 6, 0.085)";
-          ctx.fillRect(drawX1, topRulerClip, drawW, q1ClipH);
-
-          // Short-dashed vertical borders on start & end day of the correction window
-          ctx.strokeStyle = "rgba(217, 119, 6, 0.58)";
-          ctx.lineWidth = 1.1;
-          ctx.setLineDash([3, 3]);
-          ctx.beginPath();
-          if (x1 >= q1ClipLeft && x1 <= mainRight) {
-            ctx.moveTo(x1, topRulerClip);
-            ctx.lineTo(x1, q1ClipBottom);
-          }
-          if (x2 >= q1ClipLeft && x2 <= mainRight) {
-            ctx.moveTo(x2, topRulerClip);
-            ctx.lineTo(x2, q1ClipBottom);
-          }
-          ctx.stroke();
-
-          // Explicit ~23d (1/16 Yr) or 33-34d accent dashed line inside the shaded window
-          if (band.highlightCol !== undefined) {
-            const hx = Math.round(pan.x + band.highlightCol * scaledBase) + 0.5;
-            if (hx >= q1ClipLeft && hx <= mainRight) {
-              ctx.strokeStyle = "#B45309";
-              ctx.lineWidth = 1.3;
-              ctx.setLineDash([4, 2]);
-              ctx.beginPath();
-              ctx.moveTo(hx, topRulerClip);
-              ctx.lineTo(hx, q1ClipBottom);
-              ctx.stroke();
-            }
-          }
-
-          // Compact top ribbon badge below top-row cycle pills (zero overlap)
-          const midX = (drawX1 + drawX2) / 2;
-          const ribbonLabel = band.shortLabel;
-          ctx.setLineDash([]);
-          ctx.font = "bold 8px 'Courier New', Courier, monospace";
-          const rw = ctx.measureText(ribbonLabel).width + 8;
-          const rx = midX - rw / 2;
-          const ry = topRulerClip + 60;
-          if (rx >= q1ClipLeft + 2 && rx + rw <= mainRight - 2) {
-            ctx.fillStyle = "rgba(255, 251, 235, 0.90)";
-            ctx.strokeStyle = "#D97706";
-            ctx.lineWidth = 0.95;
-            ctx.beginPath();
-            if (ctx.roundRect) ctx.roundRect(rx, ry, rw, 12, 3);
-            else ctx.rect(rx, ry, rw, 12);
-            ctx.fill();
-            ctx.stroke();
-
-            ctx.fillStyle = "#B45309";
-            ctx.textAlign = "center";
-            ctx.textBaseline = "middle";
-            ctx.fillText(ribbonLabel, midX, ry + 6);
-          }
         }
       }
       ctx.restore();
@@ -1630,7 +1531,6 @@ export const GannCanvas: React.FC = () => {
     swingPoints,
     customAngles,
     importantDateMarkers,
-    shortTermBands,
     monthlyImportantBands,
     customSeeds,
     tieredSeeds,
@@ -2768,9 +2668,9 @@ export const GannCanvas: React.FC = () => {
     const activeDateMarker =
       markerByCol.get(cursorGrid.col) ||
       (hasCalendarDate ? markerByDate.get(cursorDateStr.slice(0, 10)) || null : null);
-    const activeBandTags = shortTermBands
+    const activeBandTags = monthlyImportantBands
       .filter((b) => cursorGrid.col >= b.startCol && cursorGrid.col <= b.endCol)
-      .map((b) => `Range: ${b.label}`);
+      .map((b) => `Zone: ${b.label}`);
     const markerTags = activeDateMarker
       ? activeDateMarker.entries.map((e) => `${e.categoryName}: ${e.tag}`)
       : [];
@@ -2921,7 +2821,7 @@ export const GannCanvas: React.FC = () => {
     candles,
     timePerUnit,
     markerByCol,
-    shortTermBands,
+    monthlyImportantBands,
     transparentOverlay,
     master360Circle,
     lowestSeed,

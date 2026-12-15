@@ -7,7 +7,6 @@ export {
   MULTI_YEAR_LONG_CYCLES,
   NATURAL_SEASONAL_PERIODS,
   SEASONAL_MONTH_DAYS,
-  SHORT_TERM_RANGE_SPECS,
   DEFAULT_MONTHLY_ZONE_TOGGLES,
   GANN_12_MONTH_CHANGE_TABLE,
   GANN_CORE_10_SEASONAL_WINDOWS,
@@ -25,7 +24,6 @@ export {
   resolveDateForGridCol,
   buildMarkerColMap,
   computeImportantDateMarkers,
-  computeShortTermCorrectionBands,
   computeMonthlyImportantDayBands,
   computeTimeCycleTableSummary,
 } from "./TimeCycleEngine";
@@ -33,9 +31,6 @@ export {
 export type {
   XAxisTimeMode,
   ImportantDateCategory,
-  ShortTermRangeId,
-  ShortTermRangeSpec,
-  ShortTermCorrectionBand,
   MonthlyImportantMode,
   MonthlyZoneToggles,
   MonthlyImportantBand,

@@ -19,7 +19,6 @@ import {
   GANN_12_MONTH_CHANGE_TABLE,
   computeImportantDateMarkers,
   computeTimeCycleTableSummary,
-  SHORT_TERM_RANGE_SPECS,
   formatShortDate,
   sanitizeIsoAnchorDate,
 } from "../modules/time-cycles";
@@ -546,8 +545,6 @@ export const DraftingToolbar: React.FC<DraftingToolbarProps> = ({
   const xAxisTimeMode = useGridState((s) => s.xAxisTimeMode);
   const setXAxisTimeMode = useGridState((s) => s.setXAxisTimeMode);
   const importantDateToggles = useGridState((s) => s.importantDateToggles);
-  const shortTermRanges = useGridState((s) => s.shortTermRanges);
-  const toggleShortTermRange = useGridState((s) => s.toggleShortTermRange);
   const monthlyImportantLookbackMonths = useGridState((s) => s.monthlyImportantLookbackMonths);
   const monthlyZoneToggles = useGridState((s) => s.monthlyZoneToggles);
   const setMonthlyImportantLookbackMonths = useGridState((s) => s.setMonthlyImportantLookbackMonths);
@@ -3206,60 +3203,6 @@ export const DraftingToolbar: React.FC<DraftingToolbarProps> = ({
                 getLabel={getLabel}
                 onRenameContext={onRenameContext}
               />
-
-              {/* Dedicated Short-Term Correction Day-Range Highlighter Pill Strip */}
-              <div
-                style={{
-                  marginTop: "3px",
-                  paddingTop: "5px",
-                  borderTop: "1px solid rgba(217, 119, 6, 0.25)",
-                  display: "flex",
-                  flexDirection: "column",
-                  gap: "4px",
-                }}
-              >
-                <div
-                  onContextMenu={onRenameContext("cycles.sec.SHORT_TERM", "SHORT-TERM DAY-RANGE SHADING", "Short-Term Shading Header")}
-                  title="Right-click to rename"
-                  style={{
-                    display: "flex",
-                    justifyContent: "space-between",
-                    alignItems: "center",
-                    fontSize: "8.5px",
-                    fontWeight: "bold",
-                    color: "#B45309",
-                  }}
-                >
-                  <span>{getLabel("cycles.sec.SHORT_TERM", "SHORT-TERM DAY-RANGE SHADING")}</span>
-                  <span style={{ fontWeight: "normal", opacity: 0.85 }}>Dashed Band</span>
-                </div>
-                <div style={{ display: "flex", flexWrap: "wrap", gap: "4px" }}>
-                  {SHORT_TERM_RANGE_SPECS.map((spec) => {
-                    const active = shortTermRanges[spec.id];
-                    return (
-                      <button
-                        key={spec.id}
-                        onClick={() => toggleShortTermRange(spec.id)}
-                        title={spec.desc}
-                        style={{
-                          ...buttonStyle,
-                          flex: "1 1 auto",
-                          justifyContent: "center",
-                          padding: "3px 6px",
-                          fontSize: "8.5px",
-                          backgroundColor: active ? "#FEF3C7" : "#FFFFFF",
-                          borderColor: active ? "#D97706" : "rgba(217, 119, 6, 0.35)",
-                          color: active ? "#92400E" : "#555",
-                          fontWeight: active ? "bold" : "normal",
-                        }}
-                      >
-                        {active ? "✓ " : ""}
-                        {spec.label}
-                      </button>
-                    );
-                  })}
-                </div>
-              </div>
 
               {/* Unified Monthly Time Period Zone (Core 10 | 1–15–EOM | Complete 12-Mo Table — Strictly 1D Chart Only) */}
               <div
