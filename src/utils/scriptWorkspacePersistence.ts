@@ -4,7 +4,6 @@ import {
   XAxisTimeMode,
   ImportantDateCategory,
   ShortTermRangeId,
-  CustomPinnedDate,
   MonthlyImportantMode,
   MonthlyZoneToggles,
   sanitizeIsoAnchorDate,
@@ -72,7 +71,6 @@ export function sanitizeImportantDateToggles(raw: unknown): Record<ImportantDate
     SEASONAL: src.SEASONAL === true,
     ANNIVERSARY: src.ANNIVERSARY === true,
     LONG_DURATION: src.LONG_DURATION === true,
-    CUSTOM_PINNED: src.CUSTOM_PINNED === true,
   };
 }
 
@@ -87,7 +85,6 @@ export interface ScriptWorkspaceSnapshot {
   customSeeds: CustomSeedPoint[];
   tieredSeeds?: TieredSeed[];
   customAngles: CustomGannAngle[];
-  customPinnedDates: CustomPinnedDate[];
   lineDrawings?: IndependentLineDrawing[];
   measurementScaleMode?: MeasurementScaleMode;
   transparentOverlay: TransparentOverlayConfig;
@@ -118,7 +115,6 @@ function normalizeSymbol(symbol: string): string {
 export function hasMeaningfulScriptWork(snap: ScriptWorkspaceSnapshot): boolean {
   if (snap.tieredSeeds && snap.tieredSeeds.length > 0) return true;
   if (snap.customAngles && snap.customAngles.length > 0) return true;
-  if (snap.customPinnedDates && snap.customPinnedDates.length > 0) return true;
   if (snap.lineDrawings && snap.lineDrawings.length > 0) return true;
   if (snap.measurementScaleMode && snap.measurementScaleMode !== "PRICE_TIME") return true;
   if (snap.transparentOverlay?.enabled) return true;
@@ -487,14 +483,12 @@ export function loadScriptWorkspace(symbol: string): ScriptWorkspaceSnapshot | n
       highestSeed: null,
       customSeeds: [],
       customAngles: [],
-      customPinnedDates: [],
       lineDrawings: [],
       transparentOverlay: { ...DEFAULT_TRANSPARENT_OVERLAY_CONFIG, enabled: false },
       importantDateToggles: {
         SEASONAL: false,
         ANNIVERSARY: false,
         LONG_DURATION: false,
-        CUSTOM_PINNED: false,
       },
       shortTermRanges: { D7_14: false, D21_28: false, D28_34: false },
       showSwingVisualizer: false,

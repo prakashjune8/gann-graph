@@ -26,12 +26,9 @@ import {
   XAxisTimeMode,
   ImportantDateCategory,
   ShortTermRangeId,
-  CustomPinnedDate,
   MonthlyImportantMode,
   MonthlyZoneToggles,
   DEFAULT_MONTHLY_ZONE_TOGGLES,
-  parseISODateUTC,
-  formatISODateUTC,
   sanitizeIsoAnchorDate,
   sanitizeMonthlyLookbackMonths,
   sanitizeMonthlyImportantMode,
@@ -218,7 +215,6 @@ export interface DraftingUndoSnapshot {
   highestSeed: ManualSeedPoint | null;
   customSeeds: CustomSeedPoint[];
   customAngles: CustomGannAngle[];
-  customPinnedDates: CustomPinnedDate[];
   lineDrawings: IndependentLineDrawing[];
   tieredSeeds: TieredSeed[];
 }
@@ -230,7 +226,6 @@ function buildDraftingSnapshot(s: GridState, label: string): DraftingUndoSnapsho
     highestSeed: s.highestSeed ? { ...s.highestSeed } : null,
     customSeeds: s.customSeeds.map((cs) => ({ ...cs })),
     customAngles: s.customAngles.map((a) => ({ ...a })),
-    customPinnedDates: s.customPinnedDates.map((p) => ({ ...p })),
     lineDrawings: s.lineDrawings.map((l) => ({ ...l })),
     tieredSeeds: s.tieredSeeds.map((ts) => ({
       ...ts,
@@ -355,8 +350,6 @@ export interface GridState {
   monthlyImportantMode: MonthlyImportantMode;
   monthlyZoneToggles: MonthlyZoneToggles;
   shortTermRanges: Record<ShortTermRangeId, boolean>;
-  customPinnedDates: CustomPinnedDate[];
-  isCustomDatePickMode: boolean;
   undoStack: DraftingUndoSnapshot[];
   redoStack: DraftingUndoSnapshot[];
   undoLastChange: () => string | null;
@@ -403,11 +396,6 @@ export interface GridState {
   setMonthlyImportantMode: (mode: MonthlyImportantMode) => void;
   toggleMonthlyZoneMode: (mode: MonthlyImportantMode) => void;
   toggleShortTermRange: (id: ShortTermRangeId) => void;
-  addCustomPinnedDate: (date: string, label?: string) => void;
-  addCustomPinnedDatesBatch: (entries: { date: string; label?: string }[]) => void;
-  clearCustomPinnedDates: () => void;
-  setCustomDatePickMode: (active: boolean) => void;
-  deleteCustomPinnedDate: (id: string) => void;
   setSelectedAngleId: (id: string | null) => void;
   measurementScaleMode: MeasurementScaleMode;
   setMeasurementScaleMode: (mode: MeasurementScaleMode) => void;
@@ -781,7 +769,6 @@ export const useGridState = create<GridState>((set, get) => ({
       activeTieredSeedPick: tool !== "NONE" ? null : s.activeTieredSeedPick,
       activeSeedTool: tool !== "NONE" ? "NONE" : s.activeSeedTool,
       activeCustomSeedPick: tool !== "NONE" ? null : s.activeCustomSeedPick,
-      isCustomDatePickMode: tool !== "NONE" ? false : s.isCustomDatePickMode,
       activeToolbarPanel: tool !== "NONE" ? "NONE" : s.activeToolbarPanel,
       isAnglePanelOpen: tool !== "NONE" ? false : s.isAnglePanelOpen,
     })),
@@ -906,7 +893,6 @@ export const useGridState = create<GridState>((set, get) => ({
     SEASONAL: false,
     ANNIVERSARY: false,
     LONG_DURATION: false,
-    CUSTOM_PINNED: false,
   },
   circleDegreeAnchorDate: null,
   showMonthlyImportantDays: false,
@@ -914,8 +900,6 @@ export const useGridState = create<GridState>((set, get) => ({
   monthlyImportantMode: "FIXED_MONTHLY",
   monthlyZoneToggles: { ...DEFAULT_MONTHLY_ZONE_TOGGLES },
   shortTermRanges: { D7_14: false, D21_28: false, D28_34: false },
-  customPinnedDates: [],
-  isCustomDatePickMode: false,
   undoStack: [],
   redoStack: [],
   undoLastChange: () => {
@@ -934,14 +918,12 @@ export const useGridState = create<GridState>((set, get) => ({
       highestSeed: prev.highestSeed,
       customSeeds: prev.customSeeds,
       customAngles: prev.customAngles,
-      customPinnedDates: prev.customPinnedDates,
       lineDrawings: restoredLines,
       tieredSeeds: restoredSeeds,
       activeSeedTool: "NONE",
       activeCustomSeedPick: null,
       activeTieredSeedPick: null,
       seedPlacementBanner: null,
-      isCustomDatePickMode: false,
       isAngleDrawMode: false,
       activeLineTool: "NONE",
       selectedLineId: null,
@@ -974,14 +956,12 @@ export const useGridState = create<GridState>((set, get) => ({
       highestSeed: nextState.highestSeed,
       customSeeds: nextState.customSeeds,
       customAngles: nextState.customAngles,
-      customPinnedDates: nextState.customPinnedDates,
       lineDrawings: restoredLines,
       tieredSeeds: restoredSeeds,
       activeSeedTool: "NONE",
       activeCustomSeedPick: null,
       activeTieredSeedPick: null,
       seedPlacementBanner: null,
-      isCustomDatePickMode: false,
       isAngleDrawMode: false,
       activeLineTool: "NONE",
       selectedLineId: null,
@@ -1096,87 +1076,6 @@ export const useGridState = create<GridState>((set, get) => ({
     const s = get();
     s.saveCurrentScriptWorkspace(s.activeSymbol, s.timePerUnit);
   },
-  addCustomPinnedDate: (date, label) => {
-    const ms = parseISODateUTC(date);
-    if (ms === null) return;
-    const clean = formatISODateUTC(ms);
-    set((s) => {
-      if (s.customPinnedDates.some((p) => p.date === clean)) {
-        return {
-          importantDateToggles: {
-            ...s.importantDateToggles,
-            CUSTOM_PINNED: true,
-          },
-        };
-      }
-      return {
-        undoStack: captureUndoSnapshot(s, `Pin Date (${clean})`),
-        redoStack: [],
-        customPinnedDates: [
-          ...s.customPinnedDates,
-          {
-            id: `pin-${Date.now()}-${Math.random().toString(36).slice(2, 5)}`,
-            date: clean,
-            label: (label && label.trim()) || "Pin",
-          },
-        ],
-        importantDateToggles: {
-          ...s.importantDateToggles,
-          CUSTOM_PINNED: true,
-        },
-      };
-    });
-  },
-  addCustomPinnedDatesBatch: (entries) => {
-    if (!entries || entries.length === 0) return;
-    set((s) => {
-      const existingDates = new Set(s.customPinnedDates.map((p) => p.date));
-      const added: CustomPinnedDate[] = [];
-      let idx = 0;
-      for (const entry of entries) {
-        const ms = parseISODateUTC(entry.date);
-        if (ms === null) continue;
-        const clean = formatISODateUTC(ms);
-        if (existingDates.has(clean)) continue;
-        existingDates.add(clean);
-        added.push({
-          id: `pin-${Date.now()}-${idx++}-${Math.random().toString(36).slice(2, 5)}`,
-          date: clean,
-          label: (entry.label && entry.label.trim()) || "Pin",
-        });
-      }
-      if (added.length === 0) return s;
-      return {
-        undoStack: captureUndoSnapshot(s, `Add ${added.length} Pinned Dates`),
-        redoStack: [],
-        customPinnedDates: [...s.customPinnedDates, ...added],
-        importantDateToggles: {
-          ...s.importantDateToggles,
-          CUSTOM_PINNED: true,
-        },
-      };
-    });
-  },
-  deleteCustomPinnedDate: (id) =>
-    set((s) => ({
-      undoStack: captureUndoSnapshot(s, "Remove Pinned Date"),
-      redoStack: [],
-      customPinnedDates: s.customPinnedDates.filter((p) => p.id !== id),
-    })),
-  clearCustomPinnedDates: () =>
-    set((s) => ({
-      undoStack: captureUndoSnapshot(s, "Clear Pinned Dates"),
-      redoStack: [],
-      customPinnedDates: [],
-    })),
-  setCustomDatePickMode: (active) =>
-    set((s) => ({
-      isCustomDatePickMode: active,
-      activeSeedTool: active ? "NONE" : s.activeSeedTool,
-      activeTieredSeedPick: active ? null : s.activeTieredSeedPick,
-      isAngleDrawMode: active ? false : s.isAngleDrawMode,
-      activeLineTool: active ? "NONE" : s.activeLineTool,
-    })),
   // Individual Custom Gann Angle Drawing State & Actions (Never overwrites manual seeds)
   customAngles: [],
   selectedAngleId: null,
@@ -1229,7 +1128,6 @@ export const useGridState = create<GridState>((set, get) => ({
       activeSeedTool: active ? "NONE" : s.activeSeedTool,
       activeTieredSeedPick: active ? null : s.activeTieredSeedPick,
       activeLineTool: active ? "NONE" : s.activeLineTool,
-      isCustomDatePickMode: active ? false : s.isCustomDatePickMode,
       activeCustomSeedPick: active ? null : s.activeCustomSeedPick,
       hoveredAngleId: active ? null : s.hoveredAngleId,
     })),
@@ -1622,7 +1520,6 @@ export const useGridState = create<GridState>((set, get) => ({
       activeTieredSeedPick: pick,
       activeSeedTool: pick ? "NONE" : s.activeSeedTool,
       activeCustomSeedPick: pick ? null : s.activeCustomSeedPick,
-      isCustomDatePickMode: pick ? false : s.isCustomDatePickMode,
       isAngleDrawMode: pick ? false : s.isAngleDrawMode,
       activeLineTool: pick ? "NONE" : s.activeLineTool,
     })),
@@ -1818,7 +1715,6 @@ export const useGridState = create<GridState>((set, get) => ({
       activeTieredSeedPick: null,
       seedPlacementBanner: null,
       customAngles: [],
-      customPinnedDates: [],
       lineDrawings: [],
       measurementScaleMode: "PRICE_TIME",
       activeLineTool: "NONE",
@@ -1830,7 +1726,6 @@ export const useGridState = create<GridState>((set, get) => ({
         SEASONAL: false,
         ANNIVERSARY: false,
         LONG_DURATION: false,
-        CUSTOM_PINNED: false,
       },
       circleDegreeAnchorDate: null,
       showMonthlyImportantDays: false,
@@ -1853,7 +1748,6 @@ export const useGridState = create<GridState>((set, get) => ({
       isAnglePanelOpen: false,
       activeSeedTool: "NONE",
       activeCustomSeedPick: null,
-      isCustomDatePickMode: false,
       isAngleDrawMode: false,
       selectedAngleId: null,
       editingAngleId: null,
@@ -1879,7 +1773,6 @@ export const useGridState = create<GridState>((set, get) => ({
       activeTieredSeedPick: null,
       seedPlacementBanner: null,
       customAngles: snap.customAngles || [],
-      customPinnedDates: snap.customPinnedDates || [],
       lineDrawings: sanitizeLineDrawingsList(snap.lineDrawings).map((l) => {
         const activeTf = snap.timeframe || get().timePerUnit || "1D";
         const resyncCol = (dateStr: string | undefined, fallbackCol: number): number => {
@@ -1950,7 +1843,6 @@ export const useGridState = create<GridState>((set, get) => ({
       isAnglePanelOpen: false,
       activeSeedTool: "NONE",
       activeCustomSeedPick: null,
-      isCustomDatePickMode: false,
       isAngleDrawMode: false,
       selectedAngleId: null,
       editingAngleId: null,
@@ -1969,7 +1861,6 @@ export const useGridState = create<GridState>((set, get) => ({
       customSeeds: s.customSeeds,
       tieredSeeds: s.tieredSeeds,
       customAngles: s.customAngles,
-      customPinnedDates: s.customPinnedDates,
       lineDrawings: s.lineDrawings,
       measurementScaleMode: s.measurementScaleMode,
       transparentOverlay: s.transparentOverlay,

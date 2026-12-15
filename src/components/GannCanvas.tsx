@@ -24,8 +24,6 @@ import {
   buildMarkerColMap,
   CATEGORY_PRIORITY,
   resolveDateForGridCol,
-  parseISODateUTC,
-  formatISODateUTC,
   formatShortDate,
   formatCompactDayMonth,
 } from "../modules/time-cycles";
@@ -155,10 +153,6 @@ export const GannCanvas: React.FC = () => {
   const monthlyImportantLookbackMonths = useGridState((s) => s.monthlyImportantLookbackMonths);
   const monthlyZoneToggles = useGridState((s) => s.monthlyZoneToggles);
   const shortTermRanges = useGridState((s) => s.shortTermRanges);
-  const customPinnedDates = useGridState((s) => s.customPinnedDates);
-  const isCustomDatePickMode = useGridState((s) => s.isCustomDatePickMode);
-  const setCustomDatePickMode = useGridState((s) => s.setCustomDatePickMode);
-  const addCustomPinnedDate = useGridState((s) => s.addCustomPinnedDate);
   const customSeeds = useGridState((s) => s.customSeeds);
   const setActiveCustomSeedPick = useGridState((s) => s.setActiveCustomSeedPick);
   const tieredSeeds = useGridState((s) => s.tieredSeeds);
@@ -205,12 +199,11 @@ export const GannCanvas: React.FC = () => {
         highestSeed,
         tieredSeeds,
         toggles: importantDateToggles,
-        customPinnedDates,
         timePerUnit,
         activeSymbol,
         circleDegreeAnchorDate,
       }),
-    [candles, lowestSeed, highestSeed, tieredSeeds, importantDateToggles, customPinnedDates, timePerUnit, activeSymbol, circleDegreeAnchorDate]
+    [candles, lowestSeed, highestSeed, tieredSeeds, importantDateToggles, timePerUnit, activeSymbol, circleDegreeAnchorDate]
   );
 
   // O(1) lookup by gridCol (and date fallback for intraday bars on Solar Cardinal Dates — P2-3)
@@ -1278,8 +1271,7 @@ export const GannCanvas: React.FC = () => {
             dash = [8, 4];
           } else if (
             marker.category === "ANNIVERSARY" ||
-            marker.category === "LONG_DURATION" ||
-            marker.category === "CUSTOM_PINNED"
+            marker.category === "LONG_DURATION"
           ) {
             tierKey = "MAJOR";
             alpha = 0.48 * lodAlphaScale;
@@ -3264,7 +3256,6 @@ export const GannCanvas: React.FC = () => {
             live.activeCustomSeedPick ||
             live.activeTieredSeedPick ||
             live.seedPlacementBanner ||
-            live.isCustomDatePickMode ||
             live.isAngleDrawMode ||
             live.activeLineTool !== "NONE" ||
             live.activeSeedTool !== "NONE"
@@ -3274,7 +3265,6 @@ export const GannCanvas: React.FC = () => {
             setActiveTieredSeedPick(null);
             tieredSeedPreviewRef.current = null;
             setSeedPlacementBanner(null);
-            setCustomDatePickMode(false);
             setAngleDrawMode(false);
             anglePreviewRef.current = null;
             setActiveLineTool("NONE");
@@ -3656,68 +3646,6 @@ export const GannCanvas: React.FC = () => {
       return;
     }
 
-    // 0.5. From-Graph Custom Date Pick Mode (1M -> 1W -> 1D drilldown, exact 1D capture; zero seed disruption)
-    if (isCustomDatePickMode && e.button === 0) {
-      const container = containerRef.current;
-      if (!container) return;
-      const rect = container.getBoundingClientRect();
-      const screenX = e.clientX - rect.left;
-      const worldX = (screenX - pan.x) / zoom;
-      const clickedCol = Math.max(0, Math.round(worldX / baseUnit));
-
-      // O(log N) binary search for nearest candle to clickedCol
-      let nearestCandle: CandleData | null = null;
-      if (candles.length > 0) {
-        let lo = 0;
-        let hi = candles.length - 1;
-        while (lo < hi) {
-          const mid = (lo + hi) >> 1;
-          if (candles[mid].gridCol < clickedCol) lo = mid + 1;
-          else hi = mid;
-        }
-        nearestCandle = candles[lo];
-        if (
-          lo > 0 &&
-          Math.abs(candles[lo - 1].gridCol - clickedCol) < Math.abs(nearestCandle.gridCol - clickedCol)
-        ) {
-          nearestCandle = candles[lo - 1];
-        }
-      }
-
-      const tfNorm = (timePerUnit || "1D").trim();
-      if (tfNorm === "1M" || tfNorm.toUpperCase().includes("MONTH")) {
-        DataDisplayCoordinator.setTimeframe("1W");
-        setVaultSyncBadge({
-          visible: true,
-          text: "📅 Drilled 1M → 1W — click a week bar to drill down to 1D",
-          timestamp: Date.now(),
-        });
-        return;
-      }
-      if (tfNorm.toUpperCase() === "1W" || tfNorm.toUpperCase().includes("WEEK")) {
-        DataDisplayCoordinator.setTimeframe("1D");
-        setVaultSyncBadge({
-          visible: true,
-          text: "📅 Drilled 1W → 1D — click exact 1D candle to pin date",
-          timestamp: Date.now(),
-        });
-        return;
-      }
-
-      const rawTs = nearestCandle?.timestamp || resolveDateForGridCol(candles, clickedCol, timePerUnit);
-      const parsedMs = parseISODateUTC(rawTs);
-      if (parsedMs !== null) {
-        const isoDate = formatISODateUTC(parsedMs);
-        addCustomPinnedDate(isoDate, "Picked");
-        setVaultSyncBadge({
-          visible: true,
-          text: `📌 Pinned Custom Date: ${isoDate} (Rose · Click another or Esc to finish)`,
-          timestamp: Date.now(),
-        });
-      }
-      return;
-    }
-
     // 1. Primary Seed Pick — clean slate (no seed module active)
 
     if (e.button === 0 && !isAngleDrawMode && activeLineTool === "NONE" && activeSeedTool === "NONE") {
@@ -4087,8 +4015,7 @@ export const GannCanvas: React.FC = () => {
       isAngleDrawMode ||
       activeLineTool !== "NONE" ||
       activeSeedTool !== "NONE" ||
-      Boolean(activeTieredSeedPick) ||
-      isCustomDatePickMode
+      Boolean(activeTieredSeedPick)
     ) {
       return;
     }
@@ -4553,59 +4480,6 @@ export const GannCanvas: React.FC = () => {
             title="Dismiss"
           >
             ✕
-          </button>
-        </div>
-      )}
-
-      {/* Floating From-Graph Custom Date Pick Status Pill (1M -> 1W -> 1D) */}
-      {isCustomDatePickMode && (
-        <div
-          onMouseDown={(e) => e.stopPropagation()}
-          style={{
-            position: "fixed",
-            bottom: "94px",
-            left: "50%",
-            transform: "translateX(-50%)",
-            zIndex: 92,
-            display: "flex",
-            alignItems: "center",
-            gap: "8px",
-            padding: "5px 12px",
-            backgroundColor: "rgba(255, 241, 242, 0.96)",
-            border: "1.5px solid #BE185D",
-            borderRadius: "20px",
-            boxShadow: "0 4px 14px rgba(190, 24, 93, 0.18)",
-            fontFamily: "'Courier New', Courier, monospace",
-            fontSize: "10.5px",
-            color: "#881337",
-            whiteSpace: "nowrap",
-          }}
-        >
-          <strong>📍 DATE PICK ({timePerUnit || "1D"}):</strong>
-          <span>
-            {(timePerUnit || "1D") === "1M"
-              ? "Click a month bar to drill 1M → 1W"
-              : (timePerUnit || "1D").toUpperCase() === "1W"
-              ? "Click a week bar to drill 1W → 1D"
-              : (getTimeframeMinutes(timePerUnit) ?? 1440) < 1440
-              ? "Click any intraday bar to pin its date"
-              : "Click any 1D candle to pin its exact date"}
-          </span>
-          <button
-            onClick={() => setCustomDatePickMode(false)}
-            style={{
-              padding: "2px 8px",
-              fontSize: "9.5px",
-              fontWeight: "bold",
-              fontFamily: "'Courier New', Courier, monospace",
-              borderRadius: "4px",
-              border: "1px solid #BE185D",
-              backgroundColor: "#BE185D",
-              color: "#FFFFFF",
-              cursor: "pointer",
-            }}
-          >
-            Done (Esc)
           </button>
         </div>
       )}

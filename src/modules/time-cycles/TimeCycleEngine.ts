@@ -7,8 +7,7 @@ export type XAxisTimeMode = "T_PLUS_ONLY" | "CALENDAR_DATES";
 export type ImportantDateCategory =
   | "SEASONAL"
   | "ANNIVERSARY"
-  | "LONG_DURATION"
-  | "CUSTOM_PINNED";
+  | "LONG_DURATION";
 
 export type ShortTermRangeId = "D7_14" | "D21_28" | "D28_34";
 
@@ -287,12 +286,6 @@ export const IMPORTANT_DATE_COLORS: Record<
     label: "Seed & Instrument Anniversaries",
     desc: "Manual seed +365/+730/+1095d echoes + Indian instrument base/listing anniversary offsets",
   },
-  CUSTOM_PINNED: {
-    color: "#BE185D",
-    shortName: "Pinned",
-    label: "Custom Pinned Dates",
-    desc: "User-added calendar dates",
-  },
 };
 
 export const SHORT_TERM_DAY_COUNTS = [7, 10, 14, 20, 21, 23, 30, 60, 90, 120, 150, 180, 210, 240, 270, 300, 330, 360];
@@ -456,7 +449,6 @@ export function getInstrumentAnniversaryBases(symbol?: string): InstrumentAnnive
 
 // Display priority when multiple categories land on the same bar or collide on axis pills
 export const CATEGORY_PRIORITY: Record<ImportantDateCategory, number> = {
-  CUSTOM_PINNED: 4,
   ANNIVERSARY: 3,
   SEASONAL: 2,
   LONG_DURATION: 1,
@@ -935,7 +927,6 @@ export function computeImportantDateMarkers(params: {
   highestSeed: ManualSeedPoint | null;
   tieredSeeds?: TieredSeed[];
   toggles: Record<ImportantDateCategory, boolean>;
-  customPinnedDates: CustomPinnedDate[];
   timePerUnit?: string;
   activeSymbol?: string;
   circleDegreeAnchorDate?: string | null;
@@ -946,7 +937,6 @@ export function computeImportantDateMarkers(params: {
     highestSeed,
     tieredSeeds,
     toggles,
-    customPinnedDates,
     timePerUnit,
     activeSymbol,
     circleDegreeAnchorDate,
@@ -956,8 +946,7 @@ export function computeImportantDateMarkers(params: {
   const anyEnabled =
     toggles.SEASONAL ||
     toggles.ANNIVERSARY ||
-    toggles.LONG_DURATION ||
-    toggles.CUSTOM_PINNED;
+    toggles.LONG_DURATION;
   if (!anyEnabled) return [];
 
   // Cached deduplicated daily bar index (fast-path O(N) once per candles reference — P2-2)
@@ -1329,18 +1318,6 @@ export function computeImportantDateMarkers(params: {
     }
   }
 
-  // 5. CUSTOM PINNED DATES (Rose #BE185D)
-  if (toggles.CUSTOM_PINNED && customPinnedDates.length > 0) {
-    for (const pin of customPinnedDates) {
-      const ms = parseISODateUTC(pin.date);
-      if (ms === null) continue;
-      const match = findNearestCandle(ms, snapTolerance);
-      if (match) {
-        addMarker(match, "CUSTOM_PINNED", pin.label || "Pin");
-      }
-    }
-  }
-
   return Array.from(markerMap.values()).sort((a, b) => a.gridCol - b.gridCol);
 }
 
@@ -1462,7 +1439,6 @@ export function computeTimeCycleTableSummary(
     "SEASONAL",
     "LONG_DURATION",
     "ANNIVERSARY",
-    "CUSTOM_PINNED",
   ];
 
   const istNow = new Date(Date.now() + IST_OFFSET_MS);

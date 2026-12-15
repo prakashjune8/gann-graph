@@ -41,7 +41,6 @@ export type {
   MonthlyImportantBand,
   GannMonthlyChangeSpec,
   TimeCycleCategorySummary,
-  CustomPinnedDate,
   ImportantDateEntry,
   ImportantDateMarker,
   NaturalSeasonalPeriod,

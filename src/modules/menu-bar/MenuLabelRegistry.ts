@@ -111,9 +111,7 @@ export const MENU_LABEL_DEFINITIONS: readonly MenuLabelDefinition[] = [
   { key: "cycles.cat.SEASONAL", group: "TIME_CYCLES", defaultLabel: "Solar Cardinal Dates", description: "Solar Cardinal Dates toggle row" },
   { key: "cycles.cat.LONG_DURATION", group: "TIME_CYCLES", defaultLabel: "Circle Degree Dates (° & 1/8)", description: "Circle Degree Dates toggle row" },
   { key: "cycles.cat.ANNIVERSARY", group: "TIME_CYCLES", defaultLabel: "Seed & Instrument Anniversaries", description: "Seed & Instrument Anniversaries toggle row" },
-  { key: "cycles.cat.CUSTOM_PINNED", group: "TIME_CYCLES", defaultLabel: "Custom Pinned Dates", description: "Custom Pinned Dates toggle row" },
   { key: "cycles.sec.SHORT_TERM", group: "TIME_CYCLES", defaultLabel: "SHORT-TERM DAY-RANGE SHADING", description: "Short-Term Day-Range Shading header" },
-  { key: "cycles.sec.CUSTOM_DATES", group: "TIME_CYCLES", defaultLabel: "CUSTOM PINNED DATES", description: "Custom Pinned Dates section header" },
 
   // Scaling Components
   { key: "scaling.sec.HARMONIC", group: "SCALING", defaultLabel: "GANN HARMONIC SCALES (₹ / 1/8\" SQ)", description: "Harmonic Scales section header" },
