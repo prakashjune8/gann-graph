@@ -13,6 +13,7 @@ export {
   CATEGORY_PRIORITY,
   parseISODateUTC,
   formatISODateUTC,
+  sanitizeIsoAnchorDate,
   formatShortDate,
   formatCompactDayMonth,
   resolveDateForGridCol,

@@ -18,6 +18,8 @@ import {
   computeImportantDateMarkers,
   computeTimeCycleTableSummary,
   SHORT_TERM_RANGE_SPECS,
+  formatShortDate,
+  sanitizeIsoAnchorDate,
 } from "../modules/time-cycles";
 import {
   OverlaySheetRegistry,
@@ -214,6 +216,15 @@ const TimeCycleMasterTableSection: React.FC<{
   const timePerUnit = useGridState((s) => s.timePerUnit);
   const importantDateToggles = useGridState((s) => s.importantDateToggles);
   const toggleImportantDateCategory = useGridState((s) => s.toggleImportantDateCategory);
+  const circleDegreeAnchorDate = useGridState((s) => s.circleDegreeAnchorDate);
+  const setCircleDegreeAnchorDate = useGridState((s) => s.setCircleDegreeAnchorDate);
+  const [circleAnchorDraft, setCircleAnchorDraft] = useState<string>(circleDegreeAnchorDate || "");
+  const [circleAnchorError, setCircleAnchorError] = useState<string | null>(null);
+
+  useEffect(() => {
+    setCircleAnchorDraft(circleDegreeAnchorDate || "");
+    setCircleAnchorError(null);
+  }, [circleDegreeAnchorDate, activeSymbol]);
 
   const visibleActiveSeeds = useMemo(
     () =>
@@ -243,9 +254,10 @@ const TimeCycleMasterTableSection: React.FC<{
       customPinnedDates,
       timePerUnit,
       activeSymbol,
+      circleDegreeAnchorDate,
     });
     return computeTimeCycleTableSummary(markers);
-  }, [candles, lowestSeed, highestSeed, tieredSeeds, customPinnedDates, timePerUnit, activeSymbol]);
+  }, [candles, lowestSeed, highestSeed, tieredSeeds, customPinnedDates, timePerUnit, activeSymbol, circleDegreeAnchorDate]);
 
   return (
     <>
@@ -328,49 +340,160 @@ const TimeCycleMasterTableSection: React.FC<{
         const matchCount = summary?.count ?? 0;
         const nextDateStr = summary?.nextDate || "—";
         const catKey = `cycles.cat.${cat}`;
+        const applyUserCircleDate = () => {
+          const clean = sanitizeIsoAnchorDate(circleAnchorDraft);
+          if (!clean) {
+            setCircleAnchorError("Use valid YYYY-MM-DD");
+            return;
+          }
+          setCircleAnchorError(null);
+          setCircleDegreeAnchorDate(clean);
+        };
         return (
-          <button
-            key={cat}
-            type="button"
-            aria-pressed={isOn}
-            onClick={() => toggleImportantDateCategory(cat)}
-            onContextMenu={onRenameContext(catKey, info.label, `Time-Cycle Layer: ${info.label}`)}
-            title={`${info.desc} (Right-click to rename)`}
-            style={{
-              ...buttonStyle,
-              display: "flex",
-              alignItems: "center",
-              justifyContent: "space-between",
-              gap: "6px",
-              width: "100%",
-              padding: "5px 8px",
-              backgroundColor: isOn ? `${info.color}16` : "#FFFFFF",
-              borderColor: isOn ? info.color : "rgba(74, 120, 102, 0.30)",
-              color: isOn ? info.color : "#555",
-              fontWeight: isOn ? "bold" : "normal",
-              fontSize: "9.5px",
-            }}
-          >
-            <span style={{ display: "flex", alignItems: "center", gap: "6px", minWidth: 0, overflow: "hidden" }}>
-              <span
-                style={{
-                  width: "8px",
-                  height: "8px",
-                  borderRadius: "50%",
-                  backgroundColor: info.color,
-                  display: "inline-block",
-                  flexShrink: 0,
-                }}
-              />
-              <span style={{ overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
-                {getLabel(catKey, info.label)}
+          <React.Fragment key={cat}>
+            <button
+              type="button"
+              aria-pressed={isOn}
+              onClick={() => toggleImportantDateCategory(cat)}
+              onContextMenu={onRenameContext(catKey, info.label, `Time-Cycle Layer: ${info.label}`)}
+              title={`${info.desc} (Right-click to rename)`}
+              style={{
+                ...buttonStyle,
+                display: "flex",
+                alignItems: "center",
+                justifyContent: "space-between",
+                gap: "6px",
+                width: "100%",
+                padding: "5px 8px",
+                backgroundColor: isOn ? `${info.color}16` : "#FFFFFF",
+                borderColor: isOn ? info.color : "rgba(74, 120, 102, 0.30)",
+                color: isOn ? info.color : "#555",
+                fontWeight: isOn ? "bold" : "normal",
+                fontSize: "9.5px",
+              }}
+            >
+              <span style={{ display: "flex", alignItems: "center", gap: "6px", minWidth: 0, overflow: "hidden" }}>
+                <span
+                  style={{
+                    width: "8px",
+                    height: "8px",
+                    borderRadius: "50%",
+                    backgroundColor: info.color,
+                    display: "inline-block",
+                    flexShrink: 0,
+                  }}
+                />
+                <span style={{ overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
+                  {getLabel(catKey, info.label)}
+                </span>
               </span>
-            </span>
-            <span style={{ display: "flex", alignItems: "center", gap: "5px", flexShrink: 0, whiteSpace: "nowrap" }}>
-              <span style={{ fontSize: "8.5px", opacity: 0.78 }}>{nextDateStr} · ({matchCount})</span>
-              <span>{isOn ? "✓ ON" : "OFF"}</span>
-            </span>
-          </button>
+              <span style={{ display: "flex", alignItems: "center", gap: "5px", flexShrink: 0, whiteSpace: "nowrap" }}>
+                <span style={{ fontSize: "8.5px", opacity: 0.78 }}>{nextDateStr} · ({matchCount})</span>
+                <span>{isOn ? "✓ ON" : "OFF"}</span>
+              </span>
+            </button>
+            {cat === "LONG_DURATION" && (
+              <div
+                style={{
+                  marginTop: "-2px",
+                  marginBottom: "2px",
+                  padding: "4px 6px",
+                  backgroundColor: circleDegreeAnchorDate ? "#F5F3FF" : "#FAF9F5",
+                  border: `1px solid ${circleDegreeAnchorDate ? "rgba(124, 58, 237, 0.45)" : "rgba(124, 58, 237, 0.22)"}`,
+                  borderRadius: "4px",
+                  display: "flex",
+                  flexDirection: "column",
+                  gap: "3px",
+                }}
+              >
+                <div
+                  style={{
+                    display: "flex",
+                    alignItems: "center",
+                    justifyContent: "space-between",
+                    gap: "4px",
+                    fontSize: "8px",
+                    color: "#5B21B6",
+                  }}
+                >
+                  <span style={{ fontWeight: "bold" }}>User-Defined Date</span>
+                  <span style={{ opacity: 0.85 }}>
+                    {circleDegreeAnchorDate
+                      ? `Anchor: ${formatShortDate(circleDegreeAnchorDate)} (U)`
+                      : "Auto: Seed / Origin"}
+                  </span>
+                </div>
+                <div style={{ display: "flex", alignItems: "center", gap: "4px" }}>
+                  <input
+                    type="date"
+                    value={circleAnchorDraft}
+                    onChange={(e) => {
+                      setCircleAnchorDraft(e.target.value);
+                      if (circleAnchorError) setCircleAnchorError(null);
+                    }}
+                    onKeyDown={(e) => {
+                      if (e.key === "Enter") {
+                        e.preventDefault();
+                        applyUserCircleDate();
+                      }
+                    }}
+                    title="Pick or type a custom anchor date (YYYY-MM-DD) for Circle Degree Dates"
+                    style={{
+                      flex: 1,
+                      minWidth: 0,
+                      padding: "2px 4px",
+                      fontSize: "8.5px",
+                      fontFamily: "'Courier New', Courier, monospace",
+                      border: "1px solid rgba(124, 58, 237, 0.40)",
+                      borderRadius: "3px",
+                      backgroundColor: "#FFFFFF",
+                      color: "#2C3E35",
+                    }}
+                  />
+                  <button
+                    type="button"
+                    onClick={applyUserCircleDate}
+                    style={{
+                      ...buttonStyle,
+                      padding: "2px 6px",
+                      fontSize: "8.5px",
+                      fontWeight: "bold",
+                      backgroundColor: "#7C3AED",
+                      borderColor: "#6D28D9",
+                      color: "#FFFFFF",
+                    }}
+                    title="Project repeating 360° Circle Degree Dates from this date"
+                  >
+                    Apply
+                  </button>
+                  {circleDegreeAnchorDate && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setCircleAnchorDraft("");
+                        setCircleAnchorError(null);
+                        setCircleDegreeAnchorDate(null);
+                      }}
+                      style={{
+                        ...buttonStyle,
+                        padding: "2px 5px",
+                        fontSize: "8.5px",
+                        backgroundColor: "#FFFFFF",
+                        borderColor: "rgba(124, 58, 237, 0.40)",
+                        color: "#5B21B6",
+                      }}
+                      title="Clear user-defined date and return to automatic Seed / Origin anchor"
+                    >
+                      Auto
+                    </button>
+                  )}
+                </div>
+                {circleAnchorError && (
+                  <div style={{ fontSize: "8px", color: "#B91C1C" }}>{circleAnchorError}</div>
+                )}
+              </div>
+            )}
+          </React.Fragment>
         );
       })}
     </>

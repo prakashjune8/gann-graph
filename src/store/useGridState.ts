@@ -29,6 +29,7 @@ import {
   CustomPinnedDate,
   parseISODateUTC,
   formatISODateUTC,
+  sanitizeIsoAnchorDate,
 } from "../modules/time-cycles";
 import {
   TransparentOverlayConfig,
@@ -42,6 +43,7 @@ import {
 let userTouchedTransparentOverlay = false;
 let userTouchedXAxisTimeMode = false;
 const userTouchedImportantDateSymbols = new Set<string>();
+const userTouchedCircleAnchorSymbols = new Set<string>();
 const userTouchedSeedSymbols = new Set<string>();
 let overlaySaveDebounceTimer: ReturnType<typeof setTimeout> | null = null;
 function scheduleTransparentOverlayWorkspaceSave(
@@ -340,6 +342,7 @@ export interface GridState {
   // Dual X-Axis Time Display & Color-Coded Important Dates State
   xAxisTimeMode: XAxisTimeMode;
   importantDateToggles: Record<ImportantDateCategory, boolean>;
+  circleDegreeAnchorDate: string | null;
   shortTermRanges: Record<ShortTermRangeId, boolean>;
   customPinnedDates: CustomPinnedDate[];
   isCustomDatePickMode: boolean;
@@ -383,6 +386,7 @@ export interface GridState {
   // Actions
   setXAxisTimeMode: (mode: XAxisTimeMode) => void;
   toggleImportantDateCategory: (cat: ImportantDateCategory) => void;
+  setCircleDegreeAnchorDate: (date: string | null) => void;
   toggleShortTermRange: (id: ShortTermRangeId) => void;
   addCustomPinnedDate: (date: string, label?: string) => void;
   addCustomPinnedDatesBatch: (entries: { date: string; label?: string }[]) => void;
@@ -891,6 +895,7 @@ export const useGridState = create<GridState>((set, get) => ({
     LONG_DURATION: false,
     CUSTOM_PINNED: false,
   },
+  circleDegreeAnchorDate: null,
   shortTermRanges: { D7_14: false, D21_28: false, D28_34: false },
   customPinnedDates: [],
   isCustomDatePickMode: false,
@@ -1001,6 +1006,25 @@ export const useGridState = create<GridState>((set, get) => ({
         [cat]: !s.importantDateToggles[cat],
       },
     }));
+    const s = get();
+    s.saveCurrentScriptWorkspace(s.activeSymbol, s.timePerUnit);
+  },
+  setCircleDegreeAnchorDate: (date) => {
+    const activeSym = (get().activeSymbol || "NIFTY 50").trim().toUpperCase();
+    const clean = sanitizeIsoAnchorDate(date);
+    userTouchedCircleAnchorSymbols.add(activeSym);
+    if (clean) {
+      userTouchedImportantDateSymbols.add(activeSym);
+      set((s) => ({
+        circleDegreeAnchorDate: clean,
+        importantDateToggles: {
+          ...s.importantDateToggles,
+          LONG_DURATION: true,
+        },
+      }));
+    } else {
+      set({ circleDegreeAnchorDate: null });
+    }
     const s = get();
     s.saveCurrentScriptWorkspace(s.activeSymbol, s.timePerUnit);
   },
@@ -1742,6 +1766,7 @@ export const useGridState = create<GridState>((set, get) => ({
         LONG_DURATION: false,
         CUSTOM_PINNED: false,
       },
+      circleDegreeAnchorDate: null,
       shortTermRanges: { D7_14: false, D21_28: false, D28_34: false },
       showSwingVisualizer: false,
       showTopAxis: true,
@@ -1817,6 +1842,7 @@ export const useGridState = create<GridState>((set, get) => ({
           }
         : { ...DEFAULT_MASTER_360_CIRCLE_CONFIG, enabled: false },
       importantDateToggles: sanitizeImportantDateToggles(snap.importantDateToggles),
+      circleDegreeAnchorDate: sanitizeIsoAnchorDate(snap.circleDegreeAnchorDate),
       shortTermRanges: {
         D7_14: Boolean(snap.shortTermRanges?.D7_14),
         D21_28: Boolean(snap.shortTermRanges?.D21_28),
@@ -1869,6 +1895,7 @@ export const useGridState = create<GridState>((set, get) => ({
       transparentOverlay: s.transparentOverlay,
       master360Circle: s.master360Circle,
       importantDateToggles: s.importantDateToggles,
+      circleDegreeAnchorDate: s.circleDegreeAnchorDate,
       shortTermRanges: s.shortTermRanges,
       showSwingVisualizer: s.showSwingVisualizer,
       showTopAxis: s.showTopAxis,
@@ -2393,6 +2420,12 @@ onWorkspacesHydrated(() => {
       );
       if (togglesDiffer) {
         updates.importantDateToggles = diskToggles;
+      }
+    }
+    if (!userTouchedCircleAnchorSymbols.has(sym)) {
+      const diskCircleAnchor = sanitizeIsoAnchorDate(snap.circleDegreeAnchorDate);
+      if (diskCircleAnchor !== s.circleDegreeAnchorDate) {
+        updates.circleDegreeAnchorDate = diskCircleAnchor;
       }
     }
   }

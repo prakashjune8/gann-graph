@@ -5,6 +5,7 @@ import {
   ImportantDateCategory,
   ShortTermRangeId,
   CustomPinnedDate,
+  sanitizeIsoAnchorDate,
 } from "../modules/time-cycles";
 import {
   TransparentOverlayConfig,
@@ -89,6 +90,7 @@ export interface ScriptWorkspaceSnapshot {
   transparentOverlay: TransparentOverlayConfig;
   master360Circle?: Master360CircleConfig;
   importantDateToggles: Record<ImportantDateCategory, boolean>;
+  circleDegreeAnchorDate?: string | null;
   shortTermRanges: Record<ShortTermRangeId, boolean>;
   showSwingVisualizer?: boolean;
   showTopAxis?: boolean;
@@ -129,6 +131,7 @@ export function hasMeaningfulScriptWork(snap: ScriptWorkspaceSnapshot): boolean 
   if (snap.customScaleLocked || snap.scaleLockMode !== "AUTO_FIT") return true;
   if (snap.timeframe && snap.timeframe !== "1D") return true;
   if (Object.values(sanitizeImportantDateToggles(snap.importantDateToggles)).some(Boolean)) return true;
+  if (sanitizeIsoAnchorDate(snap.circleDegreeAnchorDate)) return true;
   if (Object.values(snap.shortTermRanges || {}).some(Boolean)) return true;
   return false;
 }
@@ -503,6 +506,7 @@ export function loadScriptWorkspace(symbol: string): ScriptWorkspaceSnapshot | n
     measurementScaleMode: cleanScaleMode,
     transparentOverlay: sanitizeTransparentOverlayConfig(snap?.transparentOverlay),
     importantDateToggles: sanitizeImportantDateToggles(snap?.importantDateToggles),
+    circleDegreeAnchorDate: sanitizeIsoAnchorDate(snap?.circleDegreeAnchorDate),
     lowestSeed: derivedAnchors.lowestSeed,
     highestSeed: derivedAnchors.highestSeed,
     customSeeds: derivedAnchors.customSeeds,

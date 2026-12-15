@@ -150,6 +150,7 @@ export const GannCanvas: React.FC = () => {
   const addCustomAngle = useGridState((s) => s.addCustomAngle);
   const xAxisTimeMode = useGridState((s) => s.xAxisTimeMode);
   const importantDateToggles = useGridState((s) => s.importantDateToggles);
+  const circleDegreeAnchorDate = useGridState((s) => s.circleDegreeAnchorDate);
   const shortTermRanges = useGridState((s) => s.shortTermRanges);
   const customPinnedDates = useGridState((s) => s.customPinnedDates);
   const isCustomDatePickMode = useGridState((s) => s.isCustomDatePickMode);
@@ -204,8 +205,9 @@ export const GannCanvas: React.FC = () => {
         customPinnedDates,
         timePerUnit,
         activeSymbol,
+        circleDegreeAnchorDate,
       }),
-    [candles, lowestSeed, highestSeed, tieredSeeds, importantDateToggles, customPinnedDates, timePerUnit, activeSymbol]
+    [candles, lowestSeed, highestSeed, tieredSeeds, importantDateToggles, customPinnedDates, timePerUnit, activeSymbol, circleDegreeAnchorDate]
   );
 
   // O(1) lookup by gridCol (and date fallback for intraday bars on Solar Cardinal Dates — P2-3)

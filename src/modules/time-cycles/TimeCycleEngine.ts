@@ -772,6 +772,16 @@ function getCachedDailyIndex(candles: CandleData[]): { col: number; date: string
   return parsed;
 }
 
+export function sanitizeIsoAnchorDate(raw: unknown): string | null {
+  if (typeof raw !== "string") return null;
+  const trimmed = raw.trim();
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(trimmed)) return null;
+  const ms = parseISODateUTC(trimmed);
+  if (ms === null) return null;
+  const roundTrip = formatISODateUTC(ms);
+  return roundTrip === trimmed ? trimmed : null;
+}
+
 export function computeImportantDateMarkers(params: {
   candles: CandleData[];
   lowestSeed: ManualSeedPoint | null;
@@ -781,8 +791,19 @@ export function computeImportantDateMarkers(params: {
   customPinnedDates: CustomPinnedDate[];
   timePerUnit?: string;
   activeSymbol?: string;
+  circleDegreeAnchorDate?: string | null;
 }): ImportantDateMarker[] {
-  const { candles, lowestSeed, highestSeed, tieredSeeds, toggles, customPinnedDates, timePerUnit, activeSymbol } = params;
+  const {
+    candles,
+    lowestSeed,
+    highestSeed,
+    tieredSeeds,
+    toggles,
+    customPinnedDates,
+    timePerUnit,
+    activeSymbol,
+    circleDegreeAnchorDate,
+  } = params;
   if (!candles || candles.length === 0) return [];
 
   const anyEnabled =
@@ -1043,13 +1064,36 @@ export function computeImportantDateMarkers(params: {
   }
 
   // 3. CIRCLE DEGREE DATES (Violet #7C3AED): 45° (1/8) .. 360° (8/8) + 144d across repeating 360° circle revolutions
-  // Projects every repeating 360° circle (C1, C2, ..., C<n>) from each active seed through the current chart window
-  // and future horizon, explicitly noting the circle number on both top badges and Calendar X-axis pills.
+  // Supports optional user-defined anchor date (circleDegreeAnchorDate); otherwise anchors to active Manual Seeds / Origin Base.
+  // Projects every repeating 360° circle (C1, C2, ..., C<n>) through the current chart window and future horizon,
+  // explicitly noting the circle number on both top badges and Calendar X-axis pills.
   if (toggles.LONG_DURATION) {
     const futureHorizonMs = maxMs + (isIntraday ? 365 : 730) * MS_PER_DAY;
     const CIRCLE_MS = 360 * MS_PER_DAY;
+    const cleanUserAnchor = sanitizeIsoAnchorDate(circleDegreeAnchorDate);
+    const userAnchorMs = cleanUserAnchor ? parseISODateUTC(cleanUserAnchor) : null;
+    const circleSeeds =
+      userAnchorMs !== null
+        ? [{ ms: userAnchorMs, prefix: "U" }]
+        : activeSeeds;
+    const circleMultiSeed = userAnchorMs === null && circleSeeds.length > 1;
+    const isUserAnchored = userAnchorMs !== null;
 
-    for (const seed of activeSeeds) {
+    for (const seed of circleSeeds) {
+      // Mark the user-defined anchor origin (0°) when it falls inside the visible/future window
+      if (isUserAnchored && seed.ms <= futureHorizonMs && (!isIntraday || seed.ms >= minMs)) {
+        const originResolved = resolveCalendarOrFutureCol(seed.ms);
+        if (originResolved) {
+          addMarker(
+            originResolved,
+            "LONG_DURATION",
+            `User Anchor 0° (${cleanUserAnchor})`,
+            "U·0°",
+            `${seed.ms}:0`
+          );
+        }
+      }
+
       const startRev = isIntraday
         ? Math.max(0, Math.floor((minMs - seed.ms) / CIRCLE_MS))
         : 0;
@@ -1072,19 +1116,20 @@ export function computeImportantDateMarkers(params: {
           if (resolved) {
             emittedDays.add(totalDays);
             const isFullCircle = spec.days === 360;
+            const prefixTag = isUserAnchored ? "U" : circleMultiSeed ? seed.prefix : "";
             const fullTag = isFullCircle
-              ? multiSeed
-                ? `${seed.prefix}: ${cycleNum}×360° (${totalDays}d)`
+              ? prefixTag
+                ? `${prefixTag}: ${cycleNum}×360° (${totalDays}d)`
                 : `${cycleNum}×360° (${totalDays}d)`
-              : multiSeed
-              ? `${seed.prefix}: C${cycleNum} ${spec.tag}`
+              : prefixTag
+              ? `${prefixTag}: C${cycleNum} ${spec.tag}`
               : `C${cycleNum} ${spec.tag}`;
             const compactPill = isFullCircle
-              ? multiSeed
-                ? `${seed.prefix}·${cycleNum}×360°`
+              ? prefixTag
+                ? `${prefixTag}·${cycleNum}×360°`
                 : `${cycleNum}×360°`
-              : multiSeed
-              ? `${seed.prefix}·C${cycleNum}·${spec.pillTag}`
+              : prefixTag
+              ? `${prefixTag}·C${cycleNum}·${spec.pillTag}`
               : `C${cycleNum}·${spec.pillTag}`;
             addMarker(
               resolved,
@@ -1104,8 +1149,9 @@ export function computeImportantDateMarkers(params: {
         if (isIntraday && targetMs < minMs) continue;
         const resolved = resolveCalendarOrFutureCol(targetMs);
         if (resolved) {
-          const fullTag = multiSeed ? `${seed.prefix}: ${cyc.tag}` : cyc.tag;
-          const compactPill = multiSeed ? `${seed.prefix}·${cyc.pillTag}` : cyc.pillTag;
+          const prefixTag = isUserAnchored ? "U" : circleMultiSeed ? seed.prefix : "";
+          const fullTag = prefixTag ? `${prefixTag}: ${cyc.tag}` : cyc.tag;
+          const compactPill = prefixTag ? `${prefixTag}·${cyc.pillTag}` : cyc.pillTag;
           addMarker(resolved, "LONG_DURATION", fullTag, compactPill, `${seed.ms}:${cyc.days}`);
         }
       }
