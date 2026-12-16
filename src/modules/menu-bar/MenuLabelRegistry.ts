@@ -9,6 +9,7 @@ export type MenuLabelGroup =
   | "OVERLAYS"
   | "SHEETS"
   | "TIME_CYCLES"
+  | "TIME_BY_DEGREES"
   | "SCALING";
 
 export interface MenuLabelDefinition {
@@ -27,6 +28,7 @@ export const MENU_LABEL_GROUP_TITLES: Record<MenuLabelGroup, string> = {
   OVERLAYS: "Overlays Shelf Components",
   SHEETS: "Transparent Sheet Components",
   TIME_CYCLES: "Time Cycles Components",
+  TIME_BY_DEGREES: "Time by Degrees Components",
   SCALING: "Scaling Shelf Components",
 };
 
@@ -39,6 +41,7 @@ export const MENU_LABEL_DEFINITIONS: readonly MenuLabelDefinition[] = [
   { key: "frontline.OVERLAYS", group: "FRONTLINE", defaultLabel: "Overlays", description: "Frontline Overlays menu button" },
   { key: "frontline.SHEETS", group: "FRONTLINE", defaultLabel: "Sheet", description: "Frontline Transparent Sheet menu button" },
   { key: "frontline.TIME_CYCLES", group: "FRONTLINE", defaultLabel: "Cycles", description: "Frontline Time Cycles menu button" },
+  { key: "frontline.TIME_BY_DEGREES", group: "FRONTLINE", defaultLabel: "TBD", description: "Frontline Time by Degrees menu button" },
   { key: "frontline.SCALING", group: "FRONTLINE", defaultLabel: "Scale", description: "Frontline Scale prefix (shown beside ₹/sq when customized)" },
 
   // Timeframe Shelf Components
@@ -115,6 +118,9 @@ export const MENU_LABEL_DEFINITIONS: readonly MenuLabelDefinition[] = [
   { key: "cycles.monthly.CORE_10", group: "TIME_CYCLES", defaultLabel: "Core 10 Seasonal", description: "Core 10 Seasonal shaded push button" },
   { key: "cycles.monthly.FIXED_MONTHLY", group: "TIME_CYCLES", defaultLabel: "Monthly 1–15–EOM", description: "Monthly 1-15-EOM shaded push button" },
   { key: "cycles.monthly.FULL_12_MONTH", group: "TIME_CYCLES", defaultLabel: "Complete 12-Mo Table", description: "Complete 12-Month Table shaded push button" },
+
+  // Time by Degrees Components (Standalone)
+  { key: "tbd.HEADER", group: "TIME_BY_DEGREES", defaultLabel: "TIME BY DEGREES (SOLAR 360°)", description: "Time by Degrees popover header" },
 
   // Scaling Components
   { key: "scaling.sec.HARMONIC", group: "SCALING", defaultLabel: "GANN HARMONIC SCALES (₹ / 1/8\" SQ)", description: "Harmonic Scales section header" },

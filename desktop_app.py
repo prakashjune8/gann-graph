@@ -5,6 +5,8 @@ import json
 import math
 import time
 import atexit
+import hashlib
+import shutil
 import tempfile
 import threading
 import webview
@@ -75,6 +77,7 @@ class VaultJsApi:
         self._lines_lock = threading.Lock()
         self._workspaces_lock = threading.Lock()
         self._sheets_lock = threading.Lock()
+        self._tbd_lock = threading.Lock()
 
     def set_window(self, window):
         self._window = window
@@ -562,6 +565,282 @@ class VaultJsApi:
             except Exception as e:
                 print(f"[DESKTOP-APP] Failed to save script workspaces to {path}: {e}", flush=True)
                 return {"success": False, "path": path, "message": str(e)}
+
+    # ── Standalone Time by Degrees (TBD) Offline Ephemeris Cache & Config Persistence ──
+    def _get_ephemeris_cache_dir(self):
+        vault_root = r"D:\GannMarketVault"
+        if os.path.isdir(vault_root):
+            target_dir = os.path.join(vault_root, "ephemeris_cache")
+        else:
+            local_app = os.environ.get("LOCALAPPDATA") or os.path.expanduser("~")
+            target_dir = os.path.join(local_app, "GannDraftingDesk", "ephemeris_cache")
+        os.makedirs(target_dir, exist_ok=True)
+        return target_dir
+
+    def _get_tbd_configs_path(self):
+        return os.path.join(self._get_ephemeris_cache_dir(), "tbd_configs.json")
+
+    def _get_tbd_ephemeris_cache_path(self):
+        return os.path.join(self._get_ephemeris_cache_dir(), "solar_ephemeris_ist.json")
+
+    def _atomic_write_verified_json(self, path, payload_dict):
+        """Write JSON to .tmp, verify parse + SHA-256 checksum, backup previous file to .bak, then atomically swap."""
+        raw_text = json.dumps(payload_dict, indent=2, ensure_ascii=False, allow_nan=False)
+        raw_bytes = raw_text.encode("utf-8")
+        digest = hashlib.sha256(raw_bytes).hexdigest()
+        tmp_path = f"{path}.{threading.get_ident()}.tmp"
+        bak_path = f"{path}.bak"
+        with open(tmp_path, "wb") as f:
+            f.write(raw_bytes)
+            f.flush()
+            try:
+                os.fsync(f.fileno())
+            except Exception:
+                pass
+        # Verify written bytes and checksum before swapping
+        with open(tmp_path, "rb") as vf:
+            verify_bytes = vf.read()
+        if hashlib.sha256(verify_bytes).hexdigest() != digest:
+            try:
+                os.remove(tmp_path)
+            except Exception:
+                pass
+            raise IOError("Checksum verification failed for atomic TBD cache write.")
+        json.loads(verify_bytes.decode("utf-8"))
+        if os.path.isfile(path):
+            try:
+                shutil.copy2(path, bak_path)
+            except Exception:
+                pass
+        os.replace(tmp_path, path)
+        return digest
+
+    def _sanitize_tbd_configs_map(self, raw_map):
+        clean = {}
+        if not isinstance(raw_map, dict):
+            return clean
+        for raw_sym, cfg in raw_map.items():
+            sym = str(raw_sym or "").strip().upper()
+            if not sym or _BULLION_RE.search(sym):
+                continue
+            if not isinstance(cfg, dict):
+                continue
+            enabled = bool(cfg.get("enabled", False))
+            anchor_kind = cfg.get("anchorKind") if cfg.get("anchorKind") in ("BIRTH", "SWING") else "BIRTH"
+            circle_mode = cfg.get("circleMode") if cfg.get("circleMode") in ("ELLIPTICAL_SOLAR", "LINEAR_DEGREE_DAY") else "ELLIPTICAL_SOLAR"
+            angle_tier = cfg.get("angleTier") if cfg.get("angleTier") in ("FULL_GANN", "EIGHTHS_45", "STANDARD_30", "MULTI_REV", "CUSTOM") else "FULL_GANN"
+            raw_angles = cfg.get("angles")
+            angles = []
+            seen = set()
+            if isinstance(raw_angles, list):
+                for a in raw_angles:
+                    try:
+                        v = float(a)
+                    except (TypeError, ValueError):
+                        continue
+                    if not math.isfinite(v) or v <= 0 or v > 3600:
+                        continue
+                    r = round(v, 2)
+                    if r not in seen:
+                        seen.add(r)
+                        angles.append(r)
+            if not angles:
+                angles = [30.0, 45.0, 60.0, 90.0, 105.0, 120.0, 135.0, 144.0, 150.0, 180.0, 210.0, 225.0, 240.0, 270.0, 300.0, 315.0, 330.0, 360.0]
+            angles.sort()
+            try:
+                look_ahead = int(round(float(cfg.get("lookAheadYears", 1))))
+            except (TypeError, ValueError):
+                look_ahead = 1
+            look_ahead = max(1, min(5, look_ahead))
+            birth_dt = str(cfg.get("birthDate") or "")[:10]
+            first_dt = str(cfg.get("firstTradeDate") or "")[:10]
+            swing_dt = str(cfg.get("swingDate") or "")[:10]
+            clean[sym] = {
+                "enabled": enabled,
+                "anchorKind": anchor_kind,
+                "birthDate": birth_dt if birth_dt else None,
+                "birthLabel": str(cfg.get("birthLabel") or "Instrument Birth")[:80],
+                "useFirstTradeDate": bool(cfg.get("useFirstTradeDate", False)),
+                "firstTradeDate": first_dt if first_dt else None,
+                "swingDate": swing_dt if swing_dt else None,
+                "linkedSeedId": str(cfg.get("linkedSeedId") or "")[:80] if cfg.get("linkedSeedId") else None,
+                "circleMode": circle_mode,
+                "angleTier": angle_tier,
+                "angles": angles[:64],
+                "lookAheadYears": look_ahead,
+                "repeatCurrentWindow": bool(cfg.get("repeatCurrentWindow", True)),
+            }
+        return clean
+
+    def load_tbd_configs(self):
+        path = self._get_tbd_configs_path()
+        bak_path = f"{path}.bak"
+        with self._tbd_lock:
+            for candidate in (path, bak_path):
+                if not os.path.isfile(candidate):
+                    continue
+                try:
+                    with open(candidate, "r", encoding="utf-8") as f:
+                        data = json.load(f)
+                    raw_map = data.get("bySymbol", {}) if isinstance(data, dict) else {}
+                    return {"success": True, "bySymbol": self._sanitize_tbd_configs_map(raw_map), "path": candidate}
+                except Exception as e:
+                    print(f"[DESKTOP-APP] Failed to read TBD configs from {candidate}: {e}", flush=True)
+            return {"success": True, "bySymbol": {}, "path": path}
+
+    def save_tbd_configs(self, payload=None):
+        path = self._get_tbd_configs_path()
+        with self._tbd_lock:
+            try:
+                raw_map = payload.get("bySymbol", {}) if isinstance(payload, dict) else {}
+                clean = self._sanitize_tbd_configs_map(raw_map)
+                digest = self._atomic_write_verified_json(
+                    path,
+                    {"version": 1, "updatedAt": time.strftime("%Y-%m-%dT%H:%M:%S"), "bySymbol": clean},
+                )
+                return {"success": True, "symbols": len(clean), "sha256": digest, "path": path}
+            except Exception as e:
+                print(f"[DESKTOP-APP] Failed to save TBD configs to {path}: {e}", flush=True)
+                return {"success": False, "path": path, "message": str(e)}
+
+    def _read_tbd_ephemeris_rows_unlocked(self):
+        path = self._get_tbd_ephemeris_cache_path()
+        bak_path = f"{path}.bak"
+        for candidate in (path, bak_path):
+            if not os.path.isfile(candidate):
+                continue
+            try:
+                with open(candidate, "r", encoding="utf-8") as f:
+                    data = json.load(f)
+                if isinstance(data, dict) and isinstance(data.get("rows"), dict):
+                    return data, candidate
+            except Exception as e:
+                print(f"[DESKTOP-APP] Failed to read TBD ephemeris cache {candidate}: {e}", flush=True)
+        return None, path
+
+    def _build_tbd_cache_meta(self, data, path):
+        if not isinstance(data, dict) or not isinstance(data.get("rows"), dict) or len(data["rows"]) == 0:
+            return {
+                "success": True,
+                "available": False,
+                "startYear": 0,
+                "endYear": 0,
+                "rowCount": 0,
+                "source": "ANALYTICAL_BUILTIN",
+                "lastUpdated": None,
+                "path": path,
+            }
+        dates = sorted(data["rows"].keys())
+        try:
+            start_year = int(dates[0][:4])
+            end_year = int(dates[-1][:4])
+        except Exception:
+            start_year, end_year = 0, 0
+        return {
+            "success": True,
+            "available": True,
+            "startYear": start_year,
+            "endYear": end_year,
+            "rowCount": len(dates),
+            "source": str(data.get("source") or "OFFLINE_CACHE"),
+            "lastUpdated": data.get("updatedAt"),
+            "path": path,
+        }
+
+    def get_tbd_ephemeris_meta(self):
+        with self._tbd_lock:
+            data, path = self._read_tbd_ephemeris_rows_unlocked()
+            return self._build_tbd_cache_meta(data, path)
+
+    def save_tbd_ephemeris_cache(self, payload=None):
+        path = self._get_tbd_ephemeris_cache_path()
+        with self._tbd_lock:
+            try:
+                rows_in = payload.get("rows", []) if isinstance(payload, dict) else []
+                merge = bool(payload.get("merge", True)) if isinstance(payload, dict) else True
+                source = str(payload.get("source") or "OFFLINE_CACHE")[:48] if isinstance(payload, dict) else "OFFLINE_CACHE"
+                existing_rows = {}
+                if merge:
+                    prev_data, _ = self._read_tbd_ephemeris_rows_unlocked()
+                    if isinstance(prev_data, dict) and isinstance(prev_data.get("rows"), dict):
+                        existing_rows.update(prev_data["rows"])
+                date_re = re.compile(r"^\d{4}-\d{2}-\d{2}$")
+                for item in rows_in:
+                    if not isinstance(item, dict):
+                        continue
+                    dt = str(item.get("date") or "").strip()[:10]
+                    if not date_re.match(dt):
+                        continue
+                    try:
+                        lam = float(item.get("lambdaDeg"))
+                    except (TypeError, ValueError):
+                        continue
+                    if not math.isfinite(lam):
+                        continue
+                    existing_rows[dt] = round(((lam % 360.0) + 360.0) % 360.0, 6)
+                out_payload = {
+                    "version": 1,
+                    "source": source,
+                    "updatedAt": time.strftime("%Y-%m-%dT%H:%M:%S"),
+                    "rows": existing_rows,
+                }
+                self._atomic_write_verified_json(path, out_payload)
+                return self._build_tbd_cache_meta(out_payload, path)
+            except Exception as e:
+                print(f"[DESKTOP-APP] Failed to save TBD ephemeris cache: {e}", flush=True)
+                return {"success": False, "available": False, "startYear": 0, "endYear": 0, "rowCount": 0, "source": "ANALYTICAL_BUILTIN", "lastUpdated": None, "message": str(e)}
+
+    def import_tbd_ephemeris_file(self):
+        if not self._window:
+            return {"success": False, "message": "Desktop window unavailable."}
+        file_types = (
+            "Ephemeris Files (*.csv;*.json)",
+            "CSV Files (*.csv)",
+            "JSON Files (*.json)",
+            "All Files (*.*)",
+        )
+        res = self._window.create_file_dialog(
+            webview.OPEN_FILENAME_DIALOG,
+            allow_multiple=False,
+            file_types=file_types,
+        )
+        if not res or len(res) == 0:
+            return {"success": False, "cancelled": True, "message": "Import cancelled."}
+        src_path = res[0]
+        try:
+            date_re = re.compile(r"^(\d{4}-\d{2}-\d{2})")
+            parsed_rows = []
+            if src_path.lower().endswith(".json"):
+                with open(src_path, "r", encoding="utf-8") as f:
+                    raw = json.load(f)
+                if isinstance(raw, dict) and isinstance(raw.get("rows"), dict):
+                    for dt, lam in raw["rows"].items():
+                        parsed_rows.append({"date": str(dt)[:10], "lambdaDeg": float(lam)})
+                elif isinstance(raw, list):
+                    for item in raw:
+                        if isinstance(item, dict) and "date" in item and ("lambdaDeg" in item or "longitude" in item):
+                            lam_val = item.get("lambdaDeg", item.get("longitude"))
+                            parsed_rows.append({"date": str(item["date"])[:10], "lambdaDeg": float(lam_val)})
+            else:
+                with open(src_path, "r", encoding="utf-8", errors="ignore") as f:
+                    for line in f:
+                        parts = [p.strip() for p in line.split(",")]
+                        if len(parts) < 2:
+                            continue
+                        m = date_re.match(parts[0])
+                        if not m:
+                            continue
+                        try:
+                            lam_val = float(parts[1])
+                        except ValueError:
+                            continue
+                        if math.isfinite(lam_val):
+                            parsed_rows.append({"date": m.group(1), "lambdaDeg": lam_val})
+            if not parsed_rows:
+                return {"success": False, "message": "No valid (YYYY-MM-DD, longitude) rows found in selected file."}
+            return self.save_tbd_ephemeris_cache({"rows": parsed_rows, "merge": True, "source": f"IMPORT:{os.path.basename(src_path)[:32]}"})
+        except Exception as e:
+            return {"success": False, "message": f"Import failed: {e}"}
 
     def _get_custom_overlay_sheets_path(self):
         vault_root = r"D:\GannMarketVault"

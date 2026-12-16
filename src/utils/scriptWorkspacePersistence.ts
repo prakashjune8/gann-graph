@@ -31,6 +31,7 @@ import {
   deriveLegacyAnchorsFromTieredSeeds,
 } from "../modules/manual-seeds";
 import { isBullionOrExcluded } from "./indianInstrumentFilter";
+import { TimeByDegreesDiskBridge } from "../modules/time-by-degrees";
 
 function clampPersistedScale(value: unknown): number {
   const num = Number(value);
@@ -613,6 +614,7 @@ export function clearScriptWorkspace(symbol: string): void {
   SeedDiskBridge.saveSeedsForSymbol(key, []);
   LineDiskBridge.saveLinesForSymbol(key, []);
   LineDiskBridge.saveMeasurementScaleForSymbol(key, "PRICE_TIME");
+  TimeByDegreesDiskBridge.clearConfigForSymbol(key);
   saveChartModeForSymbol(key, "CANDLESTICK");
   const all = readAllWorkspaces();
   delete all[key];

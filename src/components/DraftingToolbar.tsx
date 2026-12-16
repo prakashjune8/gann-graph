@@ -11,6 +11,7 @@ import {
   formatIntervalDisplayLabel,
 } from "../modules/data-display/TimeframeRegistry";
 import { ScalingPopover } from "./ScalingPopover";
+import { TimeByDegreesPopover } from "../modules/time-by-degrees";
 import {
   IMPORTANT_DATE_COLORS,
   ImportantDateCategory,
@@ -927,7 +928,8 @@ export const DraftingToolbar: React.FC<DraftingToolbarProps> = ({
     hasHiddenPresets: hasHiddenIntradayPresets,
     isCustomInterval,
   } = useIntradayIntervals();
-  type DropdownMenuKey = "NONE" | "TIMEFRAME" | "TOOLS" | "LINES" | "OVERLAYS" | "SHEETS" | "TIME_CYCLES" | "SCALING";
+  type DropdownMenuKey = "NONE" | "TIMEFRAME" | "TOOLS" | "LINES" | "OVERLAYS" | "SHEETS" | "TIME_CYCLES" | "TIME_BY_DEGREES" | "SCALING";
+  const timeByDegreesEnabled = useGridState((s) => s.timeByDegrees.enabled);
   const isSeedModalOpen = activeToolbarPanel === "SEEDS";
   const openMenu: DropdownMenuKey =
     activeToolbarPanel === "TIMEFRAME" ||
@@ -936,6 +938,7 @@ export const DraftingToolbar: React.FC<DraftingToolbarProps> = ({
     activeToolbarPanel === "OVERLAYS" ||
     activeToolbarPanel === "SHEETS" ||
     activeToolbarPanel === "TIME_CYCLES" ||
+    activeToolbarPanel === "TIME_BY_DEGREES" ||
     activeToolbarPanel === "SCALING"
       ? activeToolbarPanel
       : "NONE";
@@ -3561,6 +3564,35 @@ export const DraftingToolbar: React.FC<DraftingToolbarProps> = ({
                 onRenameContext={onRenameContext}
               />
             </div>
+          )}
+        </div>
+
+        {/* 2.7. STANDALONE TIME BY DEGREES (TBD) MENU */}
+        <div style={{ position: "relative" }}>
+          <button
+            onClick={() => {
+              setIsMoreMenuOpen(false);
+              MenuBarController.toggleFrontline("TIME_BY_DEGREES");
+            }}
+            onContextMenu={onRenameContext("frontline.TIME_BY_DEGREES", "TBD", "Frontline Time by Degrees Menu")}
+            style={MenuBarUISupport.getFrontlinePillStyle({
+              active: openMenu === "TIME_BY_DEGREES" || timeByDegreesEnabled,
+              accentColor: "#0369A1",
+              activeBg: "#E0F2FE",
+            })}
+            title="Time by Degrees (Standalone): Solar Ecliptic 360° & 1-Day=1° Time Projections from Birth or Swing Anchors (Right-click to rename)"
+          >
+            <span>☉</span>
+            {!barLayout.isCompactViewport && <span>{getLabel("frontline.TIME_BY_DEGREES", "TBD")}</span>}
+            {timeByDegreesEnabled && (
+              <span style={MenuBarUISupport.getBadgeStyle("#0369A1", "#FFFFFF")}>
+                ON
+              </span>
+            )}
+          </button>
+
+          {openMenu === "TIME_BY_DEGREES" && (
+            <TimeByDegreesPopover onClose={() => useGridState.getState().setActiveToolbarPanel("NONE")} />
           )}
         </div>
 

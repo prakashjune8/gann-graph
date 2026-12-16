@@ -104,6 +104,28 @@ import {
   deriveLegacyAnchorsFromTieredSeeds,
   normalizeTimeframeKey,
 } from "../modules/manual-seeds";
+import {
+  TimeByDegreesConfig,
+  TbdAngleTier,
+  TimeByDegreesDiskBridge,
+  DEFAULT_TIME_BY_DEGREES_CONFIG,
+  TBD_PRESET_ANGLES,
+  getTbdBirthPresetForSymbol,
+  sanitizeTimeByDegreesConfig,
+  sanitizeTbdAnglesList,
+} from "../modules/time-by-degrees";
+
+function createDefaultTbdConfigForSymbol(symbol: string): TimeByDegreesConfig {
+  const preset = getTbdBirthPresetForSymbol(symbol);
+  return {
+    ...DEFAULT_TIME_BY_DEGREES_CONFIG,
+    enabled: false,
+    birthDate: preset?.birthDate ?? null,
+    firstTradeDate: preset?.firstTradeDate ?? null,
+    birthLabel: preset?.label ?? "Instrument Birth",
+    angles: [...DEFAULT_TIME_BY_DEGREES_CONFIG.angles],
+  };
+}
 
 // Hysteresis Cache Reset: Purge any persisted grid-state-storage from localStorage on reload
 if (typeof window !== "undefined") {
@@ -255,6 +277,7 @@ export type ActiveToolbarPanel =
   | "OVERLAYS"
   | "SHEETS"
   | "TIME_CYCLES"
+  | "TIME_BY_DEGREES"
   | "SCALING"
   | "ANGLES";
 
@@ -374,6 +397,15 @@ export interface GridState {
   master360Circle: Master360CircleConfig;
   toggleMaster360Circle: () => void;
   updateMaster360Circle: (partial: Partial<Master360CircleConfig>) => void;
+
+  // Standalone Time by Degrees (TBD) Tool (completely independent from Seasonal Cycles, OFF by default, never recorded in Undo/Redo)
+  timeByDegrees: TimeByDegreesConfig;
+  setTimeByDegreesEnabled: (enabled: boolean) => void;
+  updateTimeByDegrees: (partial: Partial<TimeByDegreesConfig>) => void;
+  setTbdAngleTier: (tier: TbdAngleTier) => void;
+  addTbdCustomAngle: (deg: number) => boolean;
+  removeTbdAngle: (deg: number) => void;
+  resetTbdAngles: () => void;
 
   // Independent Line Tools (Standard Trendline, Horizontal Line, Vertical Line — Quadrant I, Undo/Redo tracked)
   lineDrawings: IndependentLineDrawing[];
@@ -1378,8 +1410,83 @@ export const useGridState = create<GridState>((set, get) => ({
     const norm = (symbol || "NIFTY 50").trim().toUpperCase();
     if (isBullionOrExcluded(norm)) return;
     cancelPendingOverlayWorkspaceSave();
-    set({ activeSymbol: norm });
+    const savedTbd = TimeByDegreesDiskBridge.getConfigForSymbol(norm);
+    set({
+      activeSymbol: norm,
+      timeByDegrees: savedTbd ?? createDefaultTbdConfigForSymbol(norm),
+    });
   },
+  timeByDegrees: { ...DEFAULT_TIME_BY_DEGREES_CONFIG },
+  setTimeByDegreesEnabled: (enabled) =>
+    set((s) => {
+      if (isBullionOrExcluded(s.activeSymbol)) return {};
+      const next = sanitizeTimeByDegreesConfig({ ...s.timeByDegrees, enabled: Boolean(enabled) });
+      TimeByDegreesDiskBridge.saveConfigForSymbol(s.activeSymbol, next);
+      return { timeByDegrees: next };
+    }),
+  updateTimeByDegrees: (partial) =>
+    set((s) => {
+      if (isBullionOrExcluded(s.activeSymbol)) return {};
+      const next = sanitizeTimeByDegreesConfig({ ...s.timeByDegrees, ...partial });
+      TimeByDegreesDiskBridge.saveConfigForSymbol(s.activeSymbol, next);
+      return { timeByDegrees: next };
+    }),
+  setTbdAngleTier: (tier) =>
+    set((s) => {
+      if (isBullionOrExcluded(s.activeSymbol)) return {};
+      const nextAngles =
+        tier === "CUSTOM"
+          ? s.timeByDegrees.angles
+          : [...TBD_PRESET_ANGLES[tier]];
+      const next = sanitizeTimeByDegreesConfig({
+        ...s.timeByDegrees,
+        angleTier: tier,
+        angles: nextAngles,
+      });
+      TimeByDegreesDiskBridge.saveConfigForSymbol(s.activeSymbol, next);
+      return { timeByDegrees: next };
+    }),
+  addTbdCustomAngle: (deg) => {
+    const s = get();
+    if (isBullionOrExcluded(s.activeSymbol)) return false;
+    const n = Number(deg);
+    if (!Number.isFinite(n) || n <= 0 || n > 3600) return false;
+    const rounded = Math.round(n * 100) / 100;
+    if (s.timeByDegrees.angles.some((a) => Math.abs(a - rounded) < 1e-4)) return false;
+    const nextAngles = sanitizeTbdAnglesList([...s.timeByDegrees.angles, rounded]);
+    const next = sanitizeTimeByDegreesConfig({
+      ...s.timeByDegrees,
+      angleTier: "CUSTOM",
+      angles: nextAngles,
+    });
+    TimeByDegreesDiskBridge.saveConfigForSymbol(s.activeSymbol, next);
+    set({ timeByDegrees: next });
+    return true;
+  },
+  removeTbdAngle: (deg) =>
+    set((s) => {
+      if (isBullionOrExcluded(s.activeSymbol)) return {};
+      const filtered = s.timeByDegrees.angles.filter((a) => Math.abs(a - deg) > 1e-4);
+      if (filtered.length === 0) return {};
+      const next = sanitizeTimeByDegreesConfig({
+        ...s.timeByDegrees,
+        angleTier: "CUSTOM",
+        angles: filtered,
+      });
+      TimeByDegreesDiskBridge.saveConfigForSymbol(s.activeSymbol, next);
+      return { timeByDegrees: next };
+    }),
+  resetTbdAngles: () =>
+    set((s) => {
+      if (isBullionOrExcluded(s.activeSymbol)) return {};
+      const next = sanitizeTimeByDegreesConfig({
+        ...s.timeByDegrees,
+        angleTier: "FULL_GANN",
+        angles: [...TBD_PRESET_ANGLES.FULL_GANN],
+      });
+      TimeByDegreesDiskBridge.saveConfigForSymbol(s.activeSymbol, next);
+      return { timeByDegrees: next };
+    }),
   tieredSeeds: [],
   activeTieredSeedPick: null,
   seedPlacementBanner: null,
@@ -1725,6 +1832,7 @@ export const useGridState = create<GridState>((set, get) => ({
       hoveredLineId: null,
       transparentOverlay: { ...DEFAULT_TRANSPARENT_OVERLAY_CONFIG, enabled: false },
       master360Circle: { ...DEFAULT_MASTER_360_CIRCLE_CONFIG, enabled: false },
+      timeByDegrees: createDefaultTbdConfigForSymbol(get().activeSymbol),
       importantDateToggles: {
         SEASONAL: false,
         ANNIVERSARY: false,
@@ -2452,5 +2560,17 @@ onWorkspacesHydrated(() => {
   }
   if (Object.keys(updates).length > 0) {
     useGridState.setState(updates);
+  }
+});
+
+// Hydrate standalone Time by Degrees (TBD) config once desktop ephemeris cache bridge settles
+TimeByDegreesDiskBridge.onHydrated(() => {
+  const s = useGridState.getState();
+  const sym = (s.activeSymbol || "NIFTY 50").trim().toUpperCase();
+  if (!sym || isBullionOrExcluded(sym)) return;
+  if (TimeByDegreesDiskBridge.isUserTouched(sym)) return;
+  const savedTbd = TimeByDegreesDiskBridge.getConfigForSymbol(sym);
+  if (savedTbd) {
+    useGridState.setState({ timeByDegrees: savedTbd });
   }
 });

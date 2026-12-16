@@ -18,6 +18,7 @@ export type FrontlineShelfId =
   | "OVERLAYS"
   | "SHEETS"
   | "TIME_CYCLES"
+  | "TIME_BY_DEGREES"
   | "SCALING";
 
 export interface LineToolMenuItem {
@@ -157,6 +158,14 @@ export const FRONTLINE_SHELF_SPECS: FrontlineShelfSpec[] = [
     activeBg: "#F3E8FF",
   },
   {
+    id: "TIME_BY_DEGREES",
+    icon: "☉",
+    label: "TBD",
+    title: "Time by Degrees (Standalone): Solar Ecliptic 360° & 1-Day=1° Time Projections from Birth or Swing Anchors",
+    accentColor: "#0369A1",
+    activeBg: "#E0F2FE",
+  },
+  {
     id: "SCALING",
     icon: "⚖️",
     label: "Scaling",
@@ -193,6 +202,7 @@ const DROPDOWN_SHELVES = new Set<ActiveToolbarPanel>([
   "OVERLAYS",
   "SHEETS",
   "TIME_CYCLES",
+  "TIME_BY_DEGREES",
   "SCALING",
 ]);
 

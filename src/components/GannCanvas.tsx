@@ -26,6 +26,10 @@ import {
   formatShortDate,
   formatCompactDayMonth,
 } from "../modules/time-cycles";
+import {
+  computeTimeByDegreesMarkers,
+  TbdDegreeMarker,
+} from "../modules/time-by-degrees";
 import { renderTransparentOverlaySheet, computeOverlayScreenBounds } from "../modules/transparent-overlay";
 import { renderMaster360CircleSheet } from "../modules/master-360-circle";
 import {
@@ -185,6 +189,7 @@ export const GannCanvas: React.FC = () => {
   const deleteLineDrawing = useGridState((s) => s.deleteLineDrawing);
   const setSelectedLineId = useGridState((s) => s.setSelectedLineId);
   const setHoveredLineId = useGridState((s) => s.setHoveredLineId);
+  const timeByDegrees = useGridState((s) => s.timeByDegrees);
 
   const activeSymbol = DataDisplayCoordinator.getState().activeSymbol || "NIFTY 50";
 
@@ -233,6 +238,29 @@ export const GannCanvas: React.FC = () => {
       }),
     [candles, monthlyZoneToggles, timePerUnit, monthlyImportantLookbackMonths]
   );
+
+  // Standalone Time by Degrees (TBD) markers — strictly independent from Seasonal Cycles
+  const tbdMarkers = useMemo(
+    () =>
+      computeTimeByDegreesMarkers({
+        candles,
+        config: timeByDegrees,
+        timePerUnit,
+        activeSymbol,
+        tieredSeeds,
+      }),
+    [candles, timeByDegrees, timePerUnit, activeSymbol, tieredSeeds]
+  );
+
+  const tbdMarkerByCol = useMemo(() => {
+    const map = new Map<number, TbdDegreeMarker[]>();
+    for (const m of tbdMarkers) {
+      const list = map.get(m.gridCol);
+      if (list) list.push(m);
+      else map.set(m.gridCol, [m]);
+    }
+    return map;
+  }, [tbdMarkers]);
 
   const [, setHoveredSeedCandle] = useState<CandleData | null>(null);
   const [angleHoverTooltip, setAngleHoverTooltip] = useState<{ angle: CustomGannAngle; x: number; y: number } | null>(null);
@@ -1287,6 +1315,111 @@ export const GannCanvas: React.FC = () => {
       ctx.restore();
     }
 
+    // 5a1-TBD. Standalone Time by Degrees (TBD) Vertical Markers & Top Badges (row at topRulerClip + 76, HUD-clear)
+    if (tbdMarkers.length > 0) {
+      ctx.save();
+      const topRulerClip = showTopAxis ? 30 : 0;
+      const q1ClipLeft = Math.max(mainLeft, Math.round(pan.x));
+      const q1ClipBottom = Math.min(mainBottom, Math.round(pan.y));
+      if (mainRight > q1ClipLeft && q1ClipBottom > topRulerClip) {
+        ctx.beginPath();
+        ctx.rect(q1ClipLeft, topRulerClip, mainRight - q1ClipLeft, q1ClipBottom - topRulerClip);
+        ctx.clip();
+
+        const visibleTbd: { mx: number; marker: TbdDegreeMarker }[] = [];
+        for (const m of tbdMarkers) {
+          const mx = Math.round(pan.x + m.gridCol * scaledBase) + 0.5;
+          if (mx < q1ClipLeft || mx > mainRight) continue;
+          visibleTbd.push({ mx, marker: m });
+        }
+
+        // Spatial-bucket LOD (10px) when zoomed out, prioritizing cardinal 90°/180°/360° & future projections
+        const prioritizedTbd = [...visibleTbd].sort((a, b) => {
+          const aCard = Math.abs(a.marker.baseAngle % 90) < 1e-3 ? 2 : Math.abs(a.marker.baseAngle % 45) < 1e-3 ? 1 : 0;
+          const bCard = Math.abs(b.marker.baseAngle % 90) < 1e-3 ? 2 : Math.abs(b.marker.baseAngle % 45) < 1e-3 ? 1 : 0;
+          return bCard - aCard || Number(b.marker.isFuture) - Number(a.marker.isFuture) || a.mx - b.mx;
+        });
+
+        const usedLodBuckets = new Set<number>();
+        const lodFiltered: { mx: number; marker: TbdDegreeMarker }[] = [];
+        for (const item of prioritizedTbd) {
+          if (scaledBase < 4) {
+            const bucket = Math.floor(item.mx / 10);
+            if (usedLodBuckets.has(bucket)) continue;
+            usedLodBuckets.add(bucket);
+          }
+          lodFiltered.push(item);
+        }
+
+        const tbdLineBuckets = new Map<string, { color: string; alpha: number; width: number; dash: number[]; xs: number[] }>();
+        for (const { mx, marker } of lodFiltered) {
+          const isCardinal = Math.abs(marker.baseAngle % 90) < 1e-3;
+          const key = `${marker.color}|${isCardinal ? "C" : "M"}|${marker.isFuture ? "F" : "H"}`;
+          let b = tbdLineBuckets.get(key);
+          if (!b) {
+            b = {
+              color: marker.color,
+              alpha: marker.isFuture ? (isCardinal ? 0.72 : 0.56) : isCardinal ? 0.52 : 0.36,
+              width: isCardinal ? 1.35 : 1.0,
+              dash: isCardinal ? [7, 4] : [3, 4],
+              xs: [],
+            };
+            tbdLineBuckets.set(key, b);
+          }
+          b.xs.push(mx);
+        }
+
+        for (const b of tbdLineBuckets.values()) {
+          ctx.strokeStyle = b.color;
+          ctx.globalAlpha = b.alpha;
+          ctx.lineWidth = b.width;
+          ctx.setLineDash(b.dash);
+          ctx.beginPath();
+          for (let i = 0; i < b.xs.length; i++) {
+            const mx = b.xs[i];
+            ctx.moveTo(mx, topRulerClip);
+            ctx.lineTo(mx, q1ClipBottom);
+          }
+          ctx.stroke();
+        }
+
+        // Collision-safe top TBD badges (y = topRulerClip + 76, below Important Dates +44 and Monthly Zones +60)
+        const placedTbdIntervals: { left: number; right: number }[] = [];
+        ctx.setLineDash([]);
+        ctx.font = "bold 8.5px 'Courier New', Courier, monospace";
+        ctx.textAlign = "center";
+        ctx.textBaseline = "middle";
+        const tbdBadgeY = topRulerClip + 76;
+        const tbdBadgeRightBound =
+          transparentOverlay.enabled || width < 1180
+            ? Math.max(q1ClipLeft + 80, mainRight - 328)
+            : mainRight - 2;
+
+        for (const { mx, marker } of lodFiltered) {
+          const labelStr = marker.isFuture ? `${marker.badgeTag}→` : marker.badgeTag;
+          const tw = ctx.measureText(labelStr).width + 8;
+          const bx = mx - tw / 2;
+          if (bx < q1ClipLeft + 2 || bx + tw > tbdBadgeRightBound) continue;
+          if (placedTbdIntervals.some((it) => bx - 4 <= it.right && bx + tw + 4 >= it.left)) continue;
+          placedTbdIntervals.push({ left: bx, right: bx + tw });
+
+          ctx.globalAlpha = 0.96;
+          ctx.fillStyle = marker.circleMode === "ELLIPTICAL_SOLAR" ? "#F0F9FF" : "#FFFBEB";
+          ctx.strokeStyle = marker.color;
+          ctx.lineWidth = 1.1;
+          ctx.beginPath();
+          if (ctx.roundRect) ctx.roundRect(bx, tbdBadgeY, tw, 13, 3);
+          else ctx.rect(bx, tbdBadgeY, tw, 13);
+          ctx.fill();
+          ctx.stroke();
+
+          ctx.fillStyle = marker.color;
+          ctx.fillText(labelStr, bx + tw / 2, tbdBadgeY + 6.5);
+        }
+      }
+      ctx.restore();
+    }
+
     // 5a2. Semi-Transparent Gann Overlay Sheet (General Sq52/90/144/Circle360 & Permanent 8..19/Custom)
     // Rendered ON TOP of candlesticks/wicks (like physical cellophane vellum) with controlled 15%-60% transparency,
     // and strictly below fixed corner HUD readouts (zIndex 108/110).
@@ -1579,6 +1712,7 @@ export const GannCanvas: React.FC = () => {
     customAngles,
     importantDateMarkers,
     monthlyImportantBands,
+    tbdMarkers,
     customSeeds,
     tieredSeeds,
     timePerUnit,
@@ -2754,7 +2888,12 @@ export const GannCanvas: React.FC = () => {
     const markerTags = activeDateMarker
       ? activeDateMarker.entries.map((e) => `${e.categoryName}: ${e.tag}`)
       : [];
-    const allCycleTags = [...markerTags, ...activeBandTags];
+    const activeTbdList = tbdMarkerByCol.get(cursorGrid.col) || [];
+    const tbdTags = activeTbdList.slice(0, 2).map(
+      (tm) =>
+        `☉TBD ${tm.deltaDeg}° (λ${tm.lambda0.toFixed(1)}°→${tm.lambdaTarget.toFixed(1)}° · ${tm.exactIstTimestamp} · Δ${tm.elapsedDays.toFixed(1)}d · Bar ${tm.mappedBarDate})`
+    );
+    const allCycleTags = [...markerTags, ...activeBandTags, ...tbdTags];
     const trueMarkerConf = activeDateMarker
       ? (activeDateMarker.confluenceCount ?? activeDateMarker.entries.length)
       : 0;
@@ -2916,6 +3055,7 @@ export const GannCanvas: React.FC = () => {
     markerByCol,
     markerByDate,
     monthlyImportantBands,
+    tbdMarkerByCol,
     transparentOverlay,
     master360Circle,
     lowestSeed,
