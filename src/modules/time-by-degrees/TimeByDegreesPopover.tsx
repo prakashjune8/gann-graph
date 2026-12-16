@@ -37,6 +37,7 @@ export const TimeByDegreesPopover: React.FC<TimeByDegreesPopoverProps> = ({
   const tieredSeeds = useGridState((s) => s.tieredSeeds);
 
   const timeByDegrees = useGridState((s) => s.timeByDegrees);
+  const tbdEphemerisRevision = useGridState((s) => s.tbdEphemerisRevision);
   const setTimeByDegreesEnabled = useGridState((s) => s.setTimeByDegreesEnabled);
   const updateTimeByDegrees = useGridState((s) => s.updateTimeByDegrees);
   const setTbdAngleTier = useGridState((s) => s.setTbdAngleTier);
@@ -51,20 +52,25 @@ export const TimeByDegreesPopover: React.FC<TimeByDegreesPopoverProps> = ({
   );
   const [ephemBusy, setEphemBusy] = useState(false);
   const [ephemStatus, setEphemStatus] = useState<string | null>(null);
+  const [ephemIsError, setEphemIsError] = useState(false);
   const [showCustomRange, setShowCustomRange] = useState(false);
   const currentYear = new Date().getUTCFullYear();
   const [customStartYear, setCustomStartYear] = useState(String(currentYear - 1));
   const [customEndYear, setCustomEndYear] = useState(String(currentYear + 1));
 
-  // Unmount guard for async ephemeris bridge operations (P2-11)
+  // Unmount guard + live ephemeris cache subscription (P0-4, P2-11)
   const mountedRef = useRef(true);
   useEffect(() => {
     mountedRef.current = true;
+    const unsub = TimeByDegreesDiskBridge.onEphemerisChange((_rev, meta) => {
+      if (mountedRef.current) setCacheMeta(meta);
+    });
     TimeByDegreesDiskBridge.refreshEphemerisMeta().then((meta) => {
       if (mountedRef.current) setCacheMeta(meta);
     });
     return () => {
       mountedRef.current = false;
+      unsub();
     };
   }, []);
 
@@ -129,7 +135,7 @@ export const TimeByDegreesPopover: React.FC<TimeByDegreesPopoverProps> = ({
     const ms = istDateTimeToUtcMs(effectiveAnchorIso, 9, 15);
     if (ms === null) return null;
     return computeSolarLongitudeDeg(ms);
-  }, [effectiveAnchorIso]);
+  }, [effectiveAnchorIso, tbdEphemerisRevision]);
 
   const previewMarkers = useMemo(() => {
     if (candles.length === 0) return [];
@@ -141,7 +147,7 @@ export const TimeByDegreesPopover: React.FC<TimeByDegreesPopoverProps> = ({
       activeSymbol,
       tieredSeeds,
     });
-  }, [candles, activeSymbol, timePerUnit, timeByDegrees, tieredSeeds]);
+  }, [candles, activeSymbol, timePerUnit, timeByDegrees, tieredSeeds, tbdEphemerisRevision]);
 
   const handleAddAngle = () => {
     const val = Number(customAngleInput.trim());
@@ -158,15 +164,69 @@ export const TimeByDegreesPopover: React.FC<TimeByDegreesPopoverProps> = ({
     setCustomAngleInput("");
   };
 
+  const nextExtendYear =
+    cacheMeta.available && cacheMeta.endYear >= 1900 ? cacheMeta.endYear + 1 : currentYear;
+  const atMaxExtendYear = nextExtendYear > 2150;
+
+  const cacheSourceLabel = !cacheMeta.available
+    ? "Built-in Meeus"
+    : cacheMeta.source === "IMPORTED_HORIZONS"
+    ? "JPL / Imported"
+    : cacheMeta.source === "MIXED_CACHE_AND_HORIZONS"
+    ? "Mixed Cache + JPL"
+    : cacheMeta.source === "OFFLINE_CACHE"
+    ? "Offline Cache"
+    : "Built-in Meeus";
+
+  const cacheEpochLabel = useMemo(() => {
+    const off = cacheMeta.sampleOffsetUtcMs ?? 3 * 3_600_000 + 45 * 60_000;
+    if (off === 3 * 3_600_000 + 45 * 60_000) return "09:15 IST";
+    const totalMin = Math.round(off / 60_000);
+    const hh = String(Math.floor(totalMin / 60)).padStart(2, "0");
+    const mm = String(totalMin % 60).padStart(2, "0");
+    return `${hh}:${mm} UT`;
+  }, [cacheMeta.sampleOffsetUtcMs]);
+
+  const cacheCoverageInfo = useMemo(() => {
+    if (!cacheMeta.available) {
+      return { text: "Using compiled Meeus Ch. 25 + ΔT analytical floor", isWarn: false };
+    }
+    const gaps = cacheMeta.missingYears || [];
+    const parts: string[] = [];
+    if (gaps.length > 0) {
+      parts.push(`gaps: ${gaps.slice(0, 3).join(",")}${gaps.length > 3 ? "…" : ""}`);
+    }
+    if (effectiveAnchorIso) {
+      const anchorYr = Number(effectiveAnchorIso.slice(0, 4));
+      const horizonYr = currentYear + (timeByDegrees.lookAheadYears || 1);
+      if (anchorYr < cacheMeta.startYear || anchorYr > cacheMeta.endYear) {
+        parts.push(`anchor ${anchorYr} → Meeus`);
+      }
+      if (horizonYr > cacheMeta.endYear) {
+        parts.push(`horizon ${horizonYr} → Meeus`);
+      }
+    }
+    if (parts.length === 0) {
+      return { text: `${cacheSourceLabel} · ${cacheEpochLabel} · Full active coverage`, isWarn: false };
+    }
+    return { text: `${cacheSourceLabel} · ${cacheEpochLabel} · ${parts.join(" · ")}`, isWarn: true };
+  }, [cacheMeta, cacheSourceLabel, cacheEpochLabel, effectiveAnchorIso, currentYear, timeByDegrees.lookAheadYears]);
+
   const handleExtendOneYear = async () => {
+    if (atMaxExtendYear) return;
     setEphemBusy(true);
     setEphemStatus(null);
+    setEphemIsError(false);
     try {
-      const nextStart = cacheMeta.available && cacheMeta.endYear >= 1900 ? cacheMeta.endYear + 1 : currentYear;
-      const res = await TimeByDegreesDiskBridge.extendOfflineEphemerisRange(nextStart, nextStart);
+      const res = await TimeByDegreesDiskBridge.extendOfflineEphemerisRange(nextExtendYear, nextExtendYear);
       if (!mountedRef.current) return;
       setCacheMeta(res.meta);
+      setEphemIsError(!res.success);
       setEphemStatus(res.message);
+    } catch (err) {
+      if (!mountedRef.current) return;
+      setEphemIsError(true);
+      setEphemStatus(err instanceof Error ? err.message : "Failed to extend ephemeris cache.");
     } finally {
       if (mountedRef.current) setEphemBusy(false);
     }
@@ -176,16 +236,23 @@ export const TimeByDegreesPopover: React.FC<TimeByDegreesPopoverProps> = ({
     const sY = Math.round(Number(customStartYear));
     const eY = Math.round(Number(customEndYear));
     if (!Number.isFinite(sY) || !Number.isFinite(eY) || sY < 1850 || eY > 2150 || eY < sY) {
+      setEphemIsError(true);
       setEphemStatus("Enter valid years between 1850 and 2150.");
       return;
     }
     setEphemBusy(true);
     setEphemStatus(null);
+    setEphemIsError(false);
     try {
       const res = await TimeByDegreesDiskBridge.extendOfflineEphemerisRange(sY, eY);
       if (!mountedRef.current) return;
       setCacheMeta(res.meta);
+      setEphemIsError(!res.success);
       setEphemStatus(res.message);
+    } catch (err) {
+      if (!mountedRef.current) return;
+      setEphemIsError(true);
+      setEphemStatus(err instanceof Error ? err.message : "Failed to build custom ephemeris range.");
     } finally {
       if (mountedRef.current) setEphemBusy(false);
     }
@@ -194,13 +261,38 @@ export const TimeByDegreesPopover: React.FC<TimeByDegreesPopoverProps> = ({
   const handleImportFile = async () => {
     setEphemBusy(true);
     setEphemStatus(null);
+    setEphemIsError(false);
     try {
       const res = await TimeByDegreesDiskBridge.importLocalEphemerisFile();
       if (!mountedRef.current) return;
       setCacheMeta(res.meta);
       if (!res.cancelled) {
+        setEphemIsError(!res.success);
         setEphemStatus(res.message);
       }
+    } catch (err) {
+      if (!mountedRef.current) return;
+      setEphemIsError(true);
+      setEphemStatus(err instanceof Error ? err.message : "Failed to import ephemeris file.");
+    } finally {
+      if (mountedRef.current) setEphemBusy(false);
+    }
+  };
+
+  const handleClearCache = async () => {
+    setEphemBusy(true);
+    setEphemStatus(null);
+    setEphemIsError(false);
+    try {
+      const res = await TimeByDegreesDiskBridge.clearOfflineEphemerisCache();
+      if (!mountedRef.current) return;
+      setCacheMeta(res.meta);
+      setEphemIsError(!res.success);
+      setEphemStatus(res.message);
+    } catch (err) {
+      if (!mountedRef.current) return;
+      setEphemIsError(true);
+      setEphemStatus(err instanceof Error ? err.message : "Failed to clear ephemeris cache.");
     } finally {
       if (mountedRef.current) setEphemBusy(false);
     }
@@ -883,34 +975,43 @@ export const TimeByDegreesPopover: React.FC<TimeByDegreesPopoverProps> = ({
           marginBottom: "6px",
         }}
       >
-        <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", marginBottom: "4px" }}>
+        <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", marginBottom: "2px" }}>
           <span style={{ fontWeight: 700, fontSize: "9.5px", color: "#334155" }}>
             OFFLINE EPHEMERIS CACHE
           </span>
-          <span style={{ fontSize: "9px", color: cacheMeta.available ? "#16A34A" : "#64748B", fontWeight: 600 }}>
+          <span style={{ fontSize: "9px", color: cacheMeta.available ? (cacheMeta.isContiguous === false ? "#B45309" : "#16A34A") : "#64748B", fontWeight: 600 }}>
             {cacheMeta.available
               ? `${cacheMeta.startYear}–${cacheMeta.endYear} (${cacheMeta.rowCount}d)`
               : "Built-in Meeus"}
           </span>
         </div>
+        <div
+          style={{
+            fontSize: "8.5px",
+            color: cacheCoverageInfo.isWarn ? "#B45309" : "#64748B",
+            marginBottom: "5px",
+          }}
+        >
+          {cacheCoverageInfo.text}
+        </div>
         <div style={{ display: "flex", gap: "4px", marginBottom: showCustomRange ? "5px" : "0" }}>
           <button
             type="button"
-            disabled={ephemBusy}
+            disabled={ephemBusy || atMaxExtendYear}
             onClick={handleExtendOneYear}
             style={{
               flex: 1,
               padding: "4px 6px",
               borderRadius: "4px",
               border: "1px solid #0369A1",
-              backgroundColor: "#E0F2FE",
-              color: "#0369A1",
+              backgroundColor: atMaxExtendYear ? "#F1F5F9" : "#E0F2FE",
+              color: atMaxExtendYear ? "#94A3B8" : "#0369A1",
               fontWeight: 600,
               fontSize: "9.5px",
-              cursor: ephemBusy ? "wait" : "pointer",
+              cursor: ephemBusy ? "wait" : atMaxExtendYear ? "not-allowed" : "pointer",
             }}
           >
-            {ephemBusy ? "Working..." : "+1 Yr Extend"}
+            {ephemBusy ? "Working..." : atMaxExtendYear ? "Max (2150)" : `+1 Yr (${nextExtendYear})`}
           </button>
           <button
             type="button"
@@ -946,6 +1047,26 @@ export const TimeByDegreesPopover: React.FC<TimeByDegreesPopoverProps> = ({
           >
             Import
           </button>
+          {cacheMeta.available && (
+            <button
+              type="button"
+              disabled={ephemBusy}
+              onClick={handleClearCache}
+              title="Clear offline ephemeris cache and revert to built-in Meeus Ch. 25"
+              style={{
+                padding: "4px 6px",
+                borderRadius: "4px",
+                border: "1px solid #FECACA",
+                backgroundColor: "#FEF2F2",
+                color: "#DC2626",
+                fontWeight: 600,
+                fontSize: "9.5px",
+                cursor: ephemBusy ? "wait" : "pointer",
+              }}
+            >
+              Clear
+            </button>
+          )}
         </div>
         {showCustomRange && (
           <div style={{ display: "flex", gap: "4px", alignItems: "center", marginTop: "4px" }}>
@@ -983,7 +1104,9 @@ export const TimeByDegreesPopover: React.FC<TimeByDegreesPopoverProps> = ({
           </div>
         )}
         {ephemStatus && (
-          <div style={{ fontSize: "9px", color: "#0369A1", marginTop: "4px" }}>{ephemStatus}</div>
+          <div style={{ fontSize: "9px", color: ephemIsError ? "#DC2626" : "#0369A1", marginTop: "4px" }}>
+            {ephemStatus}
+          </div>
         )}
       </div>
 

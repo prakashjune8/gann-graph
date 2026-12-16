@@ -4,6 +4,7 @@ import {
   TbdEphemerisCacheMeta,
   DEFAULT_TIME_BY_DEGREES_CONFIG,
   DEFAULT_TBD_ANGLES,
+  DEFAULT_IST_SAMPLE_OFFSET_UTC_MS,
   getTbdBirthPresetForSymbol,
   sanitizeTimeByDegreesConfig,
   generateDailyIstEphemerisTable,
@@ -11,6 +12,7 @@ import {
 } from "./TimeByDegreesEngine";
 
 const TBD_STORAGE_KEY = "gann_time_by_degrees_v1";
+const MAX_SINGLE_EXTEND_YEARS = 25;
 
 interface PyWebViewTbdApi {
   load_tbd_configs?: () => Promise<{ success?: boolean; bySymbol?: Record<string, unknown> }>;
@@ -25,8 +27,12 @@ interface PyWebViewTbdApi {
     rows: { date: string; lambdaDeg: number }[];
     merge?: boolean;
     source?: string;
+    sampleOffsetUtcMs?: number;
   }) => Promise<TbdEphemerisCacheMeta & { success?: boolean; message?: string }>;
-  import_tbd_ephemeris_file?: () => Promise<TbdEphemerisCacheMeta & { success?: boolean; cancelled?: boolean; message?: string }>;
+  clear_tbd_ephemeris_cache?: () => Promise<TbdEphemerisCacheMeta & { success?: boolean; message?: string }>;
+  import_tbd_ephemeris_file?: () => Promise<
+    TbdEphemerisCacheMeta & { success?: boolean; cancelled?: boolean; message?: string }
+  >;
 }
 
 function getPyApi(): PyWebViewTbdApi | null {
@@ -37,6 +43,42 @@ function getPyApi(): PyWebViewTbdApi | null {
 
 function normalizeSymbol(symbol: string): string {
   return (symbol || "").trim().toUpperCase();
+}
+
+function normalizeCacheMeta(raw?: Partial<TbdEphemerisCacheMeta> | null): TbdEphemerisCacheMeta {
+  const validSources: TbdEphemerisCacheMeta["source"][] = [
+    "ANALYTICAL_BUILTIN",
+    "OFFLINE_CACHE",
+    "IMPORTED_HORIZONS",
+    "MIXED_CACHE_AND_HORIZONS",
+  ];
+  const src =
+    raw?.source && validSources.includes(raw.source as TbdEphemerisCacheMeta["source"])
+      ? (raw.source as TbdEphemerisCacheMeta["source"])
+      : raw?.available
+      ? "OFFLINE_CACHE"
+      : "ANALYTICAL_BUILTIN";
+  const missingYears = Array.isArray(raw?.missingYears)
+    ? raw!.missingYears.filter((y) => Number.isInteger(y))
+    : [];
+  return {
+    available: Boolean(raw?.available),
+    startYear: Number(raw?.startYear) || 0,
+    endYear: Number(raw?.endYear) || 0,
+    rowCount: Number(raw?.rowCount) || 0,
+    source: src,
+    lastUpdated: raw?.lastUpdated || null,
+    path: raw?.path,
+    sampleOffsetUtcMs:
+      typeof raw?.sampleOffsetUtcMs === "number" &&
+      Number.isFinite(raw.sampleOffsetUtcMs) &&
+      raw.sampleOffsetUtcMs >= 0 &&
+      raw.sampleOffsetUtcMs < 86_400_000
+        ? raw.sampleOffsetUtcMs
+        : DEFAULT_IST_SAMPLE_OFFSET_UTC_MS,
+    missingYears,
+    isContiguous: raw?.isContiguous !== undefined ? Boolean(raw.isContiguous) : missingYears.length === 0,
+  };
 }
 
 function readLocalConfigs(): Record<string, TimeByDegreesConfig> {
@@ -75,14 +117,10 @@ class TimeByDegreesDiskBridgeClass {
   private bySymbol: Record<string, TimeByDegreesConfig> = readLocalConfigs();
   private userTouchedSymbols = new Set<string>();
   private hydrationListeners = new Set<() => void>();
-  private cacheMeta: TbdEphemerisCacheMeta = {
-    available: false,
-    startYear: 0,
-    endYear: 0,
-    rowCount: 0,
-    source: "ANALYTICAL_BUILTIN",
-    lastUpdated: null,
-  };
+  private ephemerisRevision = 0;
+  private ephemerisListeners = new Set<(rev: number, meta: TbdEphemerisCacheMeta) => void>();
+  private webMemoryRows: Record<string, number> = {};
+  private cacheMeta: TbdEphemerisCacheMeta = normalizeCacheMeta(null);
 
   public hasHydrated(): boolean {
     return this.hydrated;
@@ -93,7 +131,33 @@ class TimeByDegreesDiskBridgeClass {
   }
 
   public getCacheMeta(): TbdEphemerisCacheMeta {
-    return { ...this.cacheMeta };
+    return {
+      ...this.cacheMeta,
+      missingYears: [...(this.cacheMeta.missingYears || [])],
+    };
+  }
+
+  public getEphemerisRevision(): number {
+    return this.ephemerisRevision;
+  }
+
+  public onEphemerisChange(cb: (rev: number, meta: TbdEphemerisCacheMeta) => void): () => void {
+    this.ephemerisListeners.add(cb);
+    return () => {
+      this.ephemerisListeners.delete(cb);
+    };
+  }
+
+  private notifyEphemerisChange(): void {
+    this.ephemerisRevision += 1;
+    const snap = this.getCacheMeta();
+    this.ephemerisListeners.forEach((cb) => {
+      try {
+        cb(this.ephemerisRevision, snap);
+      } catch {
+        // Ignore listener errors
+      }
+    });
   }
 
   public async refreshEphemerisMeta(): Promise<TbdEphemerisCacheMeta> {
@@ -104,15 +168,7 @@ class TimeByDegreesDiskBridgeClass {
     try {
       const meta = await api.get_tbd_ephemeris_meta();
       if (meta && meta.success) {
-        this.cacheMeta = {
-          available: Boolean(meta.available),
-          startYear: Number(meta.startYear) || 0,
-          endYear: Number(meta.endYear) || 0,
-          rowCount: Number(meta.rowCount) || 0,
-          source: meta.source || "ANALYTICAL_BUILTIN",
-          lastUpdated: meta.lastUpdated || null,
-          path: meta.path,
-        };
+        this.cacheMeta = normalizeCacheMeta(meta);
       }
     } catch {
       // Fall back to cached meta
@@ -154,7 +210,6 @@ class TimeByDegreesDiskBridgeClass {
       clean.angleTier !== "FULL_GANN" ||
       clean.angles.length !== DEFAULT_TBD_ANGLES.length ||
       clean.angles.some((a, idx) => Math.abs(a - DEFAULT_TBD_ANGLES[idx]) > 1e-4);
-    // Keep untouched default-disabled configs out of storage so first-time scripts stay pure bar graph
     const isMeaningful =
       clean.enabled ||
       hasCustomBirth ||
@@ -191,27 +246,23 @@ class TimeByDegreesDiskBridgeClass {
     }
   }
 
-  private async loadAndHydrateEphemerisRows(): Promise<void> {
+  private async loadAndHydrateEphemerisRows(): Promise<boolean> {
     const api = getPyApi();
-    if (!api?.load_tbd_ephemeris_cache) return;
+    if (!api?.load_tbd_ephemeris_cache) return false;
     try {
       const cacheRes = await api.load_tbd_ephemeris_cache();
-      if (cacheRes?.success && cacheRes.rows && typeof cacheRes.rows === "object") {
-        setOfflineSolarEphemerisTable(cacheRes.rows);
+      if (!cacheRes?.success) return false;
+      const meta = normalizeCacheMeta(cacheRes.meta);
+      this.cacheMeta = meta;
+      if (cacheRes.rows && typeof cacheRes.rows === "object" && Object.keys(cacheRes.rows).length > 0) {
+        setOfflineSolarEphemerisTable(cacheRes.rows, meta.sampleOffsetUtcMs);
+      } else {
+        setOfflineSolarEphemerisTable(null);
       }
-      if (cacheRes?.meta) {
-        this.cacheMeta = {
-          available: Boolean(cacheRes.meta.available),
-          startYear: Number(cacheRes.meta.startYear) || 0,
-          endYear: Number(cacheRes.meta.endYear) || 0,
-          rowCount: Number(cacheRes.meta.rowCount) || 0,
-          source: cacheRes.meta.source || "ANALYTICAL_BUILTIN",
-          lastUpdated: cacheRes.meta.lastUpdated || null,
-          path: cacheRes.meta.path,
-        };
-      }
+      this.notifyEphemerisChange();
+      return true;
     } catch {
-      // Fall back to analytical built-in floor
+      return false;
     }
   }
 
@@ -221,6 +272,16 @@ class TimeByDegreesDiskBridgeClass {
     if (!api?.load_tbd_configs) return;
     this.hydrating = true;
     try {
+      // Hydrate offline ephemeris table FIRST so initial TBD markers use cached rows immediately (P0-4)
+      if (api.load_tbd_ephemeris_cache) {
+        await this.loadAndHydrateEphemerisRows();
+      } else if (api.get_tbd_ephemeris_meta) {
+        const meta = await api.get_tbd_ephemeris_meta();
+        if (meta && meta.success) {
+          this.cacheMeta = normalizeCacheMeta(meta);
+        }
+      }
+
       const res = await api.load_tbd_configs();
       if (res?.success) {
         const merged: Record<string, TimeByDegreesConfig> = {};
@@ -231,7 +292,6 @@ class TimeByDegreesDiskBridgeClass {
             merged[sym] = sanitizeTimeByDegreesConfig(v);
           }
         }
-        // Preserve any symbol the user explicitly edited before hydration completed
         for (const touchedSym of this.userTouchedSymbols) {
           if (this.bySymbol[touchedSym]) {
             merged[touchedSym] = this.bySymbol[touchedSym];
@@ -242,8 +302,7 @@ class TimeByDegreesDiskBridgeClass {
         this.bySymbol = merged;
         writeLocalConfigs(this.bySymbol);
         this.hydrated = true;
-        const hadTouched = this.userTouchedSymbols.size > 0;
-        if (hadTouched) {
+        if (this.userTouchedSymbols.size > 0) {
           this.flushToDisk();
         }
         this.hydrationListeners.forEach((cb) => {
@@ -254,22 +313,6 @@ class TimeByDegreesDiskBridgeClass {
           }
         });
         this.userTouchedSymbols.clear();
-      }
-      if (api.load_tbd_ephemeris_cache) {
-        await this.loadAndHydrateEphemerisRows();
-      } else if (api.get_tbd_ephemeris_meta) {
-        const meta = await api.get_tbd_ephemeris_meta();
-        if (meta && meta.success) {
-          this.cacheMeta = {
-            available: Boolean(meta.available),
-            startYear: Number(meta.startYear) || 0,
-            endYear: Number(meta.endYear) || 0,
-            rowCount: Number(meta.rowCount) || 0,
-            source: meta.source || "ANALYTICAL_BUILTIN",
-            lastUpdated: meta.lastUpdated || null,
-            path: meta.path,
-          };
-        }
       }
     } catch {
       // Fall back to analytical built-in floor
@@ -304,7 +347,7 @@ class TimeByDegreesDiskBridgeClass {
 
   /**
    * 2.2 Manual "Extend / Import Ephemeris Range" — defaults to a 1-year extension step
-   * or custom start/end year generation locally (zero silent background auto-downloads).
+   * or custom start/end year generation locally (capped at 25 yrs/call; zero silent auto-downloads).
    */
   public async extendOfflineEphemerisRange(
     startYear: number,
@@ -312,50 +355,84 @@ class TimeByDegreesDiskBridgeClass {
   ): Promise<{ success: boolean; meta: TbdEphemerisCacheMeta; message: string }> {
     const sY = Math.max(1850, Math.min(2150, Math.round(startYear)));
     const eY = Math.max(sY, Math.min(2150, Math.round(endYear)));
+    if (eY - sY + 1 > MAX_SINGLE_EXTEND_YEARS) {
+      return {
+        success: false,
+        meta: this.getCacheMeta(),
+        message: `Please extend at most ${MAX_SINGLE_EXTEND_YEARS} years per step (requested ${eY - sY + 1} yrs).`,
+      };
+    }
     const rows = generateDailyIstEphemerisTable(sY, eY);
     const api = getPyApi();
     if (!api?.save_tbd_ephemeris_cache) {
-      this.cacheMeta = {
-        available: true,
-        startYear: this.cacheMeta.startYear ? Math.min(this.cacheMeta.startYear, sY) : sY,
-        endYear: Math.max(this.cacheMeta.endYear, eY),
-        rowCount: rows.length,
-        source: "ANALYTICAL_BUILTIN",
+      // Non-PyWebView browser memory fallback (P1-7)
+      for (const r of rows) {
+        this.webMemoryRows[r.date] = r.lambdaDeg;
+      }
+      setOfflineSolarEphemerisTable(this.webMemoryRows, DEFAULT_IST_SAMPLE_OFFSET_UTC_MS);
+      const dates = Object.keys(this.webMemoryRows).sort();
+      const years = Array.from(new Set(dates.map((d) => Number(d.slice(0, 4))))).sort((a, b) => a - b);
+      const minY = years[0] || sY;
+      const maxY = years[years.length - 1] || eY;
+      const yearSet = new Set(years);
+      const missingYears: number[] = [];
+      for (let y = minY; y <= maxY; y++) {
+        if (!yearSet.has(y)) missingYears.push(y);
+      }
+      this.cacheMeta = normalizeCacheMeta({
+        available: dates.length > 0,
+        startYear: minY,
+        endYear: maxY,
+        rowCount: dates.length,
+        source: "OFFLINE_CACHE",
         lastUpdated: new Date().toISOString().slice(0, 16).replace("T", " "),
-      };
+        sampleOffsetUtcMs: DEFAULT_IST_SAMPLE_OFFSET_UTC_MS,
+        missingYears,
+        isContiguous: missingYears.length === 0,
+      });
+      this.notifyEphemerisChange();
       return {
         success: true,
         meta: this.getCacheMeta(),
-        message: `Generated ${rows.length} daily IST points (${sY}–${eY}) in analytical floor.`,
+        message: `Cached ${dates.length} daily IST points (${minY}–${maxY}) in browser memory.`,
       };
     }
-    const res = await api.save_tbd_ephemeris_cache({
-      rows,
-      merge: true,
-      source: "OFFLINE_CACHE",
-    });
-    if (res?.success) {
-      await this.loadAndHydrateEphemerisRows();
-      this.cacheMeta = {
-        available: true,
-        startYear: res.startYear,
-        endYear: res.endYear,
-        rowCount: res.rowCount,
-        source: res.source || "OFFLINE_CACHE",
-        lastUpdated: res.lastUpdated || null,
-        path: res.path,
-      };
+    try {
+      const res = await api.save_tbd_ephemeris_cache({
+        rows,
+        merge: true,
+        source: "OFFLINE_CACHE",
+        sampleOffsetUtcMs: DEFAULT_IST_SAMPLE_OFFSET_UTC_MS,
+      });
+      if (!res?.success) {
+        return {
+          success: false,
+          meta: this.getCacheMeta(),
+          message: res?.message || "Failed to save offline ephemeris cache.",
+        };
+      }
+      const reloaded = await this.loadAndHydrateEphemerisRows();
+      if (!reloaded) {
+        this.cacheMeta = normalizeCacheMeta(res);
+        return {
+          success: false,
+          meta: this.getCacheMeta(),
+          message: "Saved cache to disk, but failed to reload into memory — please retry.",
+        };
+      }
       return {
         success: true,
         meta: this.getCacheMeta(),
-        message: `Saved offline cache ${res.startYear}–${res.endYear} (${res.rowCount} daily IST rows).`,
+        message: `Saved offline cache ${this.cacheMeta.startYear}–${this.cacheMeta.endYear} (${this.cacheMeta.rowCount} daily IST rows).`,
+      };
+    } catch (err) {
+      const detail = err instanceof Error ? err.message : String(err ?? "Unknown bridge error");
+      return {
+        success: false,
+        meta: this.getCacheMeta(),
+        message: `Failed to extend offline ephemeris cache: ${detail}`,
       };
     }
-    return {
-      success: false,
-      meta: this.getCacheMeta(),
-      message: res?.message || "Failed to save offline ephemeris cache.",
-    };
   }
 
   public async importLocalEphemerisFile(): Promise<{
@@ -372,32 +449,84 @@ class TimeByDegreesDiskBridgeClass {
         message: "Desktop file import dialog is available inside Gann_Drafting_Desk_v1.exe.",
       };
     }
-    const res = await api.import_tbd_ephemeris_file();
-    if (res?.cancelled) {
-      return { success: false, cancelled: true, meta: this.getCacheMeta(), message: "Import cancelled." };
-    }
-    if (res?.success) {
-      await this.loadAndHydrateEphemerisRows();
-      this.cacheMeta = {
-        available: true,
-        startYear: res.startYear,
-        endYear: res.endYear,
-        rowCount: res.rowCount,
-        source: res.source || "IMPORTED_HORIZONS",
-        lastUpdated: res.lastUpdated || null,
-        path: res.path,
-      };
+    try {
+      const res = await api.import_tbd_ephemeris_file();
+      if (res?.cancelled) {
+        return { success: false, cancelled: true, meta: this.getCacheMeta(), message: "Import cancelled." };
+      }
+      if (!res?.success) {
+        return {
+          success: false,
+          meta: this.getCacheMeta(),
+          message: res?.message || "Import failed.",
+        };
+      }
+      const reloaded = await this.loadAndHydrateEphemerisRows();
+      if (!reloaded) {
+        this.cacheMeta = normalizeCacheMeta(res);
+        return {
+          success: false,
+          meta: this.getCacheMeta(),
+          message: "Imported file to disk, but failed to reload into memory — please retry.",
+        };
+      }
       return {
         success: true,
         meta: this.getCacheMeta(),
-        message: `Imported ${res.rowCount} daily IST rows (${res.startYear}–${res.endYear}).`,
+        message: `Imported ${this.cacheMeta.rowCount} daily rows (${this.cacheMeta.startYear}–${this.cacheMeta.endYear}).`,
+      };
+    } catch (err) {
+      const detail = err instanceof Error ? err.message : String(err ?? "Unknown bridge error");
+      return {
+        success: false,
+        meta: this.getCacheMeta(),
+        message: `Import failed: ${detail}`,
       };
     }
-    return {
-      success: false,
-      meta: this.getCacheMeta(),
-      message: res?.message || "Import failed.",
-    };
+  }
+
+  public async clearOfflineEphemerisCache(): Promise<{
+    success: boolean;
+    meta: TbdEphemerisCacheMeta;
+    message: string;
+  }> {
+    const api = getPyApi();
+    this.webMemoryRows = {};
+    if (!api?.clear_tbd_ephemeris_cache) {
+      setOfflineSolarEphemerisTable(null);
+      this.cacheMeta = normalizeCacheMeta(null);
+      this.notifyEphemerisChange();
+      return {
+        success: true,
+        meta: this.getCacheMeta(),
+        message: "Cleared offline ephemeris cache; reverted to built-in Meeus Ch. 25.",
+      };
+    }
+    try {
+      const res = await api.clear_tbd_ephemeris_cache();
+      if (!res?.success) {
+        return {
+          success: false,
+          meta: this.getCacheMeta(),
+          message: res?.message || "Failed to clear offline ephemeris cache.",
+        };
+      }
+      setOfflineSolarEphemerisTable(null);
+      this.cacheMeta = normalizeCacheMeta(res);
+      this.notifyEphemerisChange();
+      return {
+        success: true,
+        meta: this.getCacheMeta(),
+        message: "Cleared offline ephemeris cache; reverted to built-in Meeus Ch. 25.",
+      };
+    } catch (err) {
+      const detail = err instanceof Error ? err.message : String(err ?? "Unknown bridge error");
+      return {
+        success: false,
+        meta: this.getCacheMeta(),
+        message: `Failed to clear cache: ${detail}`,
+      };
+    }
   }
 }
 

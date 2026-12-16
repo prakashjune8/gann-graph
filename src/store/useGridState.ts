@@ -400,6 +400,7 @@ export interface GridState {
 
   // Standalone Time by Degrees (TBD) Tool (completely independent from Seasonal Cycles, OFF by default, never recorded in Undo/Redo)
   timeByDegrees: TimeByDegreesConfig;
+  tbdEphemerisRevision: number;
   setTimeByDegreesEnabled: (enabled: boolean) => void;
   updateTimeByDegrees: (partial: Partial<TimeByDegreesConfig>) => void;
   setTbdAngleTier: (tier: TbdAngleTier) => void;
@@ -1417,6 +1418,7 @@ export const useGridState = create<GridState>((set, get) => ({
     });
   },
   timeByDegrees: { ...DEFAULT_TIME_BY_DEGREES_CONFIG },
+  tbdEphemerisRevision: TimeByDegreesDiskBridge.getEphemerisRevision(),
   setTimeByDegreesEnabled: (enabled) =>
     set((s) => {
       if (isBullionOrExcluded(s.activeSymbol)) return {};
@@ -2602,4 +2604,9 @@ TimeByDegreesDiskBridge.onHydrated(() => {
   if (savedTbd) {
     useGridState.setState({ timeByDegrees: savedTbd });
   }
+});
+
+// Reactively recompute TBD chart markers whenever offline ephemeris cache hydrates, extends, imports, or clears (P0-4)
+TimeByDegreesDiskBridge.onEphemerisChange((rev) => {
+  useGridState.setState({ tbdEphemerisRevision: rev });
 });

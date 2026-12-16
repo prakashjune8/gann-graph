@@ -190,6 +190,7 @@ export const GannCanvas: React.FC = () => {
   const setSelectedLineId = useGridState((s) => s.setSelectedLineId);
   const setHoveredLineId = useGridState((s) => s.setHoveredLineId);
   const timeByDegrees = useGridState((s) => (s.timeByDegrees.enabled ? s.timeByDegrees : null));
+  const tbdEphemerisRevision = useGridState((s) => s.tbdEphemerisRevision);
   const activeSymbol = useGridState((s) => s.activeSymbol) || "NIFTY 50";
 
   // Memoized Color-Coded Important Date Markers (O(n) only when data/seeds/toggles/timeframe change)
@@ -250,7 +251,7 @@ export const GannCanvas: React.FC = () => {
             tieredSeeds,
           })
         : [],
-    [candles, timeByDegrees, timePerUnit, activeSymbol, tieredSeeds]
+    [candles, timeByDegrees, timePerUnit, activeSymbol, tieredSeeds, tbdEphemerisRevision]
   );
 
   const tbdMarkerByCol = useMemo(() => {

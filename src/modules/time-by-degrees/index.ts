@@ -8,6 +8,8 @@ export {
   sanitizeTbdAngleValue,
   sanitizeTbdAnglesList,
   sanitizeTimeByDegreesConfig,
+  DEFAULT_IST_SAMPLE_OFFSET_UTC_MS,
+  computeAnalyticalSolarLongitudeDeg,
   computeSolarLongitudeDeg,
   solveEllipticalSolarOffsetUtcMs,
   istDateTimeToUtcMs,

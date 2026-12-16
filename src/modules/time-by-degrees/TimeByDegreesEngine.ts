@@ -86,9 +86,12 @@ export interface TbdEphemerisCacheMeta {
   startYear: number;
   endYear: number;
   rowCount: number;
-  source: "ANALYTICAL_BUILTIN" | "OFFLINE_CACHE" | "IMPORTED_HORIZONS";
+  source: "ANALYTICAL_BUILTIN" | "OFFLINE_CACHE" | "IMPORTED_HORIZONS" | "MIXED_CACHE_AND_HORIZONS";
   lastUpdated: string | null;
   path?: string;
+  sampleOffsetUtcMs?: number;
+  missingYears?: number[];
+  isContiguous?: boolean;
 }
 
 export const TBD_PRESET_ANGLES: Record<Exclude<TbdAngleTier, "CUSTOM">, number[]> = {
@@ -295,15 +298,21 @@ export function sanitizeTimeByDegreesConfig(raw: unknown): TimeByDegreesConfig {
 }
 
 /**
- * Optional hydrated offline daily IST (09:15 IST = 03:45 UTC) solar longitude table
- * loaded from D:\GannMarketVault\ephemeris_cache\solar_ephemeris_ist.json (P0-1).
+ * Optional hydrated offline daily solar longitude table loaded from
+ * D:\GannMarketVault\ephemeris_cache\solar_ephemeris_ist.json (P0-1, P0-2).
+ * Supports explicit sampleOffsetUtcMs (default 03:45 UTC = 09:15 IST; 0 for 00:00 UT Horizons).
  */
+export const DEFAULT_IST_SAMPLE_OFFSET_UTC_MS = 3 * 3_600_000 + 45 * 60_000; // 09:15 IST = 03:45 UTC
 let offlineSolarEphemerisMap: Map<string, number> | null = null;
-const SAMPLE_OFFSET_UTC_MS = 3 * 3_600_000 + 45 * 60_000; // 09:15 IST = 03:45 UTC
+let offlineSampleOffsetUtcMs = DEFAULT_IST_SAMPLE_OFFSET_UTC_MS;
 
-export function setOfflineSolarEphemerisTable(rows: Record<string, number> | null): void {
+export function setOfflineSolarEphemerisTable(
+  rows: Record<string, number> | null,
+  sampleOffsetUtcMs: number = DEFAULT_IST_SAMPLE_OFFSET_UTC_MS
+): void {
   if (!rows || typeof rows !== "object") {
     offlineSolarEphemerisMap = null;
+    offlineSampleOffsetUtcMs = DEFAULT_IST_SAMPLE_OFFSET_UTC_MS;
     return;
   }
   const map = new Map<string, number>();
@@ -315,6 +324,10 @@ export function setOfflineSolarEphemerisTable(rows: Record<string, number> | nul
     }
   }
   offlineSolarEphemerisMap = map.size > 0 ? map : null;
+  offlineSampleOffsetUtcMs =
+    Number.isFinite(sampleOffsetUtcMs) && sampleOffsetUtcMs >= 0 && sampleOffsetUtcMs < MS_PER_DAY
+      ? sampleOffsetUtcMs
+      : DEFAULT_IST_SAMPLE_OFFSET_UTC_MS;
 }
 
 function utcMsToIsoDay(dayStartUtcMs: number): string {
@@ -324,68 +337,100 @@ function utcMsToIsoDay(dayStartUtcMs: number): string {
   ).padStart(2, "0")}`;
 }
 
+function unwrapAngleStepDeg(a: number, b: number): number {
+  let d = b - a;
+  if (d < -180) d += 360;
+  else if (d > 180) d -= 360;
+  return d;
+}
+
 /**
- * Espenak & Meeus piecewise ΔT = TT - UT approximation (in seconds) across 1800–2200 (P2-4).
+ * Exact UTC decimal calendar year for ΔT piecewise boundary evaluation (P2-4).
+ */
+function utcMsToDecimalYear(utcMs: number): number {
+  const dt = new Date(utcMs);
+  const y = dt.getUTCFullYear();
+  const yearStart = Date.UTC(y, 0, 1);
+  const nextYearStart = Date.UTC(y + 1, 0, 1);
+  return y + (utcMs - yearStart) / (nextYearStart - yearStart);
+}
+
+/**
+ * Full Espenak & Meeus piecewise ΔT = TT - UT polynomials (in seconds) across 1800–2200+ (P1-2).
+ * Restores high-order terms at <1860, 1860–1900, and 1986–2005 (< 0.08s continuity across all knots).
  */
 function estimateDeltaTSeconds(year: number): number {
+  if (year < 1860) {
+    const t = year - 1800;
+    return (
+      13.72 -
+      0.332447 * t +
+      0.0068612 * t * t +
+      0.0041116 * t ** 3 -
+      0.00037436 * t ** 4 +
+      0.0000121272 * t ** 5 -
+      0.0000001699 * t ** 6 +
+      0.000000000875 * t ** 7
+    );
+  }
   if (year < 1900) {
-    const t = (year - 1860) / 100;
-    return 7.62 + 57.37 * t - 2517.54 * t * t + 16806.68 * t * t * t;
+    const t = year - 1860;
+    return (
+      7.62 +
+      0.5737 * t -
+      0.251754 * t * t +
+      0.01680668 * t ** 3 -
+      0.0004473624 * t ** 4 +
+      t ** 5 / 233174
+    );
   }
   if (year < 1920) {
     const t = year - 1900;
-    return -2.79 + 1.494119 * t - 0.0598939 * t * t + 0.0061966 * t * t * t - 0.000197 * t * t * t * t;
+    return -2.79 + 1.494119 * t - 0.0598939 * t * t + 0.0061966 * t ** 3 - 0.000197 * t ** 4;
   }
   if (year < 1941) {
     const t = year - 1920;
-    return 21.2 + 0.84493 * t - 0.0761 * t * t + 0.0020936 * t * t * t;
+    return 21.2 + 0.84493 * t - 0.0761 * t * t + 0.0020936 * t ** 3;
   }
   if (year < 1961) {
     const t = year - 1950;
-    return 29.07 + 0.407 * t - (t * t) / 233 + (t * t * t) / 2547;
+    return 29.07 + 0.407 * t - (t * t) / 233 + t ** 3 / 2547;
   }
   if (year < 1986) {
     const t = year - 1975;
-    return 45.45 + 1.067 * t - (t * t) / 260 - (t * t * t) / 718;
+    return 45.45 + 1.067 * t - (t * t) / 260 - t ** 3 / 718;
   }
   if (year < 2005) {
     const t = year - 2000;
-    return 63.86 + 0.3345 * t - 0.060374 * t * t + 0.0017275 * t * t * t + 0.000651814 * t * t * t * t;
+    return (
+      63.86 +
+      0.3345 * t -
+      0.060374 * t * t +
+      0.0017275 * t ** 3 +
+      0.000651814 * t ** 4 +
+      0.00002373599 * t ** 5
+    );
   }
   if (year < 2050) {
     const t = year - 2000;
     return 62.92 + 0.32217 * t + 0.005589 * t * t;
   }
+  if (year <= 2150) {
+    const u = (year - 1820) / 100;
+    return -20 + 32 * u * u - 0.5628 * (2150 - year);
+  }
   const u = (year - 1820) / 100;
-  return -20 + 32 * u * u - 0.5628 * (2150 - year);
+  return -20 + 32 * u * u;
 }
 
 /**
- * Computes Jean Meeus (Ch. 25) true apparent geocentric ecliptic solar longitude λ in degrees [0, 360)
- * for any UTC millisecond timestamp. Consults the hydrated offline daily IST ephemeris cache first
- * (wrap-safe interpolation) and falls back to the compiled Meeus Ch. 25 floor with ΔT correction.
+ * Pure analytical Jean Meeus (Ch. 25) true apparent geocentric ecliptic solar longitude λ in [0, 360)
+ * with full Espenak & Meeus ΔT correction. Never reads offlineSolarEphemerisMap (P1-1).
  */
-export function computeSolarLongitudeDeg(utcMs: number): number {
-  if (offlineSolarEphemerisMap && offlineSolarEphemerisMap.size > 0) {
-    const shifted = utcMs - SAMPLE_OFFSET_UTC_MS;
-    const day0Ms = Math.floor(shifted / MS_PER_DAY) * MS_PER_DAY;
-    const frac = (shifted - day0Ms) / MS_PER_DAY;
-    const lam0 = offlineSolarEphemerisMap.get(utcMsToIsoDay(day0Ms));
-    if (lam0 !== undefined) {
-      if (Math.abs(frac) < 1e-9) return lam0;
-      const lam1 = offlineSolarEphemerisMap.get(utcMsToIsoDay(day0Ms + MS_PER_DAY));
-      if (lam1 !== undefined) {
-        let diff = lam1 - lam0;
-        if (diff < -180) diff += 360;
-        else if (diff > 180) diff -= 360;
-        return normalizeDeg360(lam0 + diff * frac);
-      }
-    }
-  }
-
+export function computeAnalyticalSolarLongitudeDeg(utcMs: number): number {
   const jdUt = utcMs / MS_PER_DAY + 2440587.5;
-  const approxYear = 1970 + utcMs / (365.2425 * MS_PER_DAY);
-  const jdTt = jdUt + estimateDeltaTSeconds(approxYear) / 86400;
+  const decYear = utcMsToDecimalYear(utcMs);
+  const jdTt = jdUt + estimateDeltaTSeconds(decYear) / 86400;
   const T = (jdTt - 2451545.0) / 36525.0;
   const T2 = T * T;
 
@@ -408,6 +453,50 @@ export function computeSolarLongitudeDeg(utcMs: number): number {
   const omega = 125.04 - 1934.136 * T;
   const apparentLong = trueLong - 0.00569 - 0.00478 * Math.sin(omega * DEG2RAD);
   return normalizeDeg360(apparentLong);
+}
+
+/**
+ * Computes apparent geocentric ecliptic solar longitude λ in degrees [0, 360) for any UTC ms.
+ * Consults the hydrated offline ephemeris table first using wrap-safe Catmull-Rom cubic interpolation
+ * (C1 smooth, < 0.4ms midday error; linear fallback at table edges) aligned to offlineSampleOffsetUtcMs,
+ * and falls back cleanly to computeAnalyticalSolarLongitudeDeg outside cached bounds.
+ */
+export function computeSolarLongitudeDeg(utcMs: number): number {
+  if (offlineSolarEphemerisMap && offlineSolarEphemerisMap.size > 0) {
+    const shifted = utcMs - offlineSampleOffsetUtcMs;
+    const day0Ms = Math.floor(shifted / MS_PER_DAY) * MS_PER_DAY;
+    const frac = (shifted - day0Ms) / MS_PER_DAY;
+    const lam0 = offlineSolarEphemerisMap.get(utcMsToIsoDay(day0Ms));
+    if (lam0 !== undefined) {
+      if (Math.abs(frac) < 1e-9) return lam0;
+      const lam1 = offlineSolarEphemerisMap.get(utcMsToIsoDay(day0Ms + MS_PER_DAY));
+      if (lam1 !== undefined) {
+        const lamM1 = offlineSolarEphemerisMap.get(utcMsToIsoDay(day0Ms - MS_PER_DAY));
+        const lamP2 = offlineSolarEphemerisMap.get(utcMsToIsoDay(day0Ms + 2 * MS_PER_DAY));
+        if (lamM1 !== undefined && lamP2 !== undefined) {
+          // Wrap-safe 4-point Catmull-Rom cubic spline (P2-1)
+          const y0 = 0;
+          const ym1 = unwrapAngleStepDeg(lam0, lamM1);
+          const y1 = unwrapAngleStepDeg(lam0, lam1);
+          const y2 = y1 + unwrapAngleStepDeg(lam1, lamP2);
+          const f = frac;
+          const f2 = f * f;
+          const f3 = f2 * f;
+          const interp =
+            0.5 *
+            (2 * y0 +
+              (-ym1 + y1) * f +
+              (2 * ym1 - 5 * y0 + 4 * y1 - y2) * f2 +
+              (-ym1 + 3 * y0 - 3 * y1 + y2) * f3);
+          return normalizeDeg360(lam0 + interp);
+        }
+        const diff = unwrapAngleStepDeg(lam0, lam1);
+        return normalizeDeg360(lam0 + diff * frac);
+      }
+    }
+  }
+
+  return computeAnalyticalSolarLongitudeDeg(utcMs);
 }
 
 /**
@@ -445,6 +534,10 @@ export function solveEllipticalSolarOffsetUtcMs(
   const lambdaTarget = normalizeDeg360(lambda0 + deltaDeg);
   let t = anchorUtcMs + (deltaDeg / 360) * TROPICAL_YEAR_DAYS * MS_PER_DAY;
   const epsMs = 60_000; // 1-minute central difference step
+  const MIN_SOLAR_RATE = 0.85 / MS_PER_DAY;
+  const MAX_SOLAR_RATE = 1.15 / MS_PER_DAY;
+  const MEAN_SOLAR_RATE = 360 / (TROPICAL_YEAR_DAYS * MS_PER_DAY);
+  const MAX_STEP_MS = 5 * MS_PER_DAY;
   let residualDeg = 0;
 
   for (let iter = 0; iter < 12; iter++) {
@@ -454,9 +547,13 @@ export function solveEllipticalSolarOffsetUtcMs(
 
     const dPlus = computeUnwrappedSolarDeltaDeg(anchorUtcMs, t + epsMs, lambda0);
     const dMinus = computeUnwrappedSolarDeltaDeg(anchorUtcMs, t - epsMs, lambda0);
-    const derivDegPerMs = (dPlus - dMinus) / (2 * epsMs);
-    if (!Number.isFinite(derivDegPerMs) || Math.abs(derivDegPerMs) < 1e-14) break;
-    t += residualDeg / derivDegPerMs;
+    // Seam-safe physical solar speed clamp prevents derivative sign flips or spikes at cache boundaries (P0-3)
+    let derivDegPerMs = (dPlus - dMinus) / (2 * epsMs);
+    if (!Number.isFinite(derivDegPerMs) || derivDegPerMs < MIN_SOLAR_RATE || derivDegPerMs > MAX_SOLAR_RATE) {
+      derivDegPerMs = MEAN_SOLAR_RATE;
+    }
+    const stepMs = Math.max(-MAX_STEP_MS, Math.min(MAX_STEP_MS, residualDeg / derivDegPerMs));
+    t += stepMs;
   }
 
   return { targetUtcMs: t, lambda0, lambdaTarget, residualDeg: Math.abs(residualDeg) };
@@ -553,9 +650,9 @@ export function generateDailyIstEphemerisTable(
     const iso = `${dt.getUTCFullYear()}-${String(dt.getUTCMonth() + 1).padStart(2, "0")}-${String(
       dt.getUTCDate()
     ).padStart(2, "0")}`;
-    // Sample at 09:15 IST (03:45 UTC)
-    const utcSampleMs = curMs + 3 * 3_600_000 + 45 * 60_000;
-    const lam = Math.round(computeSolarLongitudeDeg(utcSampleMs) * 1_000_000) / 1_000_000;
+    // Sample at 09:15 IST (03:45 UTC) using pure analytical Meeus (never self-seeding from cache — P1-1)
+    const utcSampleMs = curMs + DEFAULT_IST_SAMPLE_OFFSET_UTC_MS;
+    const lam = Math.round(computeAnalyticalSolarLongitudeDeg(utcSampleMs) * 1_000_000) / 1_000_000;
     rows.push({ date: iso, lambdaDeg: lam });
     curMs += MS_PER_DAY;
   }

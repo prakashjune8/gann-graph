@@ -585,9 +585,12 @@ class VaultJsApi:
     def _get_tbd_ephemeris_cache_path(self):
         return os.path.join(self._get_ephemeris_cache_dir(), "solar_ephemeris_ist.json")
 
-    def _atomic_write_verified_json(self, path, payload_dict):
+    def _atomic_write_verified_json(self, path, payload_dict, compact=False):
         """Write JSON to .tmp, verify parse + SHA-256 checksum, backup previous file to .bak, then atomically swap."""
-        raw_text = json.dumps(payload_dict, indent=2, ensure_ascii=False, allow_nan=False)
+        if compact:
+            raw_text = json.dumps(payload_dict, separators=(",", ":"), ensure_ascii=False, allow_nan=False)
+        else:
+            raw_text = json.dumps(payload_dict, indent=2, ensure_ascii=False, allow_nan=False)
         raw_bytes = raw_text.encode("utf-8")
         digest = hashlib.sha256(raw_bytes).hexdigest()
         tmp_path = f"{path}.{threading.get_ident()}.tmp"
@@ -732,6 +735,46 @@ class VaultJsApi:
                 print(f"[DESKTOP-APP] Failed to save TBD configs to {path}: {e}", flush=True)
                 return {"success": False, "path": path, "message": str(e)}
 
+    _DEFAULT_IST_SAMPLE_OFFSET_UTC_MS = 3 * 3600000 + 45 * 60000  # 09:15 IST = 03:45 UTC
+    _HORIZONS_DATE_RE = re.compile(r"^(\d{4})-([A-Za-z]{3})-(\d{2})(?:[T\s]+(\d{2}):(\d{2}))?")
+    _ISO_DATETIME_RE = re.compile(r"^(\d{4}-\d{2}-\d{2})(?:[T\s]+(\d{2}):(\d{2}))?")
+    _MONTH_MAP = {
+        "jan": 1, "feb": 2, "mar": 3, "apr": 4, "may": 5, "jun": 6,
+        "jul": 7, "aug": 8, "sep": 9, "oct": 10, "nov": 11, "dec": 12,
+    }
+
+    def _parse_ephemeris_date_and_offset(self, raw_val, min_year=1800, max_year=2200):
+        """Parse YYYY-MM-DD[ HH:MM] or NASA JPL Horizons YYYY-Mon-DD[ HH:MM]; returns (iso_date, offset_utc_ms_or_None)."""
+        s = str(raw_val or "").strip()
+        m_iso = self._ISO_DATETIME_RE.match(s)
+        if m_iso:
+            iso = self._validate_iso_date(m_iso.group(1), min_year, max_year)
+            if iso:
+                if m_iso.group(2) is not None and m_iso.group(3) is not None:
+                    hh, mm = int(m_iso.group(2)), int(m_iso.group(3))
+                    if 0 <= hh < 24 and 0 <= mm < 60:
+                        return iso, (hh * 3600 + mm * 60) * 1000
+                return iso, None
+        m_h = self._HORIZONS_DATE_RE.match(s)
+        if m_h:
+            yr, mon_str, day = int(m_h.group(1)), m_h.group(2).lower(), int(m_h.group(3))
+            mon = self._MONTH_MAP.get(mon_str)
+            if mon and min_year <= yr <= max_year:
+                try:
+                    iso = datetime.date(yr, mon, day).isoformat()
+                except ValueError:
+                    return None, None
+                if m_h.group(4) is not None and m_h.group(5) is not None:
+                    hh, mm = int(m_h.group(4)), int(m_h.group(5))
+                    if 0 <= hh < 24 and 0 <= mm < 60:
+                        return iso, (hh * 3600 + mm * 60) * 1000
+                return iso, 0  # Horizons without HH:MM defaults to 00:00 UT
+        return None, None
+
+    def _compute_rows_sha256(self, rows_dict):
+        canonical = json.dumps(rows_dict, sort_keys=True, separators=(",", ":"), ensure_ascii=False, allow_nan=False)
+        return hashlib.sha256(canonical.encode("utf-8")).hexdigest()
+
     def _read_tbd_ephemeris_rows_unlocked(self):
         path = self._get_tbd_ephemeris_cache_path()
         bak_path = f"{path}.bak"
@@ -741,14 +784,20 @@ class VaultJsApi:
             try:
                 with open(candidate, "r", encoding="utf-8") as f:
                     data = json.load(f)
-                if isinstance(data, dict) and isinstance(data.get("rows"), dict):
-                    return data, candidate
+                if not isinstance(data, dict) or not isinstance(data.get("rows"), dict) or len(data["rows"]) == 0:
+                    continue
+                stored_hash = data.get("rowsSha256")
+                if stored_hash and self._compute_rows_sha256(data["rows"]) != stored_hash:
+                    print(f"[DESKTOP-APP] Checksum mismatch in {candidate}; falling back.", flush=True)
+                    continue
+                return data, candidate
             except Exception as e:
                 print(f"[DESKTOP-APP] Failed to read TBD ephemeris cache {candidate}: {e}", flush=True)
         return None, path
 
-    def _build_tbd_cache_meta(self, data, path):
-        if not isinstance(data, dict) or not isinstance(data.get("rows"), dict) or len(data["rows"]) == 0:
+    def _build_tbd_cache_meta(self, data, path, sanitized_rows=None):
+        raw_rows = sanitized_rows if isinstance(sanitized_rows, dict) else (data.get("rows") if isinstance(data, dict) else None)
+        if not isinstance(raw_rows, dict) or len(raw_rows) == 0:
             return {
                 "success": True,
                 "available": False,
@@ -758,22 +807,48 @@ class VaultJsApi:
                 "source": "ANALYTICAL_BUILTIN",
                 "lastUpdated": None,
                 "path": path,
+                "sampleOffsetUtcMs": self._DEFAULT_IST_SAMPLE_OFFSET_UTC_MS,
+                "missingYears": [],
+                "isContiguous": True,
             }
-        dates = sorted(data["rows"].keys())
+        valid_dates = sorted(dt for dt in raw_rows.keys() if self._validate_iso_date(dt))
+        if not valid_dates:
+            return {
+                "success": True,
+                "available": False,
+                "startYear": 0,
+                "endYear": 0,
+                "rowCount": 0,
+                "source": "ANALYTICAL_BUILTIN",
+                "lastUpdated": None,
+                "path": path,
+                "sampleOffsetUtcMs": self._DEFAULT_IST_SAMPLE_OFFSET_UTC_MS,
+                "missingYears": [],
+                "isContiguous": True,
+            }
+        years_present = sorted({int(d[:4]) for d in valid_dates})
+        start_year, end_year = years_present[0], years_present[-1]
+        year_set = set(years_present)
+        missing_years = [y for y in range(start_year, end_year + 1) if y not in year_set]
+        raw_offset = data.get("sampleOffsetUtcMs") if isinstance(data, dict) else None
         try:
-            start_year = int(dates[0][:4])
-            end_year = int(dates[-1][:4])
-        except Exception:
-            start_year, end_year = 0, 0
+            sample_offset = int(raw_offset) if raw_offset is not None else self._DEFAULT_IST_SAMPLE_OFFSET_UTC_MS
+            if sample_offset < 0 or sample_offset >= 86400000:
+                sample_offset = self._DEFAULT_IST_SAMPLE_OFFSET_UTC_MS
+        except (TypeError, ValueError):
+            sample_offset = self._DEFAULT_IST_SAMPLE_OFFSET_UTC_MS
         return {
             "success": True,
             "available": True,
             "startYear": start_year,
             "endYear": end_year,
-            "rowCount": len(dates),
-            "source": str(data.get("source") or "OFFLINE_CACHE"),
-            "lastUpdated": data.get("updatedAt"),
+            "rowCount": len(valid_dates),
+            "source": str(data.get("source") or "OFFLINE_CACHE") if isinstance(data, dict) else "OFFLINE_CACHE",
+            "lastUpdated": data.get("updatedAt") if isinstance(data, dict) else None,
             "path": path,
+            "sampleOffsetUtcMs": sample_offset,
+            "missingYears": missing_years,
+            "isContiguous": len(missing_years) == 0,
         }
 
     def get_tbd_ephemeris_meta(self):
@@ -784,7 +859,6 @@ class VaultJsApi:
     def load_tbd_ephemeris_cache(self, start_year=None, end_year=None):
         with self._tbd_lock:
             data, path = self._read_tbd_ephemeris_rows_unlocked()
-            meta = self._build_tbd_cache_meta(data, path)
             rows_out = {}
             if isinstance(data, dict) and isinstance(data.get("rows"), dict):
                 s_yr = int(start_year) if start_year is not None else None
@@ -804,7 +878,34 @@ class VaultJsApi:
                         continue
                     if math.isfinite(val):
                         rows_out[valid_dt] = round(((val % 360.0) + 360.0) % 360.0, 6)
+            meta = self._build_tbd_cache_meta(data, path, sanitized_rows=rows_out)
             return {"success": True, "rows": rows_out, "meta": meta}
+
+    def clear_tbd_ephemeris_cache(self):
+        path = self._get_tbd_ephemeris_cache_path()
+        bak_path = f"{path}.bak"
+        with self._tbd_lock:
+            try:
+                for p in (path, bak_path):
+                    if os.path.isfile(p):
+                        os.remove(p)
+                return self._build_tbd_cache_meta(None, path)
+            except Exception as e:
+                print(f"[DESKTOP-APP] Failed to clear TBD ephemeris cache: {e}", flush=True)
+                return {
+                    "success": False,
+                    "available": False,
+                    "startYear": 0,
+                    "endYear": 0,
+                    "rowCount": 0,
+                    "source": "ANALYTICAL_BUILTIN",
+                    "lastUpdated": None,
+                    "path": path,
+                    "sampleOffsetUtcMs": self._DEFAULT_IST_SAMPLE_OFFSET_UTC_MS,
+                    "missingYears": [],
+                    "isContiguous": True,
+                    "message": str(e),
+                }
 
     def save_tbd_ephemeris_cache(self, payload=None):
         path = self._get_tbd_ephemeris_cache_path()
@@ -813,11 +914,35 @@ class VaultJsApi:
                 rows_in = payload.get("rows", []) if isinstance(payload, dict) else []
                 merge = bool(payload.get("merge", True)) if isinstance(payload, dict) else True
                 source = str(payload.get("source") or "OFFLINE_CACHE")[:48] if isinstance(payload, dict) else "OFFLINE_CACHE"
+                req_offset = payload.get("sampleOffsetUtcMs") if isinstance(payload, dict) else None
+                try:
+                    sample_offset = int(req_offset) if req_offset is not None else self._DEFAULT_IST_SAMPLE_OFFSET_UTC_MS
+                    if sample_offset < 0 or sample_offset >= 86400000:
+                        sample_offset = self._DEFAULT_IST_SAMPLE_OFFSET_UTC_MS
+                except (TypeError, ValueError):
+                    sample_offset = self._DEFAULT_IST_SAMPLE_OFFSET_UTC_MS
+
                 existing_rows = {}
+                prev_source = ""
                 if merge:
                     prev_data, _ = self._read_tbd_ephemeris_rows_unlocked()
                     if isinstance(prev_data, dict) and isinstance(prev_data.get("rows"), dict):
-                        existing_rows.update(prev_data["rows"])
+                        prev_offset = prev_data.get("sampleOffsetUtcMs", self._DEFAULT_IST_SAMPLE_OFFSET_UTC_MS)
+                        # Only merge if sample epoch matches (never mix 00:00 UT and 03:45 UT rows in one table — P0-2)
+                        if prev_offset == sample_offset:
+                            prev_source = str(prev_data.get("source") or "")
+                            for k_dt, v_lam in prev_data["rows"].items():
+                                clean_dt = self._validate_iso_date(k_dt)
+                                if not clean_dt:
+                                    continue
+                                try:
+                                    f_lam = float(v_lam)
+                                except (TypeError, ValueError):
+                                    continue
+                                if math.isfinite(f_lam):
+                                    existing_rows[clean_dt] = round(((f_lam % 360.0) + 360.0) % 360.0, 6)
+
+                had_existing = len(existing_rows) > 0
                 for item in rows_in:
                     if not isinstance(item, dict):
                         continue
@@ -831,23 +956,143 @@ class VaultJsApi:
                     if not math.isfinite(lam):
                         continue
                     existing_rows[dt] = round(((lam % 360.0) + 360.0) % 360.0, 6)
+
+                if had_existing and prev_source and prev_source != source:
+                    resolved_source = "MIXED_CACHE_AND_HORIZONS"
+                else:
+                    resolved_source = source
+
                 out_payload = {
-                    "version": 1,
-                    "source": source,
+                    "version": 2,
+                    "source": resolved_source,
+                    "sampleOffsetUtcMs": sample_offset,
                     "updatedAt": time.strftime("%Y-%m-%dT%H:%M:%S"),
+                    "rowsSha256": self._compute_rows_sha256(existing_rows),
                     "rows": existing_rows,
                 }
-                self._atomic_write_verified_json(path, out_payload)
-                return self._build_tbd_cache_meta(out_payload, path)
+                self._atomic_write_verified_json(path, out_payload, compact=True)
+                return self._build_tbd_cache_meta(out_payload, path, sanitized_rows=existing_rows)
             except Exception as e:
                 print(f"[DESKTOP-APP] Failed to save TBD ephemeris cache: {e}", flush=True)
-                return {"success": False, "available": False, "startYear": 0, "endYear": 0, "rowCount": 0, "source": "ANALYTICAL_BUILTIN", "lastUpdated": None, "message": str(e)}
+                return {
+                    "success": False,
+                    "available": False,
+                    "startYear": 0,
+                    "endYear": 0,
+                    "rowCount": 0,
+                    "source": "ANALYTICAL_BUILTIN",
+                    "lastUpdated": None,
+                    "sampleOffsetUtcMs": self._DEFAULT_IST_SAMPLE_OFFSET_UTC_MS,
+                    "missingYears": [],
+                    "isContiguous": True,
+                    "message": str(e),
+                }
+
+    def _parse_ephemeris_file_content(self, src_path):
+        """Parse CSV, NASA JPL Horizons .txt/.csv ($$SOE..$$EOE + YYYY-Mon-DD HH:MM), or JSON ephemeris files."""
+        parsed_by_date = {}  # date -> (abs_dist_from_target, offset_ms, lambda_deg)
+        detected_offsets = []
+
+        def record_row(dt, offset_ms, lam_val):
+            eff_offset = offset_ms if offset_ms is not None else self._DEFAULT_IST_SAMPLE_OFFSET_UTC_MS
+            detected_offsets.append(eff_offset)
+            # If sub-daily rows exist for same date, prefer the one closest to 03:45 UT (09:15 IST)
+            dist = abs(eff_offset - self._DEFAULT_IST_SAMPLE_OFFSET_UTC_MS)
+            prev = parsed_by_date.get(dt)
+            if prev is None or dist < prev[0]:
+                parsed_by_date[dt] = (dist, eff_offset, lam_val)
+
+        if src_path.lower().endswith(".json"):
+            with open(src_path, "r", encoding="utf-8-sig") as f:
+                raw = json.load(f)
+            json_offset = None
+            if isinstance(raw, dict) and raw.get("sampleOffsetUtcMs") is not None:
+                try:
+                    cand = int(raw["sampleOffsetUtcMs"])
+                    if 0 <= cand < 86400000:
+                        json_offset = cand
+                except (TypeError, ValueError):
+                    pass
+            if isinstance(raw, dict) and isinstance(raw.get("rows"), dict):
+                for dt_raw, lam in raw["rows"].items():
+                    valid_dt, row_off = self._parse_ephemeris_date_and_offset(dt_raw)
+                    if not valid_dt:
+                        continue
+                    try:
+                        lam_val = float(lam)
+                    except (TypeError, ValueError):
+                        continue
+                    if math.isfinite(lam_val):
+                        record_row(valid_dt, row_off if row_off is not None else json_offset, lam_val)
+            elif isinstance(raw, list):
+                for item in raw:
+                    if not isinstance(item, dict):
+                        continue
+                    valid_dt, row_off = self._parse_ephemeris_date_and_offset(item.get("date"))
+                    if not valid_dt:
+                        continue
+                    lam_raw = item.get("lambdaDeg", item.get("longitude", item.get("ObsEcLon")))
+                    try:
+                        lam_val = float(lam_raw)
+                    except (TypeError, ValueError):
+                        continue
+                    if math.isfinite(lam_val):
+                        record_row(valid_dt, row_off if row_off is not None else json_offset, lam_val)
+        else:
+            with open(src_path, "r", encoding="utf-8-sig", errors="ignore", newline="") as f:
+                lines = f.readlines()
+            has_soe = any("$$SOE" in ln for ln in lines)
+            in_data = not has_soe
+            date_col = 0
+            lon_col = 1
+            header_found = False
+            for raw_line in lines:
+                stripped = raw_line.strip()
+                if not stripped:
+                    continue
+                if "$$SOE" in stripped:
+                    in_data = True
+                    continue
+                if "$$EOE" in stripped:
+                    break
+                parts = next(csv.reader([raw_line]), [])
+                cleaned = [p.strip() for p in parts]
+                if not header_found and len(cleaned) >= 2:
+                    lower_cols = [c.lower() for c in cleaned]
+                    d_idx = next((i for i, c in enumerate(lower_cols) if c in ("date", "datetime", "date__(ut)__hr:mn", "ist_date")), None)
+                    l_idx = next((i for i, c in enumerate(lower_cols) if c in ("lambdadeg", "longitude", "obseclon", "ec_lon", "solar_lon", "lon")), None)
+                    if d_idx is not None and l_idx is not None:
+                        date_col = d_idx
+                        lon_col = l_idx
+                        header_found = True
+                        continue
+                if not in_data or len(cleaned) <= max(date_col, lon_col):
+                    continue
+                valid_dt, row_off = self._parse_ephemeris_date_and_offset(cleaned[date_col])
+                if not valid_dt:
+                    continue
+                try:
+                    lam_val = float(cleaned[lon_col])
+                except (TypeError, ValueError):
+                    continue
+                if math.isfinite(lam_val):
+                    record_row(valid_dt, row_off, lam_val)
+
+        if not parsed_by_date:
+            return [], self._DEFAULT_IST_SAMPLE_OFFSET_UTC_MS
+
+        # Determine dominant sampleOffsetUtcMs from selected daily rows
+        selected_offsets = [v[1] for v in parsed_by_date.values()]
+        sample_offset = max(set(selected_offsets), key=selected_offsets.count)
+        rows = [{"date": dt, "lambdaDeg": v[2]} for dt, v in sorted(parsed_by_date.items())]
+        return rows, sample_offset
 
     def import_tbd_ephemeris_file(self):
         if not self._window:
             return {"success": False, "message": "Desktop window unavailable."}
         file_types = (
-            "Ephemeris Files (*.csv;*.json)",
+            "Ephemeris Files (*.csv;*.txt;*.json)",
+            "NASA Horizons / Text Files (*.txt)",
             "CSV Files (*.csv)",
             "JSON Files (*.json)",
             "All Files (*.*)",
@@ -864,69 +1109,15 @@ class VaultJsApi:
             max_bytes = 25 * 1024 * 1024  # 25 MB safety cap
             if os.path.getsize(src_path) > max_bytes:
                 return {"success": False, "message": "File exceeds 25 MB limit for offline ephemeris import."}
-            parsed_rows = []
-            if src_path.lower().endswith(".json"):
-                with open(src_path, "r", encoding="utf-8-sig") as f:
-                    raw = json.load(f)
-                if isinstance(raw, dict) and isinstance(raw.get("rows"), dict):
-                    for dt, lam in raw["rows"].items():
-                        valid_dt = self._validate_iso_date(dt)
-                        if not valid_dt:
-                            continue
-                        try:
-                            lam_val = float(lam)
-                        except (TypeError, ValueError):
-                            continue
-                        if math.isfinite(lam_val):
-                            parsed_rows.append({"date": valid_dt, "lambdaDeg": lam_val})
-                elif isinstance(raw, list):
-                    for item in raw:
-                        if not isinstance(item, dict):
-                            continue
-                        valid_dt = self._validate_iso_date(item.get("date"))
-                        if not valid_dt:
-                            continue
-                        lam_raw = item.get("lambdaDeg", item.get("longitude", item.get("ObsEcLon")))
-                        try:
-                            lam_val = float(lam_raw)
-                        except (TypeError, ValueError):
-                            continue
-                        if math.isfinite(lam_val):
-                            parsed_rows.append({"date": valid_dt, "lambdaDeg": lam_val})
-            else:
-                with open(src_path, "r", encoding="utf-8-sig", errors="ignore", newline="") as f:
-                    reader = csv.reader(f)
-                    date_col = 0
-                    lon_col = 1
-                    header_checked = False
-                    for parts in reader:
-                        if not parts or len(parts) < 2:
-                            continue
-                        cleaned = [p.strip() for p in parts]
-                        if not header_checked:
-                            lower_cols = [c.lower() for c in cleaned]
-                            d_idx = next((i for i, c in enumerate(lower_cols) if c in ("date", "datetime", "date__(ut)__hr:mn", "ist_date")), None)
-                            l_idx = next((i for i, c in enumerate(lower_cols) if c in ("lambdadeg", "longitude", "obseclon", "ec_lon", "solar_lon", "lon")), None)
-                            if d_idx is not None and l_idx is not None:
-                                date_col = d_idx
-                                lon_col = l_idx
-                                header_checked = True
-                                continue
-                            header_checked = True
-                        if date_col >= len(cleaned) or lon_col >= len(cleaned):
-                            continue
-                        valid_dt = self._validate_iso_date(cleaned[date_col])
-                        if not valid_dt:
-                            continue
-                        try:
-                            lam_val = float(cleaned[lon_col])
-                        except (TypeError, ValueError):
-                            continue
-                        if math.isfinite(lam_val):
-                            parsed_rows.append({"date": valid_dt, "lambdaDeg": lam_val})
+            parsed_rows, sample_offset = self._parse_ephemeris_file_content(src_path)
             if not parsed_rows:
-                return {"success": False, "message": "No valid (YYYY-MM-DD, longitude) rows found in selected file."}
-            return self.save_tbd_ephemeris_cache({"rows": parsed_rows, "merge": True, "source": f"IMPORTED_HORIZONS"})
+                return {"success": False, "message": "No valid (date, solar longitude) rows found in selected file."}
+            return self.save_tbd_ephemeris_cache({
+                "rows": parsed_rows,
+                "merge": True,
+                "source": "IMPORTED_HORIZONS",
+                "sampleOffsetUtcMs": sample_offset,
+            })
         except Exception as e:
             return {"success": False, "message": f"Import failed: {e}"}
 
