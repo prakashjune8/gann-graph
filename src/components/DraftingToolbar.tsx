@@ -3592,7 +3592,11 @@ export const DraftingToolbar: React.FC<DraftingToolbarProps> = ({
           </button>
 
           {openMenu === "TIME_BY_DEGREES" && (
-            <TimeByDegreesPopover onClose={() => useGridState.getState().setActiveToolbarPanel("NONE")} />
+            <TimeByDegreesPopover
+              onClose={() => useGridState.getState().setActiveToolbarPanel("NONE")}
+              getLabel={getLabel}
+              onRenameContext={onRenameContext}
+            />
           )}
         </div>
 

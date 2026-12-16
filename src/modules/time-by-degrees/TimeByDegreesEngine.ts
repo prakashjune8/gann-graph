@@ -4,7 +4,7 @@ import {
   isBullionOrExcluded,
   parseTimeframeSpec,
 } from "../../utils/indianInstrumentFilter";
-import { TieredSeed, isHTFTimeframe, isSeedVisibleOnTimeframe } from "../manual-seeds";
+import { TieredSeed, isSeedVisibleOnTimeframe } from "../manual-seeds";
 
 export type TbdAnchorKind = "BIRTH" | "SWING";
 export type TbdCircleMode = "ELLIPTICAL_SOLAR" | "LINEAR_DEGREE_DAY";
@@ -295,12 +295,98 @@ export function sanitizeTimeByDegreesConfig(raw: unknown): TimeByDegreesConfig {
 }
 
 /**
+ * Optional hydrated offline daily IST (09:15 IST = 03:45 UTC) solar longitude table
+ * loaded from D:\GannMarketVault\ephemeris_cache\solar_ephemeris_ist.json (P0-1).
+ */
+let offlineSolarEphemerisMap: Map<string, number> | null = null;
+const SAMPLE_OFFSET_UTC_MS = 3 * 3_600_000 + 45 * 60_000; // 09:15 IST = 03:45 UTC
+
+export function setOfflineSolarEphemerisTable(rows: Record<string, number> | null): void {
+  if (!rows || typeof rows !== "object") {
+    offlineSolarEphemerisMap = null;
+    return;
+  }
+  const map = new Map<string, number>();
+  for (const [k, v] of Object.entries(rows)) {
+    const dt = sanitizeTbdIsoDate(k);
+    const num = Number(v);
+    if (dt && Number.isFinite(num)) {
+      map.set(dt, normalizeDeg360(num));
+    }
+  }
+  offlineSolarEphemerisMap = map.size > 0 ? map : null;
+}
+
+function utcMsToIsoDay(dayStartUtcMs: number): string {
+  const dt = new Date(dayStartUtcMs);
+  return `${dt.getUTCFullYear()}-${String(dt.getUTCMonth() + 1).padStart(2, "0")}-${String(
+    dt.getUTCDate()
+  ).padStart(2, "0")}`;
+}
+
+/**
+ * Espenak & Meeus piecewise ΔT = TT - UT approximation (in seconds) across 1800–2200 (P2-4).
+ */
+function estimateDeltaTSeconds(year: number): number {
+  if (year < 1900) {
+    const t = (year - 1860) / 100;
+    return 7.62 + 57.37 * t - 2517.54 * t * t + 16806.68 * t * t * t;
+  }
+  if (year < 1920) {
+    const t = year - 1900;
+    return -2.79 + 1.494119 * t - 0.0598939 * t * t + 0.0061966 * t * t * t - 0.000197 * t * t * t * t;
+  }
+  if (year < 1941) {
+    const t = year - 1920;
+    return 21.2 + 0.84493 * t - 0.0761 * t * t + 0.0020936 * t * t * t;
+  }
+  if (year < 1961) {
+    const t = year - 1950;
+    return 29.07 + 0.407 * t - (t * t) / 233 + (t * t * t) / 2547;
+  }
+  if (year < 1986) {
+    const t = year - 1975;
+    return 45.45 + 1.067 * t - (t * t) / 260 - (t * t * t) / 718;
+  }
+  if (year < 2005) {
+    const t = year - 2000;
+    return 63.86 + 0.3345 * t - 0.060374 * t * t + 0.0017275 * t * t * t + 0.000651814 * t * t * t * t;
+  }
+  if (year < 2050) {
+    const t = year - 2000;
+    return 62.92 + 0.32217 * t + 0.005589 * t * t;
+  }
+  const u = (year - 1820) / 100;
+  return -20 + 32 * u * u - 0.5628 * (2150 - year);
+}
+
+/**
  * Computes Jean Meeus (Ch. 25) true apparent geocentric ecliptic solar longitude λ in degrees [0, 360)
- * for any UTC millisecond timestamp. Serves as the compiled, unbreakable offline floor across 1800–2200+.
+ * for any UTC millisecond timestamp. Consults the hydrated offline daily IST ephemeris cache first
+ * (wrap-safe interpolation) and falls back to the compiled Meeus Ch. 25 floor with ΔT correction.
  */
 export function computeSolarLongitudeDeg(utcMs: number): number {
-  const jd = utcMs / MS_PER_DAY + 2440587.5;
-  const T = (jd - 2451545.0) / 36525.0;
+  if (offlineSolarEphemerisMap && offlineSolarEphemerisMap.size > 0) {
+    const shifted = utcMs - SAMPLE_OFFSET_UTC_MS;
+    const day0Ms = Math.floor(shifted / MS_PER_DAY) * MS_PER_DAY;
+    const frac = (shifted - day0Ms) / MS_PER_DAY;
+    const lam0 = offlineSolarEphemerisMap.get(utcMsToIsoDay(day0Ms));
+    if (lam0 !== undefined) {
+      if (Math.abs(frac) < 1e-9) return lam0;
+      const lam1 = offlineSolarEphemerisMap.get(utcMsToIsoDay(day0Ms + MS_PER_DAY));
+      if (lam1 !== undefined) {
+        let diff = lam1 - lam0;
+        if (diff < -180) diff += 360;
+        else if (diff > 180) diff -= 360;
+        return normalizeDeg360(lam0 + diff * frac);
+      }
+    }
+  }
+
+  const jdUt = utcMs / MS_PER_DAY + 2440587.5;
+  const approxYear = 1970 + utcMs / (365.2425 * MS_PER_DAY);
+  const jdTt = jdUt + estimateDeltaTSeconds(approxYear) / 86400;
+  const T = (jdTt - 2451545.0) / 36525.0;
   const T2 = T * T;
 
   // Geometric mean longitude of the Sun (deg)
@@ -433,7 +519,8 @@ function countWeekdaysForward(fromDayMs: number, toDayMs: number): number {
 
 export function detectExchangeSession(symbol?: string, candles?: CandleData[]): TbdExchangeSession {
   const norm = (symbol || "").trim().toUpperCase();
-  if (/CRUDE|NATURAL|NATGAS|COPPER|ZINC|ALUM|LEAD|MCX/.test(norm)) return "MCX";
+  if (/CRUDE|NATURAL|NATGAS|COPPER|ZINC|ALUM|LEAD|NICKEL|MCX/.test(norm)) return "MCX";
+  if (/NIFTY|SENSEX|BANKEX|VIX|\^NSE|\^BSE/.test(norm)) return "NSE";
   if (candles && candles.length > 0) {
     const start = Math.max(0, candles.length - 80);
     for (let i = start; i < candles.length; i++) {
@@ -542,6 +629,9 @@ export function computeTimeByDegreesMarkers(params: {
   let anchorDate: string | null = null;
   let anchorLabel = "Anchor";
 
+  let anchorHour = sessionStartHour;
+  let anchorMin = sessionStartMin;
+
   if (config.anchorKind === "BIRTH") {
     const primaryBirth = config.birthDate || preset?.birthDate || firstParsed.date;
     const firstTrade = config.firstTradeDate || preset?.firstTradeDate || null;
@@ -552,17 +642,22 @@ export function computeTimeByDegreesMarkers(params: {
   } else {
     // SWING / User-Defined anchor — check linked 3-Tier seed in matching lane first
     if (config.linkedSeedId && tieredSeeds && tieredSeeds.length > 0) {
-      const targetLane = isHTFTimeframe(tfRaw) ? "HTF" : "INTRADAY";
+      const targetLane = tfSpec.lane;
       const linked = tieredSeeds.find(
         (s) =>
           s.id === config.linkedSeedId &&
           s.active &&
           s.lane === targetLane &&
-          isSeedVisibleOnTimeframe(s, tfRaw)
+          isSeedVisibleOnTimeframe(s, tfSpec.canonical)
       );
       if (linked?.date) {
         anchorDate = sanitizeTbdIsoDate(linked.date.slice(0, 10));
         anchorLabel = linked.name || `${linked.polarity === "HIGH" ? "High" : "Low"} Seed`;
+        const tm = linked.date.match(/[T\s](\d{2}):(\d{2})/);
+        if (isIntraday && tm) {
+          anchorHour = Math.min(23, Math.max(0, Number(tm[1])));
+          anchorMin = Math.min(59, Math.max(0, Number(tm[2])));
+        }
       }
     }
     if (!anchorDate) {
@@ -572,7 +667,7 @@ export function computeTimeByDegreesMarkers(params: {
   }
 
   if (!anchorDate) return [];
-  const anchorUtcMs = istDateTimeToUtcMs(anchorDate, sessionStartHour, sessionStartMin);
+  const anchorUtcMs = istDateTimeToUtcMs(anchorDate, anchorHour, anchorMin);
   if (anchorUtcMs === null) return [];
 
   const firstMondayMs = getIsoWeekMondayMs(firstParsed.ms);
@@ -580,7 +675,13 @@ export function computeTimeByDegreesMarkers(params: {
   const firstYear = firstDt.getUTCFullYear();
   const firstMonth = firstDt.getUTCMonth();
 
-  const resolveChartCol = (targetDayMs: number, exactIsoDate: string): { col: number; mappedDate: string } | null => {
+  const sessionStartMinOfDay = sessionStartHour * 60 + sessionStartMin;
+
+  const resolveChartCol = (
+    targetDayMs: number,
+    exactIsoDate: string,
+    istMinOfDay: number
+  ): { col: number; mappedDate: string } | null => {
     if (isDaily) {
       const col = firstParsed.col + Math.round((targetDayMs - firstParsed.ms) / MS_PER_DAY);
       if (col < 0) return null;
@@ -612,8 +713,15 @@ export function computeTimeByDegreesMarkers(params: {
       const col = firstParsed.col + monthDiff;
       return col >= 0 ? { col, mappedDate: exactIsoDate } : null;
     }
-    // Intraday lane
+    // Intraday lane (P1-5 weekend roll forward + P1-6 HH:MM in-session bar precision)
     if (targetDayMs < minMs) return null;
+    const barOffsetInSession = Math.max(
+      0,
+      Math.min(
+        intradayBarsPerDay - 1,
+        Math.floor((istMinOfDay - sessionStartMinOfDay) / Math.max(1, tfMinutes))
+      )
+    );
     if (targetDayMs <= maxMs) {
       let lo = 0;
       let hi = parsedCandles.length - 1;
@@ -624,13 +732,34 @@ export function computeTimeByDegreesMarkers(params: {
       }
       const match = parsedCandles[lo];
       if (match && match.ms - targetDayMs <= 4 * MS_PER_DAY) {
+        if (match.ms === targetDayMs) {
+          // Find nearest intraday candle on that exact trading date by HH:MM
+          let bestCol = match.col;
+          let bestDiff = Infinity;
+          for (let ci = 0; ci < candles.length; ci++) {
+            const c = candles[ci];
+            if (c.gridCol < 0 || !c.timestamp || !c.timestamp.startsWith(match.date)) continue;
+            const tm = c.timestamp.match(/[T\s](\d{2}):(\d{2})/);
+            if (!tm) continue;
+            const cMin = Number(tm[1]) * 60 + Number(tm[2]);
+            const diff = Math.abs(cMin - istMinOfDay);
+            if (diff < bestDiff) {
+              bestDiff = diff;
+              bestCol = c.gridCol;
+            }
+          }
+          return { col: bestCol, mappedDate: match.date };
+        }
         return { col: match.col, mappedDate: match.date };
       }
       return null;
     }
     const wdForward = countWeekdaysForward(maxMs, targetDayMs);
-    const effectiveWd = wdForward > 0 ? wdForward : 1;
-    const col = Math.max(0, lastParsed.col + effectiveWd * intradayBarsPerDay);
+    const targetDow = new Date(targetDayMs).getUTCDay();
+    const isTargetWeekend = targetDow === 0 || targetDow === 6;
+    const effectiveWd = isTargetWeekend ? wdForward + 1 : Math.max(1, wdForward);
+    const intraOffset = isTargetWeekend ? 0 : barOffsetInSession;
+    const col = Math.max(0, lastParsed.col + effectiveWd * intradayBarsPerDay + intraOffset);
     return { col, mappedDate: exactIsoDate };
   };
 
@@ -647,17 +776,17 @@ export function computeTimeByDegreesMarkers(params: {
   const seenKeys = new Set<string>();
 
   // Determine revolutions to project: always Revolution 0 (direct angles from anchor),
-  // plus repeating 360° revolutions covering the current & future window if enabled
+  // plus repeating 360° revolutions covering the current & future window if enabled (P0-4: no +40 cap!)
   const revOffsets: number[] = [0];
   if (config.repeatCurrentWindow && anchorUtcMs < futureHorizonMs) {
     const firstVisibleRev = Math.max(1, Math.floor((minMs - anchorUtcMs) / revMs));
-    const lastRev = Math.min(
-      firstVisibleRev + 40,
-      Math.max(firstVisibleRev, Math.ceil((futureHorizonMs - anchorUtcMs) / revMs))
+    const trueLastRev = Math.max(
+      firstVisibleRev,
+      Math.floor((futureHorizonMs - anchorUtcMs) / revMs)
     );
     // Keep up to recent 3 revolutions + future revolutions so multi-decade births plot visibly on the active screen
-    const startRepeat = Math.max(firstVisibleRev, lastRev - lookAheadYears - 2);
-    for (let r = startRepeat; r <= lastRev; r++) {
+    const startRepeat = Math.max(firstVisibleRev, trueLastRev - lookAheadYears - 2);
+    for (let r = startRepeat; r <= trueLastRev; r++) {
       if (r > 0 && !revOffsets.includes(r)) revOffsets.push(r);
     }
   }
@@ -686,7 +815,9 @@ export function computeTimeByDegreesMarkers(params: {
       if (targetDayMs === null) continue;
       if (isIntraday && targetDayMs < minMs) continue;
 
-      const resolved = resolveChartCol(targetDayMs, ist.date);
+      const timeMatch = ist.time.match(/^(\d{2}):(\d{2})/);
+      const istMinOfDay = timeMatch ? Number(timeMatch[1]) * 60 + Number(timeMatch[2]) : sessionStartMinOfDay;
+      const resolved = resolveChartCol(targetDayMs, ist.date, istMinOfDay);
       if (!resolved) continue;
 
       const dedupKey = `${resolved.col}|${totalDeltaDeg.toFixed(3)}`;

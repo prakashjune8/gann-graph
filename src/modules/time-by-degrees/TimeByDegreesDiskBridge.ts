@@ -4,8 +4,10 @@ import {
   TbdEphemerisCacheMeta,
   DEFAULT_TIME_BY_DEGREES_CONFIG,
   DEFAULT_TBD_ANGLES,
+  getTbdBirthPresetForSymbol,
   sanitizeTimeByDegreesConfig,
   generateDailyIstEphemerisTable,
+  setOfflineSolarEphemerisTable,
 } from "./TimeByDegreesEngine";
 
 const TBD_STORAGE_KEY = "gann_time_by_degrees_v1";
@@ -14,6 +16,11 @@ interface PyWebViewTbdApi {
   load_tbd_configs?: () => Promise<{ success?: boolean; bySymbol?: Record<string, unknown> }>;
   save_tbd_configs?: (payload: { bySymbol: Record<string, TimeByDegreesConfig> }) => Promise<{ success?: boolean }>;
   get_tbd_ephemeris_meta?: () => Promise<TbdEphemerisCacheMeta & { success?: boolean }>;
+  load_tbd_ephemeris_cache?: (startYear?: number, endYear?: number) => Promise<{
+    success?: boolean;
+    rows?: Record<string, number>;
+    meta?: TbdEphemerisCacheMeta;
+  }>;
   save_tbd_ephemeris_cache?: (payload: {
     rows: { date: string; lambdaDeg: number }[];
     merge?: boolean;
@@ -29,7 +36,7 @@ function getPyApi(): PyWebViewTbdApi | null {
 }
 
 function normalizeSymbol(symbol: string): string {
-  return (symbol || "NIFTY 50").trim().toUpperCase();
+  return (symbol || "").trim().toUpperCase();
 }
 
 function readLocalConfigs(): Record<string, TimeByDegreesConfig> {
@@ -141,14 +148,23 @@ class TimeByDegreesDiskBridgeClass {
       this.userTouchedSymbols.add(key);
     }
     const clean = sanitizeTimeByDegreesConfig(cfg);
+    const presetBirth = getTbdBirthPresetForSymbol(key)?.birthDate ?? null;
+    const hasCustomBirth = Boolean(clean.birthDate) && clean.birthDate !== presetBirth;
+    const hasCustomAngles =
+      clean.angleTier !== "FULL_GANN" ||
+      clean.angles.length !== DEFAULT_TBD_ANGLES.length ||
+      clean.angles.some((a, idx) => Math.abs(a - DEFAULT_TBD_ANGLES[idx]) > 1e-4);
     // Keep untouched default-disabled configs out of storage so first-time scripts stay pure bar graph
     const isMeaningful =
       clean.enabled ||
-      Boolean(clean.birthDate) ||
+      hasCustomBirth ||
+      clean.useFirstTradeDate ||
       Boolean(clean.swingDate) ||
       Boolean(clean.linkedSeedId) ||
       clean.circleMode !== "ELLIPTICAL_SOLAR" ||
-      clean.lookAheadYears !== 1;
+      clean.lookAheadYears !== 1 ||
+      !clean.repeatCurrentWindow ||
+      hasCustomAngles;
     if (isMeaningful) {
       this.bySymbol[key] = clean;
     } else if (this.hydrated || markTouched) {
@@ -158,17 +174,45 @@ class TimeByDegreesDiskBridgeClass {
     if (this.hydrated) {
       this.flushToDisk();
     } else {
-      this.hydrateFromDisk();
+      void this.hydrateFromDisk();
     }
   }
 
   public clearConfigForSymbol(symbol: string): void {
     const key = normalizeSymbol(symbol);
-    if (!key) return;
+    if (!key || isBullionOrExcluded(key)) return;
     this.userTouchedSymbols.add(key);
     delete this.bySymbol[key];
     writeLocalConfigs(this.bySymbol);
-    this.flushToDisk();
+    if (this.hydrated) {
+      this.flushToDisk();
+    } else {
+      void this.hydrateFromDisk();
+    }
+  }
+
+  private async loadAndHydrateEphemerisRows(): Promise<void> {
+    const api = getPyApi();
+    if (!api?.load_tbd_ephemeris_cache) return;
+    try {
+      const cacheRes = await api.load_tbd_ephemeris_cache();
+      if (cacheRes?.success && cacheRes.rows && typeof cacheRes.rows === "object") {
+        setOfflineSolarEphemerisTable(cacheRes.rows);
+      }
+      if (cacheRes?.meta) {
+        this.cacheMeta = {
+          available: Boolean(cacheRes.meta.available),
+          startYear: Number(cacheRes.meta.startYear) || 0,
+          endYear: Number(cacheRes.meta.endYear) || 0,
+          rowCount: Number(cacheRes.meta.rowCount) || 0,
+          source: cacheRes.meta.source || "ANALYTICAL_BUILTIN",
+          lastUpdated: cacheRes.meta.lastUpdated || null,
+          path: cacheRes.meta.path,
+        };
+      }
+    } catch {
+      // Fall back to analytical built-in floor
+    }
   }
 
   public async hydrateFromDisk(): Promise<void> {
@@ -198,7 +242,8 @@ class TimeByDegreesDiskBridgeClass {
         this.bySymbol = merged;
         writeLocalConfigs(this.bySymbol);
         this.hydrated = true;
-        if (this.userTouchedSymbols.size > 0) {
+        const hadTouched = this.userTouchedSymbols.size > 0;
+        if (hadTouched) {
           this.flushToDisk();
         }
         this.hydrationListeners.forEach((cb) => {
@@ -208,8 +253,11 @@ class TimeByDegreesDiskBridgeClass {
             // Ignore listener errors
           }
         });
+        this.userTouchedSymbols.clear();
       }
-      if (api.get_tbd_ephemeris_meta) {
+      if (api.load_tbd_ephemeris_cache) {
+        await this.loadAndHydrateEphemerisRows();
+      } else if (api.get_tbd_ephemeris_meta) {
         const meta = await api.get_tbd_ephemeris_meta();
         if (meta && meta.success) {
           this.cacheMeta = {
@@ -231,6 +279,10 @@ class TimeByDegreesDiskBridgeClass {
   }
 
   private flushToDisk(): void {
+    if (!this.hydrated) {
+      void this.hydrateFromDisk();
+      return;
+    }
     const api = getPyApi();
     if (!api?.save_tbd_configs) return;
     if (this.writeInFlight) {
@@ -283,6 +335,7 @@ class TimeByDegreesDiskBridgeClass {
       source: "OFFLINE_CACHE",
     });
     if (res?.success) {
+      await this.loadAndHydrateEphemerisRows();
       this.cacheMeta = {
         available: true,
         startYear: res.startYear,
@@ -324,6 +377,7 @@ class TimeByDegreesDiskBridgeClass {
       return { success: false, cancelled: true, meta: this.getCacheMeta(), message: "Import cancelled." };
     }
     if (res?.success) {
+      await this.loadAndHydrateEphemerisRows();
       this.cacheMeta = {
         available: true,
         startYear: res.startYear,
@@ -350,12 +404,16 @@ class TimeByDegreesDiskBridgeClass {
 export const TimeByDegreesDiskBridge = new TimeByDegreesDiskBridgeClass();
 export { DEFAULT_TIME_BY_DEGREES_CONFIG, DEFAULT_TBD_ANGLES };
 
-// Auto-hydrate once PyWebView bridge is ready (zero silent network downloads)
+// Auto-hydrate once PyWebView bridge is ready with staggered fallbacks for slow _MEIxxxxx starts
 if (typeof window !== "undefined") {
-  window.addEventListener("pywebviewready", () => {
-    TimeByDegreesDiskBridge.hydrateFromDisk();
-  });
-  setTimeout(() => {
-    TimeByDegreesDiskBridge.hydrateFromDisk();
-  }, 450);
+  window.addEventListener(
+    "pywebviewready",
+    () => {
+      void TimeByDegreesDiskBridge.hydrateFromDisk();
+    },
+    { once: true }
+  );
+  setTimeout(() => void TimeByDegreesDiskBridge.hydrateFromDisk(), 300);
+  setTimeout(() => void TimeByDegreesDiskBridge.hydrateFromDisk(), 1200);
+  setTimeout(() => void TimeByDegreesDiskBridge.hydrateFromDisk(), 2500);
 }

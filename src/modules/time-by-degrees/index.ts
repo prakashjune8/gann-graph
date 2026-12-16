@@ -14,6 +14,7 @@ export {
   formatUtcMsToIst,
   detectExchangeSession,
   generateDailyIstEphemerisTable,
+  setOfflineSolarEphemerisTable,
   computeTimeByDegreesMarkers,
 } from "./TimeByDegreesEngine";
 

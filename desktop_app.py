@@ -1,10 +1,12 @@
 import os
 import re
 import sys
+import csv
 import json
 import math
 import time
 import atexit
+import datetime
 import hashlib
 import shutil
 import tempfile
@@ -590,30 +592,56 @@ class VaultJsApi:
         digest = hashlib.sha256(raw_bytes).hexdigest()
         tmp_path = f"{path}.{threading.get_ident()}.tmp"
         bak_path = f"{path}.bak"
-        with open(tmp_path, "wb") as f:
-            f.write(raw_bytes)
-            f.flush()
+        try:
+            with open(tmp_path, "wb") as f:
+                f.write(raw_bytes)
+                f.flush()
+                try:
+                    os.fsync(f.fileno())
+                except Exception:
+                    pass
+            # Verify written bytes and checksum before swapping
+            with open(tmp_path, "rb") as vf:
+                verify_bytes = vf.read()
+            if hashlib.sha256(verify_bytes).hexdigest() != digest:
+                raise IOError("Checksum verification failed for atomic TBD cache write.")
+            json.loads(verify_bytes.decode("utf-8"))
+            if os.path.isfile(path):
+                try:
+                    shutil.copy2(path, bak_path)
+                except Exception:
+                    pass
+            last_err = None
+            for attempt in range(4):
+                try:
+                    os.replace(tmp_path, path)
+                    last_err = None
+                    break
+                except PermissionError as pe:
+                    last_err = pe
+                    time.sleep(0.05 * (attempt + 1))
+            if last_err is not None:
+                raise last_err
+            return digest
+        except Exception:
             try:
-                os.fsync(f.fileno())
+                if os.path.isfile(tmp_path):
+                    os.remove(tmp_path)
             except Exception:
                 pass
-        # Verify written bytes and checksum before swapping
-        with open(tmp_path, "rb") as vf:
-            verify_bytes = vf.read()
-        if hashlib.sha256(verify_bytes).hexdigest() != digest:
-            try:
-                os.remove(tmp_path)
-            except Exception:
-                pass
-            raise IOError("Checksum verification failed for atomic TBD cache write.")
-        json.loads(verify_bytes.decode("utf-8"))
-        if os.path.isfile(path):
-            try:
-                shutil.copy2(path, bak_path)
-            except Exception:
-                pass
-        os.replace(tmp_path, path)
-        return digest
+            raise
+
+    def _validate_iso_date(self, raw_val, min_year=1800, max_year=2200):
+        s = str(raw_val or "").strip()[:10]
+        if len(s) != 10:
+            return None
+        try:
+            d = datetime.date.fromisoformat(s)
+            if min_year <= d.year <= max_year:
+                return d.isoformat()
+        except Exception:
+            pass
+        return None
 
     def _sanitize_tbd_configs_map(self, raw_map):
         clean = {}
@@ -640,7 +668,7 @@ class VaultJsApi:
                         continue
                     if not math.isfinite(v) or v <= 0 or v > 3600:
                         continue
-                    r = round(v, 2)
+                    r = round(v, 3)
                     if r not in seen:
                         seen.add(r)
                         angles.append(r)
@@ -652,17 +680,17 @@ class VaultJsApi:
             except (TypeError, ValueError):
                 look_ahead = 1
             look_ahead = max(1, min(5, look_ahead))
-            birth_dt = str(cfg.get("birthDate") or "")[:10]
-            first_dt = str(cfg.get("firstTradeDate") or "")[:10]
-            swing_dt = str(cfg.get("swingDate") or "")[:10]
+            birth_dt = self._validate_iso_date(cfg.get("birthDate"))
+            first_dt = self._validate_iso_date(cfg.get("firstTradeDate"))
+            swing_dt = self._validate_iso_date(cfg.get("swingDate"))
             clean[sym] = {
                 "enabled": enabled,
                 "anchorKind": anchor_kind,
-                "birthDate": birth_dt if birth_dt else None,
-                "birthLabel": str(cfg.get("birthLabel") or "Instrument Birth")[:80],
+                "birthDate": birth_dt,
+                "birthLabel": str(cfg.get("birthLabel") or "Instrument Birth")[:48],
                 "useFirstTradeDate": bool(cfg.get("useFirstTradeDate", False)),
-                "firstTradeDate": first_dt if first_dt else None,
-                "swingDate": swing_dt if swing_dt else None,
+                "firstTradeDate": first_dt,
+                "swingDate": swing_dt,
                 "linkedSeedId": str(cfg.get("linkedSeedId") or "")[:80] if cfg.get("linkedSeedId") else None,
                 "circleMode": circle_mode,
                 "angleTier": angle_tier,
@@ -682,8 +710,9 @@ class VaultJsApi:
                 try:
                     with open(candidate, "r", encoding="utf-8") as f:
                         data = json.load(f)
-                    raw_map = data.get("bySymbol", {}) if isinstance(data, dict) else {}
-                    return {"success": True, "bySymbol": self._sanitize_tbd_configs_map(raw_map), "path": candidate}
+                    if not isinstance(data, dict) or not isinstance(data.get("bySymbol"), dict):
+                        continue
+                    return {"success": True, "bySymbol": self._sanitize_tbd_configs_map(data["bySymbol"]), "path": candidate}
                 except Exception as e:
                     print(f"[DESKTOP-APP] Failed to read TBD configs from {candidate}: {e}", flush=True)
             return {"success": True, "bySymbol": {}, "path": path}
@@ -752,6 +781,31 @@ class VaultJsApi:
             data, path = self._read_tbd_ephemeris_rows_unlocked()
             return self._build_tbd_cache_meta(data, path)
 
+    def load_tbd_ephemeris_cache(self, start_year=None, end_year=None):
+        with self._tbd_lock:
+            data, path = self._read_tbd_ephemeris_rows_unlocked()
+            meta = self._build_tbd_cache_meta(data, path)
+            rows_out = {}
+            if isinstance(data, dict) and isinstance(data.get("rows"), dict):
+                s_yr = int(start_year) if start_year is not None else None
+                e_yr = int(end_year) if end_year is not None else None
+                for dt, lam in data["rows"].items():
+                    valid_dt = self._validate_iso_date(dt)
+                    if not valid_dt:
+                        continue
+                    yr = int(valid_dt[:4])
+                    if s_yr is not None and yr < s_yr:
+                        continue
+                    if e_yr is not None and yr > e_yr:
+                        continue
+                    try:
+                        val = float(lam)
+                    except (TypeError, ValueError):
+                        continue
+                    if math.isfinite(val):
+                        rows_out[valid_dt] = round(((val % 360.0) + 360.0) % 360.0, 6)
+            return {"success": True, "rows": rows_out, "meta": meta}
+
     def save_tbd_ephemeris_cache(self, payload=None):
         path = self._get_tbd_ephemeris_cache_path()
         with self._tbd_lock:
@@ -764,12 +818,11 @@ class VaultJsApi:
                     prev_data, _ = self._read_tbd_ephemeris_rows_unlocked()
                     if isinstance(prev_data, dict) and isinstance(prev_data.get("rows"), dict):
                         existing_rows.update(prev_data["rows"])
-                date_re = re.compile(r"^\d{4}-\d{2}-\d{2}$")
                 for item in rows_in:
                     if not isinstance(item, dict):
                         continue
-                    dt = str(item.get("date") or "").strip()[:10]
-                    if not date_re.match(dt):
+                    dt = self._validate_iso_date(item.get("date"))
+                    if not dt:
                         continue
                     try:
                         lam = float(item.get("lambdaDeg"))
@@ -808,37 +861,72 @@ class VaultJsApi:
             return {"success": False, "cancelled": True, "message": "Import cancelled."}
         src_path = res[0]
         try:
-            date_re = re.compile(r"^(\d{4}-\d{2}-\d{2})")
+            max_bytes = 25 * 1024 * 1024  # 25 MB safety cap
+            if os.path.getsize(src_path) > max_bytes:
+                return {"success": False, "message": "File exceeds 25 MB limit for offline ephemeris import."}
             parsed_rows = []
             if src_path.lower().endswith(".json"):
-                with open(src_path, "r", encoding="utf-8") as f:
+                with open(src_path, "r", encoding="utf-8-sig") as f:
                     raw = json.load(f)
                 if isinstance(raw, dict) and isinstance(raw.get("rows"), dict):
                     for dt, lam in raw["rows"].items():
-                        parsed_rows.append({"date": str(dt)[:10], "lambdaDeg": float(lam)})
-                elif isinstance(raw, list):
-                    for item in raw:
-                        if isinstance(item, dict) and "date" in item and ("lambdaDeg" in item or "longitude" in item):
-                            lam_val = item.get("lambdaDeg", item.get("longitude"))
-                            parsed_rows.append({"date": str(item["date"])[:10], "lambdaDeg": float(lam_val)})
-            else:
-                with open(src_path, "r", encoding="utf-8", errors="ignore") as f:
-                    for line in f:
-                        parts = [p.strip() for p in line.split(",")]
-                        if len(parts) < 2:
-                            continue
-                        m = date_re.match(parts[0])
-                        if not m:
+                        valid_dt = self._validate_iso_date(dt)
+                        if not valid_dt:
                             continue
                         try:
-                            lam_val = float(parts[1])
-                        except ValueError:
+                            lam_val = float(lam)
+                        except (TypeError, ValueError):
                             continue
                         if math.isfinite(lam_val):
-                            parsed_rows.append({"date": m.group(1), "lambdaDeg": lam_val})
+                            parsed_rows.append({"date": valid_dt, "lambdaDeg": lam_val})
+                elif isinstance(raw, list):
+                    for item in raw:
+                        if not isinstance(item, dict):
+                            continue
+                        valid_dt = self._validate_iso_date(item.get("date"))
+                        if not valid_dt:
+                            continue
+                        lam_raw = item.get("lambdaDeg", item.get("longitude", item.get("ObsEcLon")))
+                        try:
+                            lam_val = float(lam_raw)
+                        except (TypeError, ValueError):
+                            continue
+                        if math.isfinite(lam_val):
+                            parsed_rows.append({"date": valid_dt, "lambdaDeg": lam_val})
+            else:
+                with open(src_path, "r", encoding="utf-8-sig", errors="ignore", newline="") as f:
+                    reader = csv.reader(f)
+                    date_col = 0
+                    lon_col = 1
+                    header_checked = False
+                    for parts in reader:
+                        if not parts or len(parts) < 2:
+                            continue
+                        cleaned = [p.strip() for p in parts]
+                        if not header_checked:
+                            lower_cols = [c.lower() for c in cleaned]
+                            d_idx = next((i for i, c in enumerate(lower_cols) if c in ("date", "datetime", "date__(ut)__hr:mn", "ist_date")), None)
+                            l_idx = next((i for i, c in enumerate(lower_cols) if c in ("lambdadeg", "longitude", "obseclon", "ec_lon", "solar_lon", "lon")), None)
+                            if d_idx is not None and l_idx is not None:
+                                date_col = d_idx
+                                lon_col = l_idx
+                                header_checked = True
+                                continue
+                            header_checked = True
+                        if date_col >= len(cleaned) or lon_col >= len(cleaned):
+                            continue
+                        valid_dt = self._validate_iso_date(cleaned[date_col])
+                        if not valid_dt:
+                            continue
+                        try:
+                            lam_val = float(cleaned[lon_col])
+                        except (TypeError, ValueError):
+                            continue
+                        if math.isfinite(lam_val):
+                            parsed_rows.append({"date": valid_dt, "lambdaDeg": lam_val})
             if not parsed_rows:
                 return {"success": False, "message": "No valid (YYYY-MM-DD, longitude) rows found in selected file."}
-            return self.save_tbd_ephemeris_cache({"rows": parsed_rows, "merge": True, "source": f"IMPORT:{os.path.basename(src_path)[:32]}"})
+            return self.save_tbd_ephemeris_cache({"rows": parsed_rows, "merge": True, "source": f"IMPORTED_HORIZONS"})
         except Exception as e:
             return {"success": False, "message": f"Import failed: {e}"}
 

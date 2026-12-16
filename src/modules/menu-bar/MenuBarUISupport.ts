@@ -98,7 +98,7 @@ export const MenuBarUISupport = {
       padding: opts.isCollapsed ? "3px 7px" : "3px 6px",
       boxShadow: MENU_BAR_THEME.shadowBar,
       fontFamily: MENU_BAR_THEME.fontMono,
-      zIndex: 120,
+      zIndex: 260,
       transition: "top 0.18s ease, left 0.18s ease, box-shadow 0.18s ease",
     };
   },

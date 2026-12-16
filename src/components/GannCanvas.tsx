@@ -189,9 +189,8 @@ export const GannCanvas: React.FC = () => {
   const deleteLineDrawing = useGridState((s) => s.deleteLineDrawing);
   const setSelectedLineId = useGridState((s) => s.setSelectedLineId);
   const setHoveredLineId = useGridState((s) => s.setHoveredLineId);
-  const timeByDegrees = useGridState((s) => s.timeByDegrees);
-
-  const activeSymbol = DataDisplayCoordinator.getState().activeSymbol || "NIFTY 50";
+  const timeByDegrees = useGridState((s) => (s.timeByDegrees.enabled ? s.timeByDegrees : null));
+  const activeSymbol = useGridState((s) => s.activeSymbol) || "NIFTY 50";
 
   // Memoized Color-Coded Important Date Markers (O(n) only when data/seeds/toggles/timeframe change)
   const importantDateMarkers = useMemo(
@@ -242,13 +241,15 @@ export const GannCanvas: React.FC = () => {
   // Standalone Time by Degrees (TBD) markers — strictly independent from Seasonal Cycles
   const tbdMarkers = useMemo(
     () =>
-      computeTimeByDegreesMarkers({
-        candles,
-        config: timeByDegrees,
-        timePerUnit,
-        activeSymbol,
-        tieredSeeds,
-      }),
+      timeByDegrees
+        ? computeTimeByDegreesMarkers({
+            candles,
+            config: timeByDegrees,
+            timePerUnit,
+            activeSymbol,
+            tieredSeeds,
+          })
+        : [],
     [candles, timeByDegrees, timePerUnit, activeSymbol, tieredSeeds]
   );
 
@@ -258,6 +259,17 @@ export const GannCanvas: React.FC = () => {
       const list = map.get(m.gridCol);
       if (list) list.push(m);
       else map.set(m.gridCol, [m]);
+    }
+    return map;
+  }, [tbdMarkers]);
+
+  const tbdMarkerByDate = useMemo(() => {
+    const map = new Map<string, TbdDegreeMarker[]>();
+    for (const m of tbdMarkers) {
+      const key = m.mappedBarDate.slice(0, 10);
+      const list = map.get(key);
+      if (list) list.push(m);
+      else map.set(key, [m]);
     }
     return map;
   }, [tbdMarkers]);
@@ -1315,7 +1327,9 @@ export const GannCanvas: React.FC = () => {
       ctx.restore();
     }
 
-    // 5a1-TBD. Standalone Time by Degrees (TBD) Vertical Markers & Top Badges (row at topRulerClip + 76, HUD-clear)
+    // 5a1-TBD. Standalone Time by Degrees (TBD) Vertical Markers (same-column deduped + density-aware LOD)
+    // Badges render AFTER Transparent Overlay / Master 360 Circle (5a2c-TBD) so vellum fills never wash them out (P2-9).
+    let pendingTbdBadgeItems: { mx: number; marker: TbdDegreeMarker; count: number }[] = [];
     if (tbdMarkers.length > 0) {
       ctx.save();
       const topRulerClip = showTopAxis ? 30 : 0;
@@ -1333,23 +1347,44 @@ export const GannCanvas: React.FC = () => {
           visibleTbd.push({ mx, marker: m });
         }
 
-        // Spatial-bucket LOD (10px) when zoomed out, prioritizing cardinal 90°/180°/360° & future projections
+        // Priority order: Cardinal 90°/180°/360° > 45° > others, then future projections
         const prioritizedTbd = [...visibleTbd].sort((a, b) => {
           const aCard = Math.abs(a.marker.baseAngle % 90) < 1e-3 ? 2 : Math.abs(a.marker.baseAngle % 45) < 1e-3 ? 1 : 0;
           const bCard = Math.abs(b.marker.baseAngle % 90) < 1e-3 ? 2 : Math.abs(b.marker.baseAngle % 45) < 1e-3 ? 1 : 0;
           return bCard - aCard || Number(b.marker.isFuture) - Number(a.marker.isFuture) || a.mx - b.mx;
         });
 
-        const usedLodBuckets = new Set<number>();
-        const lodFiltered: { mx: number; marker: TbdDegreeMarker }[] = [];
+        // Deduplicate same gridCol at ALL zoom levels to prevent alpha-stacking and track N× count (P1-10)
+        const colGroups = new Map<number, { mx: number; marker: TbdDegreeMarker; count: number }>();
         for (const item of prioritizedTbd) {
-          if (scaledBase < 4) {
-            const bucket = Math.floor(item.mx / 10);
+          const existing = colGroups.get(item.marker.gridCol);
+          if (!existing) {
+            colGroups.set(item.marker.gridCol, { mx: item.mx, marker: item.marker, count: 1 });
+          } else {
+            existing.count += 1;
+          }
+        }
+        const dedupedTbd = Array.from(colGroups.values());
+
+        // Density-aware LOD: trigger whenever zoomed out OR average column gap < 12px (P1-10)
+        const sortedByX = [...dedupedTbd].sort((a, b) => a.mx - b.mx);
+        const avgGapPx =
+          sortedByX.length > 1
+            ? (sortedByX[sortedByX.length - 1].mx - sortedByX[0].mx) / (sortedByX.length - 1)
+            : 999;
+        const applyLod = scaledBase < 4 || avgGapPx < 12;
+
+        const usedLodBuckets = new Set<number>();
+        const lodFiltered: { mx: number; marker: TbdDegreeMarker; count: number }[] = [];
+        for (const g of dedupedTbd) {
+          if (applyLod) {
+            const bucket = Math.floor(g.mx / 10);
             if (usedLodBuckets.has(bucket)) continue;
             usedLodBuckets.add(bucket);
           }
-          lodFiltered.push(item);
+          lodFiltered.push(g);
         }
+        pendingTbdBadgeItems = lodFiltered;
 
         const tbdLineBuckets = new Map<string, { color: string; alpha: number; width: number; dash: number[]; xs: number[] }>();
         for (const { mx, marker } of lodFiltered) {
@@ -1381,40 +1416,6 @@ export const GannCanvas: React.FC = () => {
             ctx.lineTo(mx, q1ClipBottom);
           }
           ctx.stroke();
-        }
-
-        // Collision-safe top TBD badges (y = topRulerClip + 76, below Important Dates +44 and Monthly Zones +60)
-        const placedTbdIntervals: { left: number; right: number }[] = [];
-        ctx.setLineDash([]);
-        ctx.font = "bold 8.5px 'Courier New', Courier, monospace";
-        ctx.textAlign = "center";
-        ctx.textBaseline = "middle";
-        const tbdBadgeY = topRulerClip + 76;
-        const tbdBadgeRightBound =
-          transparentOverlay.enabled || width < 1180
-            ? Math.max(q1ClipLeft + 80, mainRight - 328)
-            : mainRight - 2;
-
-        for (const { mx, marker } of lodFiltered) {
-          const labelStr = marker.isFuture ? `${marker.badgeTag}→` : marker.badgeTag;
-          const tw = ctx.measureText(labelStr).width + 8;
-          const bx = mx - tw / 2;
-          if (bx < q1ClipLeft + 2 || bx + tw > tbdBadgeRightBound) continue;
-          if (placedTbdIntervals.some((it) => bx - 4 <= it.right && bx + tw + 4 >= it.left)) continue;
-          placedTbdIntervals.push({ left: bx, right: bx + tw });
-
-          ctx.globalAlpha = 0.96;
-          ctx.fillStyle = marker.circleMode === "ELLIPTICAL_SOLAR" ? "#F0F9FF" : "#FFFBEB";
-          ctx.strokeStyle = marker.color;
-          ctx.lineWidth = 1.1;
-          ctx.beginPath();
-          if (ctx.roundRect) ctx.roundRect(bx, tbdBadgeY, tw, 13, 3);
-          else ctx.rect(bx, tbdBadgeY, tw, 13);
-          ctx.fill();
-          ctx.stroke();
-
-          ctx.fillStyle = marker.color;
-          ctx.fillText(labelStr, bx + tw / 2, tbdBadgeY + 6.5);
         }
       }
       ctx.restore();
@@ -1467,6 +1468,56 @@ export const GannCanvas: React.FC = () => {
         worldToScreen,
         priceToWorldY,
       });
+    }
+
+    // 5a2c-TBD. Crisp HiDPI Top TBD Badges rendered above overlay vellum fills, strictly HUD-clear (P1-8, P2-7, P2-9)
+    if (pendingTbdBadgeItems.length > 0) {
+      ctx.save();
+      const topRulerClip = showTopAxis ? 30 : 0;
+      const q1ClipLeft = Math.max(mainLeft, Math.round(pan.x));
+      const q1ClipBottom = Math.min(mainBottom, Math.round(pan.y));
+      if (mainRight > q1ClipLeft && q1ClipBottom > topRulerClip) {
+        ctx.beginPath();
+        ctx.rect(q1ClipLeft, topRulerClip, mainRight - q1ClipLeft, q1ClipBottom - topRulerClip);
+        ctx.clip();
+
+        const placedTbdIntervals: { left: number; right: number }[] = [];
+        ctx.setLineDash([]);
+        ctx.font = "bold 8.5px 'Courier New', Courier, monospace";
+        ctx.textAlign = "center";
+        ctx.textBaseline = "middle";
+        const by = Math.round(topRulerClip + 76) + 0.5;
+        const cornerHudReserve = showRightAxis ? 328 : 336;
+        const hudSafeRight =
+          transparentOverlay.enabled || width < 1380
+            ? mainRight - cornerHudReserve
+            : mainRight - 2;
+        const tbdBadgeRightBound = Math.max(q1ClipLeft, hudSafeRight);
+
+        for (const { mx, marker, count } of pendingTbdBadgeItems) {
+          const countPrefix = count > 1 ? `${count}× ` : "";
+          const labelStr = `${countPrefix}${marker.isFuture ? `${marker.badgeTag}→` : marker.badgeTag}`;
+          const tw = Math.ceil(ctx.measureText(labelStr).width) + 8;
+          const bx = Math.round(mx - tw / 2) + 0.5;
+          if (bx < q1ClipLeft + 2 || bx + tw > tbdBadgeRightBound) continue;
+          if (placedTbdIntervals.some((it) => bx - 4 <= it.right && bx + tw + 4 >= it.left)) continue;
+          placedTbdIntervals.push({ left: bx, right: bx + tw });
+
+          ctx.globalAlpha = 0.96;
+          ctx.fillStyle = marker.circleMode === "ELLIPTICAL_SOLAR" ? "#F0F9FF" : "#FFFBEB";
+          ctx.strokeStyle = marker.color;
+          ctx.lineWidth = 1;
+          ctx.beginPath();
+          if (ctx.roundRect) ctx.roundRect(bx, by, tw, 13, 3);
+          else ctx.rect(bx, by, tw, 13);
+          ctx.fill();
+          ctx.stroke();
+
+          ctx.fillStyle = marker.color;
+          ctx.fillText(labelStr, bx + tw / 2, by + 6.5);
+        }
+      }
+      ctx.restore();
     }
 
     // 5a2c. Independent Line Tools (Standard Trendline, Horizontal Line, Vertical Line — strictly Quadrant I)
@@ -2888,11 +2939,17 @@ export const GannCanvas: React.FC = () => {
     const markerTags = activeDateMarker
       ? activeDateMarker.entries.map((e) => `${e.categoryName}: ${e.tag}`)
       : [];
-    const activeTbdList = tbdMarkerByCol.get(cursorGrid.col) || [];
-    const tbdTags = activeTbdList.slice(0, 2).map(
-      (tm) =>
-        `☉TBD ${tm.deltaDeg}° (λ${tm.lambda0.toFixed(1)}°→${tm.lambdaTarget.toFixed(1)}° · ${tm.exactIstTimestamp} · Δ${tm.elapsedDays.toFixed(1)}d · Bar ${tm.mappedBarDate})`
-    );
+    const activeTbdList =
+      tbdMarkerByCol.get(cursorGrid.col) ||
+      (hasCalendarDate ? tbdMarkerByDate.get(cursorDateStr.slice(0, 10)) || [] : []);
+    const formatTbdDeg = (d: number) => (Number.isInteger(d) ? `${d}°` : `${Number(d.toFixed(2))}°`);
+    const tbdTags = activeTbdList.slice(0, 2).map((tm) => {
+      const pfx = tm.circleMode === "ELLIPTICAL_SOLAR" ? "☉TBD" : "1d°TBD";
+      return `${pfx} ${formatTbdDeg(tm.deltaDeg)} (λ${tm.lambda0.toFixed(1)}°→${tm.lambdaTarget.toFixed(1)}° · ${tm.exactIstTimestamp} · Δ${tm.elapsedDays.toFixed(1)}d)`;
+    });
+    if (activeTbdList.length > 2) {
+      tbdTags.push(`+${activeTbdList.length - 2} TBD`);
+    }
     const allCycleTags = [...markerTags, ...activeBandTags, ...tbdTags];
     const trueMarkerConf = activeDateMarker
       ? (activeDateMarker.confluenceCount ?? activeDateMarker.entries.length)
@@ -2921,10 +2978,15 @@ export const GannCanvas: React.FC = () => {
       let badgeText = rawBadgeText;
       let txtW = ctx.measureText(badgeText).width;
       if (txtW > maxTextW) {
-        while (badgeText.length > 16 && ctx.measureText(`${badgeText}…`).width > maxTextW) {
-          badgeText = badgeText.slice(0, -1);
+        // O(log N) binary-search truncation instead of O(N) char-by-char measureText loop (P1-7)
+        let lo = 16;
+        let hi = badgeText.length;
+        while (lo < hi) {
+          const mid = (lo + hi + 1) >> 1;
+          if (ctx.measureText(`${badgeText.slice(0, mid)}…`).width <= maxTextW) lo = mid;
+          else hi = mid - 1;
         }
-        badgeText = `${badgeText}…`;
+        badgeText = `${badgeText.slice(0, lo)}…`;
         txtW = ctx.measureText(badgeText).width;
       }
       const bW = Math.min(txtW + 12, maxBadgeW);
@@ -2935,17 +2997,28 @@ export const GannCanvas: React.FC = () => {
       if (bX + bW > width - rightRulerWidth - 4) bX = cx - bW - 8;
       bX = Math.max(leftRulerWidth + 4, Math.min(width - rightRulerWidth - bW - 4, bX));
       if (bY < topRulerHeight + 14) bY = cy + 18;
+      // Keep crosshair HUD clear of top-right BaseUnitCornerReadout (P2-9)
+      const cornerHudBottom = topRulerHeight + (transparentOverlay.enabled ? 96 : 56);
+      if (bY - 11 < cornerHudBottom && bX + bW > mainRight - 332) {
+        const shiftedLeft = cx - bW - 8;
+        if (shiftedLeft >= leftRulerWidth + 4 && shiftedLeft + bW <= mainRight - 332) {
+          bX = shiftedLeft;
+        } else {
+          bY = cornerHudBottom + 14;
+        }
+      }
 
-      ctx.fillStyle = activeDateMarker ? "rgba(250, 249, 245, 0.97)" : "rgba(247, 246, 240, 0.94)";
-      ctx.strokeStyle = activeDateMarker ? activeDateMarker.color : "rgba(74, 120, 102, 0.55)";
-      ctx.lineWidth = activeDateMarker ? 1.5 : 1;
+      const hudAccentColor = activeDateMarker?.color || activeTbdList[0]?.color || null;
+      ctx.fillStyle = hudAccentColor ? "rgba(250, 249, 245, 0.97)" : "rgba(247, 246, 240, 0.94)";
+      ctx.strokeStyle = hudAccentColor || "rgba(74, 120, 102, 0.55)";
+      ctx.lineWidth = hudAccentColor ? 1.5 : 1;
       ctx.beginPath();
       if (ctx.roundRect) ctx.roundRect(bX, bY - 11, bW, bH, 3);
       else ctx.rect(bX, bY - 11, bW, bH);
       ctx.fill();
       ctx.stroke();
 
-      ctx.fillStyle = activeDateMarker ? activeDateMarker.color : "#2C2C2C";
+      ctx.fillStyle = hudAccentColor || "#2C2C2C";
       ctx.textAlign = "left";
       ctx.textBaseline = "middle";
       ctx.fillText(badgeText, bX + 6, bY - 3);
@@ -3056,6 +3129,7 @@ export const GannCanvas: React.FC = () => {
     markerByDate,
     monthlyImportantBands,
     tbdMarkerByCol,
+    tbdMarkerByDate,
     transparentOverlay,
     master360Circle,
     lowestSeed,

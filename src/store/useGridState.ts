@@ -1583,10 +1583,18 @@ export const useGridState = create<GridState>((set, get) => ({
       const anchors = deriveLegacyAnchorsFromTieredSeeds(nextSeeds);
       userTouchedSeedSymbols.add((s.activeSymbol || "NIFTY 50").trim().toUpperCase());
       SeedDiskBridge.saveSeedsForSymbol(s.activeSymbol, nextSeeds);
+      const clearedLinkedTbd =
+        s.timeByDegrees.linkedSeedId === id
+          ? sanitizeTimeByDegreesConfig({ ...s.timeByDegrees, linkedSeedId: null })
+          : s.timeByDegrees;
+      if (clearedLinkedTbd !== s.timeByDegrees) {
+        TimeByDegreesDiskBridge.saveConfigForSymbol(s.activeSymbol, clearedLinkedTbd);
+      }
       return {
         undoStack: captureUndoSnapshot(s, `Delete ${target.tier} Seed`),
         redoStack: [],
         tieredSeeds: nextSeeds,
+        timeByDegrees: clearedLinkedTbd,
         ...anchors,
       };
     }),
@@ -1597,10 +1605,20 @@ export const useGridState = create<GridState>((set, get) => ({
       const nextSeeds = s.tieredSeeds.filter((ts) => ts.tier !== "INTRADAY");
       const anchors = deriveLegacyAnchorsFromTieredSeeds(nextSeeds);
       SeedDiskBridge.saveSeedsForSymbol(s.activeSymbol, nextSeeds);
+      const linkedRemoved =
+        Boolean(s.timeByDegrees.linkedSeedId) &&
+        !nextSeeds.some((ts) => ts.id === s.timeByDegrees.linkedSeedId);
+      const clearedLinkedTbd = linkedRemoved
+        ? sanitizeTimeByDegreesConfig({ ...s.timeByDegrees, linkedSeedId: null })
+        : s.timeByDegrees;
+      if (clearedLinkedTbd !== s.timeByDegrees) {
+        TimeByDegreesDiskBridge.saveConfigForSymbol(s.activeSymbol, clearedLinkedTbd);
+      }
       return {
         undoStack: captureUndoSnapshot(s, "Clear Intraday Seeds"),
         redoStack: [],
         tieredSeeds: nextSeeds,
+        timeByDegrees: clearedLinkedTbd,
         activeTieredSeedPick:
           s.activeTieredSeedPick?.tier === "INTRADAY" ? null : s.activeTieredSeedPick,
         ...anchors,
@@ -1613,10 +1631,17 @@ export const useGridState = create<GridState>((set, get) => ({
       }
       userTouchedSeedSymbols.add((s.activeSymbol || "NIFTY 50").trim().toUpperCase());
       SeedDiskBridge.saveSeedsForSymbol(s.activeSymbol, []);
+      const clearedLinkedTbd = s.timeByDegrees.linkedSeedId
+        ? sanitizeTimeByDegreesConfig({ ...s.timeByDegrees, linkedSeedId: null })
+        : s.timeByDegrees;
+      if (clearedLinkedTbd !== s.timeByDegrees) {
+        TimeByDegreesDiskBridge.saveConfigForSymbol(s.activeSymbol, clearedLinkedTbd);
+      }
       return {
         undoStack: captureUndoSnapshot(s, "Clear All Seeds"),
         redoStack: [],
         tieredSeeds: [],
+        timeByDegrees: clearedLinkedTbd,
         lowestSeed: null,
         highestSeed: null,
         customSeeds: [],
@@ -1832,7 +1857,11 @@ export const useGridState = create<GridState>((set, get) => ({
       hoveredLineId: null,
       transparentOverlay: { ...DEFAULT_TRANSPARENT_OVERLAY_CONFIG, enabled: false },
       master360Circle: { ...DEFAULT_MASTER_360_CIRCLE_CONFIG, enabled: false },
-      timeByDegrees: createDefaultTbdConfigForSymbol(get().activeSymbol),
+      // Explicit "Reset Script to Pure Bar" already called TimeByDegreesDiskBridge.clearConfigForSymbol(sym),
+      // so savedTbd is null there; symbol-switch / startup pure-bar fallback preserves standalone TBD work (P0-2).
+      timeByDegrees:
+        TimeByDegreesDiskBridge.getConfigForSymbol(get().activeSymbol) ??
+        createDefaultTbdConfigForSymbol(get().activeSymbol),
       importantDateToggles: {
         SEASONAL: false,
         ANNIVERSARY: false,

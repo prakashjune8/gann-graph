@@ -1,6 +1,7 @@
-import React, { useEffect, useMemo, useState } from "react";
+import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useGridState } from "../../store/useGridState";
 import { isHTFTimeframe, isSeedVisibleOnTimeframe } from "../manual-seeds";
+import { MenuBarUISupport } from "../menu-bar";
 import {
   TbdAngleTier,
   TbdEphemerisCacheMeta,
@@ -13,13 +14,23 @@ import { TimeByDegreesDiskBridge } from "./TimeByDegreesDiskBridge";
 
 interface TimeByDegreesPopoverProps {
   onClose: () => void;
+  getLabel: (key: string, fallback: string) => string;
+  onRenameContext: (
+    key: string,
+    defaultLabel: string,
+    description?: string
+  ) => (e: React.MouseEvent) => void;
 }
 
 function formatDeg(deg: number): string {
   return Number.isInteger(deg) ? `${deg}°` : `${Number(deg.toFixed(2))}°`;
 }
 
-export const TimeByDegreesPopover: React.FC<TimeByDegreesPopoverProps> = ({ onClose }) => {
+export const TimeByDegreesPopover: React.FC<TimeByDegreesPopoverProps> = ({
+  onClose,
+  getLabel,
+  onRenameContext,
+}) => {
   const activeSymbol = useGridState((s) => s.activeSymbol);
   const candles = useGridState((s) => s.candles);
   const timePerUnit = useGridState((s) => s.timePerUnit);
@@ -45,14 +56,34 @@ export const TimeByDegreesPopover: React.FC<TimeByDegreesPopoverProps> = ({ onCl
   const [customStartYear, setCustomStartYear] = useState(String(currentYear - 1));
   const [customEndYear, setCustomEndYear] = useState(String(currentYear + 1));
 
+  // Unmount guard for async ephemeris bridge operations (P2-11)
+  const mountedRef = useRef(true);
   useEffect(() => {
-    let mounted = true;
+    mountedRef.current = true;
     TimeByDegreesDiskBridge.refreshEphemerisMeta().then((meta) => {
-      if (mounted) setCacheMeta(meta);
+      if (mountedRef.current) setCacheMeta(meta);
     });
     return () => {
-      mounted = false;
+      mountedRef.current = false;
     };
+  }, []);
+
+  // Clamp horizontal placement so popover never clips off left/right viewport edges (P1-9)
+  const popoverRef = useRef<HTMLDivElement | null>(null);
+  const [horizontalShiftPx, setHorizontalShiftPx] = useState(0);
+  useLayoutEffect(() => {
+    const el = popoverRef.current;
+    if (!el) return;
+    const rect = el.getBoundingClientRect();
+    let shift = 0;
+    if (rect.left < 8) {
+      shift = Math.ceil(8 - rect.left);
+    } else if (rect.right > window.innerWidth - 8) {
+      shift = Math.floor(window.innerWidth - 8 - rect.right);
+    }
+    if (shift !== 0) {
+      setHorizontalShiftPx(shift);
+    }
   }, []);
 
   const birthPreset = useMemo(() => getTbdBirthPresetForSymbol(activeSymbol), [activeSymbol]);
@@ -66,18 +97,32 @@ export const TimeByDegreesPopover: React.FC<TimeByDegreesPopoverProps> = ({ onCl
     });
   }, [tieredSeeds, activeLane, timePerUnit]);
 
+  // Detect active linked seed vs dangling/inactive/out-of-lane linked seed (P1-12)
+  const linkedSeed = useMemo(() => {
+    if (!timeByDegrees.linkedSeedId) return null;
+    return eligibleSeeds.find((s) => s.id === timeByDegrees.linkedSeedId) ?? null;
+  }, [timeByDegrees.linkedSeedId, eligibleSeeds]);
+
+  const linkedSeedWarning = useMemo(() => {
+    if (!timeByDegrees.linkedSeedId || linkedSeed) return null;
+    const anySeed = tieredSeeds.find((s) => s.id === timeByDegrees.linkedSeedId);
+    if (!anySeed) return "Linked seed was deleted. Using fallback Swing Date.";
+    if (!anySeed.active) return `Linked seed "${anySeed.name}" is inactive. Using fallback Swing Date.`;
+    if (anySeed.lane !== activeLane) {
+      return `Linked seed "${anySeed.name}" is in the ${anySeed.lane} lane (active: ${activeLane}).`;
+    }
+    return `Linked seed "${anySeed.name}" is hidden on ${timePerUnit || "1D"}.`;
+  }, [timeByDegrees.linkedSeedId, linkedSeed, tieredSeeds, activeLane, timePerUnit]);
+
   const effectiveAnchorIso = useMemo(() => {
     if (timeByDegrees.anchorKind === "BIRTH") {
       const primary = timeByDegrees.birthDate || birthPreset?.birthDate || null;
       const firstTrade = timeByDegrees.firstTradeDate || birthPreset?.firstTradeDate || null;
       return timeByDegrees.useFirstTradeDate && firstTrade ? firstTrade : primary;
     }
-    if (timeByDegrees.linkedSeedId) {
-      const linked = eligibleSeeds.find((s) => s.id === timeByDegrees.linkedSeedId);
-      if (linked?.date) return linked.date.slice(0, 10);
-    }
+    if (linkedSeed?.date) return linkedSeed.date.slice(0, 10);
     return timeByDegrees.swingDate || null;
-  }, [timeByDegrees, birthPreset, eligibleSeeds]);
+  }, [timeByDegrees, birthPreset, linkedSeed]);
 
   const anchorLambda0 = useMemo(() => {
     if (!effectiveAnchorIso) return null;
@@ -119,10 +164,11 @@ export const TimeByDegreesPopover: React.FC<TimeByDegreesPopoverProps> = ({ onCl
     try {
       const nextStart = cacheMeta.available && cacheMeta.endYear >= 1900 ? cacheMeta.endYear + 1 : currentYear;
       const res = await TimeByDegreesDiskBridge.extendOfflineEphemerisRange(nextStart, nextStart);
+      if (!mountedRef.current) return;
       setCacheMeta(res.meta);
       setEphemStatus(res.message);
     } finally {
-      setEphemBusy(false);
+      if (mountedRef.current) setEphemBusy(false);
     }
   };
 
@@ -137,10 +183,11 @@ export const TimeByDegreesPopover: React.FC<TimeByDegreesPopoverProps> = ({ onCl
     setEphemStatus(null);
     try {
       const res = await TimeByDegreesDiskBridge.extendOfflineEphemerisRange(sY, eY);
+      if (!mountedRef.current) return;
       setCacheMeta(res.meta);
       setEphemStatus(res.message);
     } finally {
-      setEphemBusy(false);
+      if (mountedRef.current) setEphemBusy(false);
     }
   };
 
@@ -149,33 +196,33 @@ export const TimeByDegreesPopover: React.FC<TimeByDegreesPopoverProps> = ({ onCl
     setEphemStatus(null);
     try {
       const res = await TimeByDegreesDiskBridge.importLocalEphemerisFile();
+      if (!mountedRef.current) return;
       setCacheMeta(res.meta);
       if (!res.cancelled) {
         setEphemStatus(res.message);
       }
     } finally {
-      setEphemBusy(false);
+      if (mountedRef.current) setEphemBusy(false);
     }
   };
 
+  const basePopoverStyle = MenuBarUISupport.getPopoverStyle({
+    width: "min(336px, calc(100vw - 24px))",
+    alignRight: true,
+    borderColor: "#0369A1",
+  });
+
   return (
     <div
+      ref={popoverRef}
       style={{
-        position: "absolute",
-        top: "calc(100% + 6px)",
-        right: 0,
-        width: "336px",
-        maxHeight: "76vh",
-        overflowY: "auto",
+        ...basePopoverStyle,
         backgroundColor: "#F6F8F5",
-        border: "1px solid #B6C9B9",
-        borderRadius: "8px",
-        boxShadow: "0 10px 28px rgba(15, 35, 22, 0.18)",
         padding: "10px",
-        zIndex: 1200,
         color: "#1E293B",
         fontSize: "11px",
         lineHeight: 1.35,
+        transform: horizontalShiftPx !== 0 ? `translateX(${horizontalShiftPx}px)` : undefined,
       }}
       onClick={(e) => e.stopPropagation()}
     >
@@ -191,8 +238,22 @@ export const TimeByDegreesPopover: React.FC<TimeByDegreesPopoverProps> = ({ onCl
         }}
       >
         <div>
-          <div style={{ fontWeight: 700, fontSize: "11.5px", color: "#0369A1", letterSpacing: "0.02em" }}>
-            ☉ TIME BY DEGREES (STANDALONE)
+          <div
+            onContextMenu={onRenameContext(
+              "tbd.HEADER",
+              "TIME BY DEGREES (SOLAR 360°)",
+              "Time by Degrees Popover Header"
+            )}
+            title="Right-click to rename"
+            style={{
+              fontWeight: 700,
+              fontSize: "11.5px",
+              color: "#0369A1",
+              letterSpacing: "0.02em",
+              cursor: "context-menu",
+            }}
+          >
+            ☉ {getLabel("tbd.HEADER", "TIME BY DEGREES (SOLAR 360°)")}
           </div>
           <div style={{ fontSize: "9.5px", color: "#64748B" }}>
             {activeSymbol} · {activeLane} Lane · Independent of Seasonal Cycles
@@ -235,6 +296,43 @@ export const TimeByDegreesPopover: React.FC<TimeByDegreesPopoverProps> = ({ onCl
           </button>
         </div>
       </div>
+
+      {/* OFF-State Preview Banner (P2-11) */}
+      {!timeByDegrees.enabled && (
+        <div
+          style={{
+            display: "flex",
+            alignItems: "center",
+            justifyContent: "space-between",
+            padding: "4px 7px",
+            marginBottom: "8px",
+            borderRadius: "4px",
+            backgroundColor: "#FEF3C7",
+            border: "1px solid #FCD34D",
+            color: "#92400E",
+            fontSize: "9.5px",
+            fontWeight: 600,
+          }}
+        >
+          <span>Preview only — overlay is OFF on chart.</span>
+          <button
+            type="button"
+            onClick={() => setTimeByDegreesEnabled(true)}
+            style={{
+              padding: "1px 6px",
+              borderRadius: "3px",
+              border: "1px solid #D97706",
+              backgroundColor: "#FFFFFF",
+              color: "#B45309",
+              fontWeight: 700,
+              fontSize: "9.5px",
+              cursor: "pointer",
+            }}
+          >
+            Plot ON
+          </button>
+        </div>
+      )}
 
       {/* Section 1: Anchor Source */}
       <div style={{ marginBottom: "8px" }}>
@@ -368,7 +466,7 @@ export const TimeByDegreesPopover: React.FC<TimeByDegreesPopoverProps> = ({ onCl
               <label style={{ fontSize: "9.5px", color: "#64748B", width: "68px" }}>Swing Date:</label>
               <input
                 type="date"
-                value={timeByDegrees.swingDate || ""}
+                value={linkedSeed ? linkedSeed.date.slice(0, 10) : timeByDegrees.swingDate || ""}
                 onChange={(e) => updateTimeByDegrees({ swingDate: e.target.value || null, linkedSeedId: null })}
                 style={{
                   flex: 1,
@@ -382,7 +480,7 @@ export const TimeByDegreesPopover: React.FC<TimeByDegreesPopoverProps> = ({ onCl
             <div style={{ display: "flex", gap: "4px", alignItems: "center" }}>
               <label style={{ fontSize: "9.5px", color: "#64748B", width: "68px" }}>From Seed:</label>
               <select
-                value={timeByDegrees.linkedSeedId || ""}
+                value={linkedSeed ? linkedSeed.id : ""}
                 onChange={(e) => {
                   const sid = e.target.value;
                   const found = eligibleSeeds.find((s) => s.id === sid);
@@ -416,6 +514,42 @@ export const TimeByDegreesPopover: React.FC<TimeByDegreesPopoverProps> = ({ onCl
                 ))}
               </select>
             </div>
+            {linkedSeedWarning && (
+              <div
+                style={{
+                  display: "flex",
+                  alignItems: "center",
+                  justifyContent: "space-between",
+                  gap: "6px",
+                  marginTop: "5px",
+                  padding: "4px 6px",
+                  borderRadius: "4px",
+                  backgroundColor: "#FFFBEB",
+                  border: "1px solid #FDE68A",
+                  color: "#92400E",
+                  fontSize: "9px",
+                }}
+              >
+                <span>{linkedSeedWarning}</span>
+                <button
+                  type="button"
+                  onClick={() => updateTimeByDegrees({ linkedSeedId: null })}
+                  style={{
+                    flexShrink: 0,
+                    padding: "1px 5px",
+                    borderRadius: "3px",
+                    border: "1px solid #D97706",
+                    backgroundColor: "#FFFFFF",
+                    color: "#B45309",
+                    fontWeight: 600,
+                    fontSize: "9px",
+                    cursor: "pointer",
+                  }}
+                >
+                  Unlink
+                </button>
+              </div>
+            )}
           </div>
         )}
       </div>
@@ -666,7 +800,8 @@ export const TimeByDegreesPopover: React.FC<TimeByDegreesPopoverProps> = ({ onCl
       <div style={{ marginBottom: "8px" }}>
         <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", marginBottom: "3px" }}>
           <span style={{ fontWeight: 700, fontSize: "10px", color: "#334155" }}>
-            4. RESOLVED HITS ({previewMarkers.length})
+            4. RESOLVED HITS ({previewMarkers.length}
+            {!timeByDegrees.enabled ? " · PREVIEW" : ""})
           </span>
           {effectiveAnchorIso && anchorLambda0 !== null && (
             <span style={{ fontSize: "9.5px", color: "#0369A1", fontWeight: 600 }}>
@@ -679,7 +814,7 @@ export const TimeByDegreesPopover: React.FC<TimeByDegreesPopoverProps> = ({ onCl
             backgroundColor: "#FFFFFF",
             border: "1px solid #D5E2D7",
             borderRadius: "5px",
-            maxHeight: "108px",
+            maxHeight: "114px",
             overflowY: "auto",
             fontSize: "9.5px",
           }}
@@ -689,35 +824,51 @@ export const TimeByDegreesPopover: React.FC<TimeByDegreesPopoverProps> = ({ onCl
               Select a Birth or Swing anchor date to compute degree dates.
             </div>
           ) : (
-            <table style={{ width: "100%", borderCollapse: "collapse" }}>
-              <thead>
-                <tr style={{ backgroundColor: "#F1F5F9", color: "#475569", textAlign: "left" }}>
-                  <th style={{ padding: "3px 5px" }}>Δθ</th>
-                  <th style={{ padding: "3px 5px" }}>λ_tgt</th>
-                  <th style={{ padding: "3px 5px" }}>Exact IST</th>
-                  <th style={{ padding: "3px 5px" }}>Δd</th>
-                </tr>
-              </thead>
-              <tbody>
-                {previewMarkers.slice(-24).map((m) => (
-                  <tr key={m.id} style={{ borderTop: "1px solid #EEF2F0" }}>
-                    <td style={{ padding: "3px 5px", fontWeight: 700, color: m.isFuture ? "#0369A1" : "#334155" }}>
-                      {formatDeg(m.deltaDeg)}
-                      {m.isFuture ? " →" : ""}
-                    </td>
-                    <td style={{ padding: "3px 5px", color: "#475569" }}>
-                      {m.lambdaTarget.toFixed(1)}°
-                    </td>
-                    <td style={{ padding: "3px 5px", color: "#1E293B" }}>
-                      {m.exactIstTimestamp}
-                    </td>
-                    <td style={{ padding: "3px 5px", color: "#64748B" }}>
-                      {m.elapsedDays.toFixed(1)}d
-                    </td>
+            <>
+              <table style={{ width: "100%", borderCollapse: "collapse" }}>
+                <thead>
+                  <tr style={{ backgroundColor: "#F1F5F9", color: "#475569", textAlign: "left" }}>
+                    <th style={{ padding: "3px 5px" }}>Δθ</th>
+                    <th style={{ padding: "3px 5px" }}>λ_tgt</th>
+                    <th style={{ padding: "3px 5px" }}>Exact IST</th>
+                    <th style={{ padding: "3px 5px" }}>Δd</th>
                   </tr>
-                ))}
-              </tbody>
-            </table>
+                </thead>
+                <tbody>
+                  {previewMarkers.slice(-24).map((m) => (
+                    <tr key={m.id} style={{ borderTop: "1px solid #EEF2F0" }}>
+                      <td style={{ padding: "3px 5px", fontWeight: 700, color: m.isFuture ? "#0369A1" : "#334155" }}>
+                        {formatDeg(m.deltaDeg)}
+                        {m.isFuture ? " →" : ""}
+                      </td>
+                      <td style={{ padding: "3px 5px", color: "#475569" }}>
+                        {m.lambdaTarget.toFixed(1)}°
+                      </td>
+                      <td style={{ padding: "3px 5px", color: "#1E293B" }}>
+                        {m.exactIstTimestamp}
+                      </td>
+                      <td style={{ padding: "3px 5px", color: "#64748B" }}>
+                        {m.elapsedDays.toFixed(1)}d
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+              {previewMarkers.length > 24 && (
+                <div
+                  style={{
+                    padding: "3px 6px",
+                    borderTop: "1px solid #EEF2F0",
+                    backgroundColor: "#F8FAFC",
+                    color: "#64748B",
+                    fontSize: "9px",
+                    textAlign: "center",
+                  }}
+                >
+                  Showing latest 24 of {previewMarkers.length} resolved hits
+                </div>
+              )}
+            </>
           )}
         </div>
       </div>
