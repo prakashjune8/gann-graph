@@ -1,5 +1,5 @@
 import { CandleData, ManualSeedPoint } from "../../types/gann";
-import { getTimeframeMinutes } from "../../utils/indianInstrumentFilter";
+import { getTimeframeMinutes, isBullionOrExcluded, parseTimeframeSpec } from "../../utils/indianInstrumentFilter";
 import { TieredSeed, isSeedVisibleOnTimeframe, isHTFTimeframe } from "../manual-seeds";
 
 export type XAxisTimeMode = "T_PLUS_ONLY" | "CALENDAR_DATES";
@@ -192,6 +192,8 @@ export interface ImportantDateEntry {
   tag: string;
   pillTag?: string;
   sourceKey?: string;
+  date?: string;
+  shortDate?: string;
 }
 
 export interface ImportantDateMarker {
@@ -370,17 +372,15 @@ export const INDIAN_INSTRUMENT_ANNIVERSARY_BASES: Record<string, InstrumentAnniv
   ],
 };
 
-const BULLION_BLOCKLIST_RE = /\b(GOLD|SILVER|BULLION|XAU|XAG|GOLDM|GOLDGUINEA|GOLDPETAL|SILVERM|SILVERMIC)\b/i;
-
 export function getInstrumentAnniversaryBases(symbol?: string): InstrumentAnniversaryBase[] {
   const norm = (symbol || "NIFTY 50").trim().toUpperCase();
-  if (BULLION_BLOCKLIST_RE.test(norm)) return [];
+  if (isBullionOrExcluded(norm)) return [];
   if (INDIAN_INSTRUMENT_ANNIVERSARY_BASES[norm]) {
     return INDIAN_INSTRUMENT_ANNIVERSARY_BASES[norm];
   }
-  if (norm.includes("NIFTY") && norm.includes("BANK")) return INDIAN_INSTRUMENT_ANNIVERSARY_BASES["BANKNIFTY"];
-  if (norm.includes("NIFTY")) return INDIAN_INSTRUMENT_ANNIVERSARY_BASES["NIFTY 50"];
-  if (norm.includes("SENSEX")) return INDIAN_INSTRUMENT_ANNIVERSARY_BASES["SENSEX"];
+  if (/BANK\s*NIFTY|NIFTY\s*BANK|^\^NSEBANK$/.test(norm)) return INDIAN_INSTRUMENT_ANNIVERSARY_BASES["BANKNIFTY"];
+  if (/^NIFTY(\s*50)?$|^NIFTY50$|^\^NSEI$|\bNIFTY\s*50\b/.test(norm)) return INDIAN_INSTRUMENT_ANNIVERSARY_BASES["NIFTY 50"];
+  if (/SENSEX|^\^BSESN$/.test(norm)) return INDIAN_INSTRUMENT_ANNIVERSARY_BASES["SENSEX"];
   if (norm.includes("CRUDE")) return INDIAN_INSTRUMENT_ANNIVERSARY_BASES["CRUDEOIL"];
   if (norm.includes("NATURAL") || norm.includes("NATGAS")) return INDIAN_INSTRUMENT_ANNIVERSARY_BASES["NATURALGAS"];
   if (norm.includes("COPPER")) return INDIAN_INSTRUMENT_ANNIVERSARY_BASES["COPPER"];
@@ -694,18 +694,6 @@ function isWeeklyTimeframe(timePerUnit?: string): boolean {
 }
 
 /**
- * Determines timeframe-appropriate calendar-day snap tolerance:
- * - 1D / intraday (including 1m, 5m, 15m, 60m): ±2 calendar days (exact weekend/holiday trading session snap)
- * - 1W: ±4 calendar days (snaps cleanly to the containing weekly bar)
- * - 1M: ±16 calendar days (snaps cleanly to the containing monthly bar)
- */
-function getSnapToleranceDays(timePerUnit?: string): number {
-  if (isMonthlyTimeframe(timePerUnit)) return 16;
-  if (isWeeklyTimeframe(timePerUnit)) return 4;
-  return 2;
-}
-
-/**
  * Builds an O(1) lookup map from gridCol -> ImportantDateMarker for hover/cursor readouts.
  */
 export function buildMarkerColMap(markers: ImportantDateMarker[]): Map<number, ImportantDateMarker> {
@@ -885,6 +873,7 @@ export function computeImportantDateMarkers(params: {
     circleDegreeAnchorDate,
   } = params;
   if (!candles || candles.length === 0) return [];
+  if (activeSymbol && isBullionOrExcluded(activeSymbol)) return [];
 
   const anyEnabled =
     toggles.SEASONAL ||
@@ -905,7 +894,6 @@ export function computeImportantDateMarkers(params: {
   const isMonthly = isMonthlyTimeframe(timePerUnit);
   const isWeekly = isWeeklyTimeframe(timePerUnit);
   const isDaily = !isIntraday && !isMonthly && !isWeekly;
-  const snapTolerance = getSnapToleranceDays(timePerUnit);
 
   // Precompute anchors for exact 1W / 1M / Intraday calendar & future mapping (P0-1, P1-2, P1-3)
   const firstMondayMs = getIsoWeekMondayMs(firstParsed.ms);
@@ -918,35 +906,8 @@ export function computeImportantDateMarkers(params: {
   const intradayBarsPerDay = isIntraday
     ? Math.max(1, Math.ceil((sessionEndMin - sessionStartMin) / Math.max(1, tfMinutes)))
     : 1;
-  const lastCandleCol = candles[candles.length - 1]?.gridCol ?? lastParsed.col;
 
-  // Binary search helper: find trading session bar closest to targetMs within maxToleranceDays
-  const findNearestCandle = (targetMs: number, maxToleranceDays: number = snapTolerance) => {
-    const tolMs = maxToleranceDays * MS_PER_DAY;
-    if (targetMs < minMs - tolMs || targetMs > maxMs + tolMs) {
-      return null;
-    }
-    let lo = 0;
-    let hi = parsedCandles.length - 1;
-    while (lo < hi) {
-      const mid = (lo + hi) >> 1;
-      if (parsedCandles[mid].ms < targetMs) lo = mid + 1;
-      else hi = mid;
-    }
-    let best = parsedCandles[lo];
-    let bestDiff = Math.abs(best.ms - targetMs);
-    if (lo > 0) {
-      const prev = parsedCandles[lo - 1];
-      const prevDiff = Math.abs(prev.ms - targetMs);
-      if (prevDiff < bestDiff) {
-        best = prev;
-        bestDiff = prevDiff;
-      }
-    }
-    return bestDiff <= tolMs ? best : null;
-  };
-
-  // Exact calendar & future-capable gridCol resolver for Solar Cardinal Dates (P0-1, P1-2, P1-3, P2-3)
+  // Exact calendar & future-capable gridCol resolver for Solar Cardinal, Circle Degree & Anniversary Dates
   const resolveCalendarOrFutureCol = (targetDayMs: number): { col: number; date: string } | null => {
     const targetDateStr = formatISODateUTC(targetDayMs);
     if (isDaily) {
@@ -979,16 +940,16 @@ export function computeImportantDateMarkers(params: {
       }
       return null;
     }
-    // Intraday future projection beyond latest candle using NSE/MCX weekday session density (P0-1, P1-2)
+    // Intraday future projection beyond latest candle anchored to session open (lastParsed.col — P1-5)
     // Post-Friday weekend dates (wdForward === 0) project forward to Monday open (effectiveWd = 1)
     const wdForward = countWeekdaysForward(maxMs, targetDayMs);
     const effectiveWd = wdForward > 0 ? wdForward : 1;
-    const col = Math.max(0, lastCandleCol + effectiveWd * intradayBarsPerDay);
+    const col = Math.max(0, lastParsed.col + effectiveWd * intradayBarsPerDay);
     return { col, date: targetDateStr };
   };
 
   // Confluence-safe marker map: preserves ALL matching categories on a bar while picking
-  // primary display color/tag by CATEGORY_PRIORITY (CUSTOM_PINNED > ANNIVERSARY > SEASONAL > LONG_DURATION > INTERMEDIATE_SEASONAL > SHORT_TERM)
+  // primary display color/tag by CATEGORY_PRIORITY (ANNIVERSARY > SEASONAL > LONG_DURATION)
   const markerMap = new Map<number, ImportantDateMarker>();
   const computeTrueConfluenceCount = (entries: ImportantDateEntry[]): number => {
     const distinctSources = new Set<string>();
@@ -1005,6 +966,7 @@ export function computeImportantDateMarkers(params: {
     sourceKey?: string
   ) => {
     const info = IMPORTANT_DATE_COLORS[category];
+    const shortD = formatShortDate(c.date);
     const entry: ImportantDateEntry = {
       category,
       categoryName: info.shortName,
@@ -1012,6 +974,8 @@ export function computeImportantDateMarkers(params: {
       tag,
       pillTag,
       sourceKey,
+      date: c.date,
+      shortDate: shortD,
     };
 
     const existing = markerMap.get(c.col);
@@ -1019,7 +983,7 @@ export function computeImportantDateMarkers(params: {
       markerMap.set(c.col, {
         gridCol: c.col,
         date: c.date,
-        shortDate: formatShortDate(c.date),
+        shortDate: shortD,
         category,
         categoryName: info.shortName,
         color: info.color,
@@ -1094,7 +1058,7 @@ export function computeImportantDateMarkers(params: {
     }
   }
 
-  if (manualSeeds.length === 0) {
+  if (manualSeeds.length === 0 && (!tieredSeeds || tieredSeeds.length === 0 || isHTFTimeframe(activeTf))) {
     if (lowestSeed?.date) {
       const ms = parseISODateUTC(lowestSeed.date);
       if (ms !== null) pushUniqueSeed(ms, "L");
@@ -1109,16 +1073,17 @@ export function computeImportantDateMarkers(params: {
   const activeSeeds = hasManualSeeds
     ? manualSeeds
     : [{ ms: parsedCandles[0].ms, prefix: "O" }];
+  const multiActiveSeeds = activeSeeds.length > 1;
 
   // 3. CIRCLE DEGREE DATES (Violet #7C3AED): 45° (1/8) .. 360° (8/8) + 144d across repeating 360° circle revolutions
   // Supports optional user-defined anchor date (circleDegreeAnchorDate); otherwise anchors to active Manual Seeds / Origin Base.
-  // Projects every repeating 360° circle (C1, C2, ..., C<n>) through the current chart window and future horizon,
-  // explicitly noting the circle number on both top badges and Calendar X-axis pills.
+  // Fast-forwards startRev across all timeframes so old anchors (>120 revs) still project cleanly into the visible & future window (P0-3, P1-6).
   if (toggles.LONG_DURATION) {
-    const futureHorizonMs = maxMs + (isIntraday ? 365 : 730) * MS_PER_DAY;
     const CIRCLE_MS = 360 * MS_PER_DAY;
     const cleanUserAnchor = sanitizeIsoAnchorDate(circleDegreeAnchorDate);
     const userAnchorMs = cleanUserAnchor ? parseISODateUTC(cleanUserAnchor) : null;
+    const futureHorizonMs =
+      Math.max(maxMs, userAnchorMs ?? maxMs) + (isIntraday ? 365 : 730) * MS_PER_DAY;
     const circleSeeds =
       userAnchorMs !== null
         ? [{ ms: userAnchorMs, prefix: "U" }]
@@ -1141,14 +1106,11 @@ export function computeImportantDateMarkers(params: {
         }
       }
 
-      const startRev = isIntraday
-        ? Math.max(0, Math.floor((minMs - seed.ms) / CIRCLE_MS))
-        : 0;
+      const startRev = Math.max(0, Math.ceil((minMs - seed.ms) / CIRCLE_MS) - 1);
       const totalRevs = Math.min(
         startRev + 120,
         Math.max(startRev + 1, Math.ceil((futureHorizonMs - seed.ms) / CIRCLE_MS))
       );
-      const emittedDays = new Set<number>();
 
       for (let rev = startRev; rev < totalRevs; rev++) {
         const cycleNum = rev + 1;
@@ -1161,7 +1123,6 @@ export function computeImportantDateMarkers(params: {
           if (isIntraday && targetMs < minMs) continue;
           const resolved = resolveCalendarOrFutureCol(targetMs);
           if (resolved) {
-            emittedDays.add(totalDays);
             const isFullCircle = spec.days === 360;
             const prefixTag = isUserAnchored ? "U" : circleMultiSeed ? seed.prefix : "";
             const fullTag = isFullCircle
@@ -1188,74 +1149,86 @@ export function computeImportantDateMarkers(params: {
           }
         }
       }
-
-      for (const cyc of MULTI_YEAR_LONG_CYCLES) {
-        if (emittedDays.has(cyc.days)) continue;
-        const targetMs = seed.ms + cyc.days * MS_PER_DAY;
-        if (targetMs > futureHorizonMs) continue;
-        if (isIntraday && targetMs < minMs) continue;
-        const resolved = resolveCalendarOrFutureCol(targetMs);
-        if (resolved) {
-          const prefixTag = isUserAnchored ? "U" : circleMultiSeed ? seed.prefix : "";
-          const fullTag = prefixTag ? `${prefixTag}: ${cyc.tag}` : cyc.tag;
-          const compactPill = prefixTag ? `${prefixTag}·${cyc.pillTag}` : cyc.pillTag;
-          addMarker(resolved, "LONG_DURATION", fullTag, compactPill, `${seed.ms}:${cyc.days}`);
-        }
-      }
     }
   }
 
   // 4. ANNIVERSARY DATES (Blue #2563EB):
-  //    (a) Manual-seed +365/+730/+1095d multi-year echoes
+  //    (a) Manual-seed +1Y/+2Y/... multi-year echoes (future-projected via resolveCalendarOrFutureCol, Feb 29 clamped — P0-1, P1-3)
   //    (b) Indian instrument incorporation / listing / base anniversary offsets (excluding bullion)
   if (toggles.ANNIVERSARY) {
     const firstYr = new Date(minMs).getUTCFullYear();
     const lastYr = new Date(maxMs).getUTCFullYear();
+    const futureYears = isIntraday ? 1 : 2;
+    const endAnnivYr = lastYr + futureYears;
+    const futureHorizonMs = maxMs + futureYears * 365 * MS_PER_DAY;
+    const clampedDateUTC = (yr: number, monthIdx0: number, day: number): number => {
+      const lastDay = new Date(Date.UTC(yr, monthIdx0 + 1, 0)).getUTCDate();
+      return Date.UTC(yr, monthIdx0, Math.min(day, lastDay));
+    };
 
     for (const seed of activeSeeds) {
       const seedDate = new Date(seed.ms);
       const seedYr = seedDate.getUTCFullYear();
+      const seedMonth = seedDate.getUTCMonth();
+      const seedDay = seedDate.getUTCDate();
+      const seedPrefix = multiActiveSeeds ? `${seed.prefix}: ` : "";
+      const pillPrefix = multiActiveSeeds ? `${seed.prefix}·` : "";
 
-      // Forward multi-year anniversaries (+365, +730, +1095, ...)
-      for (let yrOffset = 1; seedYr + yrOffset <= lastYr + 1; yrOffset++) {
-        const targetMs = Date.UTC(
-          seedYr + yrOffset,
-          seedDate.getUTCMonth(),
-          seedDate.getUTCDate()
-        );
-        const match = findNearestCandle(targetMs, snapTolerance);
-        if (match) {
-          addMarker(match, "ANNIVERSARY", `${yrOffset}Y Anniv`);
+      // Forward multi-year anniversaries (+1Y, +2Y, ... through future horizon)
+      for (let yrOffset = 1; seedYr + yrOffset <= endAnnivYr; yrOffset++) {
+        const targetMs = clampedDateUTC(seedYr + yrOffset, seedMonth, seedDay);
+        if (targetMs > futureHorizonMs) continue;
+        if (isIntraday && targetMs < minMs) continue;
+        const resolved = resolveCalendarOrFutureCol(targetMs);
+        if (resolved) {
+          addMarker(
+            resolved,
+            "ANNIVERSARY",
+            `${seedPrefix}${yrOffset}Y Anniv`,
+            `${pillPrefix}${yrOffset}Y Anniv`,
+            `anniv:${seed.ms}:+${yrOffset}`
+          );
         }
       }
 
       // Backward historical anniversaries if a manual seed is placed on a later swing
       if (hasManualSeeds) {
-        for (let yrOffset = 1; seedYr - yrOffset >= firstYr - 1; yrOffset++) {
-          const targetMs = Date.UTC(
-            seedYr - yrOffset,
-            seedDate.getUTCMonth(),
-            seedDate.getUTCDate()
-          );
-          const match = findNearestCandle(targetMs, snapTolerance);
-          if (match) {
-            addMarker(match, "ANNIVERSARY", `-${yrOffset}Y Anniv`);
+        for (let yrOffset = 1; seedYr - yrOffset >= firstYr; yrOffset++) {
+          const targetMs = clampedDateUTC(seedYr - yrOffset, seedMonth, seedDay);
+          if (isIntraday && targetMs < minMs) continue;
+          const resolved = resolveCalendarOrFutureCol(targetMs);
+          if (resolved) {
+            addMarker(
+              resolved,
+              "ANNIVERSARY",
+              `${seedPrefix}-${yrOffset}Y Anniv`,
+              `${pillPrefix}-${yrOffset}Y Anniv`,
+              `anniv:${seed.ms}:-${yrOffset}`
+            );
           }
         }
       }
     }
 
-    // Instrument incorporation / listing / base anniversary offsets across loaded years
+    // Instrument incorporation / listing / base anniversary offsets across loaded & future years
     const instBases = getInstrumentAnniversaryBases(activeSymbol);
     for (const base of instBases) {
       const startAnnivYr = Math.max(firstYr, base.baseYear);
-      for (let yr = startAnnivYr; yr <= lastYr; yr++) {
-        const targetMs = Date.UTC(yr, base.month - 1, base.day);
-        const match = findNearestCandle(targetMs, snapTolerance);
-        if (match) {
+      for (let yr = startAnnivYr; yr <= endAnnivYr; yr++) {
+        const targetMs = clampedDateUTC(yr, base.month - 1, base.day);
+        if (targetMs > futureHorizonMs) continue;
+        if (isIntraday && targetMs < minMs) continue;
+        const resolved = resolveCalendarOrFutureCol(targetMs);
+        if (resolved) {
           const age = yr - base.baseYear;
           const ageSuffix = age > 0 ? ` (${age}Y)` : " (Base)";
-          addMarker(match, "ANNIVERSARY", `${base.tag}${ageSuffix}`);
+          addMarker(
+            resolved,
+            "ANNIVERSARY",
+            `${base.tag}${ageSuffix}`,
+            `${base.tag.split(" ")[0]} ${age}Y`,
+            `inst:${base.symbolKey}:${base.month}-${base.day}:${yr}`
+          );
         }
       }
     }
@@ -1284,30 +1257,33 @@ export function computeTimeCycleTableSummary(
     Date.UTC(istNow.getUTCFullYear(), istNow.getUTCMonth(), istNow.getUTCDate());
 
   const result = {} as Record<ImportantDateCategory, TimeCycleCategorySummary>;
-  const hasUpcoming = {} as Record<ImportantDateCategory, boolean>;
+  const bestUpcomingMs = {} as Record<ImportantDateCategory, number>;
+  const bestPastMs = {} as Record<ImportantDateCategory, number>;
   for (const cat of categories) {
     result[cat] = { category: cat, count: 0, nextDate: "—", nextTag: "" };
-    hasUpcoming[cat] = false;
+    bestUpcomingMs[cat] = Infinity;
+    bestPastMs[cat] = -Infinity;
   }
 
   for (const m of markers) {
-    const mMs = parseISODateUTC(m.date);
-    const isUpcoming = mMs !== null && mMs >= refMs;
-    const seen = new Set<ImportantDateCategory>();
     for (const e of m.entries) {
-      if (!seen.has(e.category)) {
-        seen.add(e.category);
-        result[e.category].count += 1;
-        if (isUpcoming && !hasUpcoming[e.category]) {
-          // Lock the nearest upcoming date >= referenceMs
-          hasUpcoming[e.category] = true;
-          result[e.category].nextDate = m.shortDate;
-          result[e.category].nextTag = e.tag;
-        } else if (!hasUpcoming[e.category]) {
-          // Fallback to latest matched historical date only when no upcoming marker exists
-          result[e.category].nextDate = m.shortDate;
-          result[e.category].nextTag = e.tag;
+      const cat = e.category;
+      if (!(cat in result)) continue;
+      result[cat].count += 1;
+      const eDate = e.date || m.date;
+      const eShort = e.shortDate || m.shortDate;
+      const eMs = parseISODateUTC(eDate);
+      if (eMs === null) continue;
+      if (eMs >= refMs) {
+        if (eMs < bestUpcomingMs[cat]) {
+          bestUpcomingMs[cat] = eMs;
+          result[cat].nextDate = eShort;
+          result[cat].nextTag = e.tag;
         }
+      } else if (bestUpcomingMs[cat] === Infinity && eMs > bestPastMs[cat]) {
+        bestPastMs[cat] = eMs;
+        result[cat].nextDate = eShort;
+        result[cat].nextTag = e.tag;
       }
     }
   }
@@ -1333,7 +1309,7 @@ export function sanitizeMonthlyZoneToggles(
   legacyEnabled?: boolean,
   legacyMode?: unknown
 ): MonthlyZoneToggles {
-  if (raw && typeof raw === "object") {
+  if (raw && typeof raw === "object" && !Array.isArray(raw)) {
     const obj = raw as Record<string, unknown>;
     return {
       CORE_10: Boolean(obj.CORE_10),
@@ -1358,7 +1334,7 @@ export function sanitizeMonthlyZoneToggles(
  *  - CORE_10: Gann's 10 Core Seasonal Dates (Jan 5-6, Feb 5, Mar 21, May 6, Jun 21, Jul 7, Aug 8, Sep 23, Nov 8, Dec 21)
  *  - FIXED_MONTHLY: Classic Fixed Monthly Windows (1st–3rd, 14th–16th, 28th–EOM)
  *  - FULL_12_MONTH: Complete 12-Month Gann Seasonal Periods of Change (24 windows across Jan–Dec)
- * - Look-Back Period: User-defined months (0..120; 0 = upcoming only)
+ * - Look-Back Period: User-defined months (0..120; 0 = upcoming only including today)
  * - Look-Up (Forward) Period: Fixed 1 Year (365 calendar days ahead of latest 1D bar)
  */
 export function computeMonthlyImportantDayBands(params: {
@@ -1380,11 +1356,9 @@ export function computeMonthlyImportantDayBands(params: {
   );
   if (enabledModes.length === 0 || !candles || candles.length === 0) return [];
 
-  // Strictly Day (1D) chart only
-  const tfRaw = (timePerUnit || "1D").trim();
-  const tfMinutes = getTimeframeMinutes(tfRaw) ?? 1440;
-  const isDaily = tfMinutes === 1440 && !isWeeklyTimeframe(tfRaw) && !isMonthlyTimeframe(tfRaw);
-  if (!isDaily) return [];
+  // Strictly Day (1D) chart only (reject invalid timeframe strings — P2-3)
+  const tfSpec = parseTimeframeSpec((timePerUnit || "1D").trim());
+  if (!tfSpec.valid || tfSpec.canonical !== "1D") return [];
 
   const parsedCandles = getCachedDailyIndex(candles);
   if (parsedCandles.length === 0) return [];
@@ -1393,45 +1367,26 @@ export function computeMonthlyImportantDayBands(params: {
   const lastParsed = parsedCandles[parsedCandles.length - 1];
   const minMs = firstParsed.ms;
   const maxMs = lastParsed.ms;
-  const lastCol = lastParsed.col;
 
   const safeLookback = sanitizeMonthlyLookbackMonths(lookbackMonths);
   const lastDt = new Date(maxMs);
-  const lookbackStartMs =
-    safeLookback === 0
-      ? maxMs + MS_PER_DAY
-      : Math.max(
-          minMs,
-          Date.UTC(lastDt.getUTCFullYear(), lastDt.getUTCMonth() - safeLookback, lastDt.getUTCDate())
-        );
+  // Clamped UTC month subtraction prevents 29th–31st rollover into the following month (P0-2)
+  const computeLookbackStartMs = (): number => {
+    if (safeLookback === 0) return maxMs; // Include ongoing windows overlapping today (P2-2)
+    const totalMonths = lastDt.getUTCFullYear() * 12 + lastDt.getUTCMonth() - safeLookback;
+    const targetY = Math.floor(totalMonths / 12);
+    const targetMo = ((totalMonths % 12) + 12) % 12;
+    const lastDayInTarget = new Date(Date.UTC(targetY, targetMo + 1, 0)).getUTCDate();
+    const clampedDay = Math.min(lastDt.getUTCDate(), lastDayInTarget);
+    return Math.max(minMs, Date.UTC(targetY, targetMo, clampedDay));
+  };
+  const lookbackStartMs = computeLookbackStartMs();
   const lookAheadEndMs = maxMs + Math.max(1, Math.round(lookAheadDays)) * MS_PER_DAY;
 
-  // Map any calendar date (historical or future) to a Quadrant I (>= 0) 1D column
+  // Exact 1D natural calendar-day column mapping for both history and future (P1-1)
   const resolveDailyCol = (targetMs: number): number => {
-    if (targetMs > maxMs) {
-      const daysAhead = Math.round((targetMs - maxMs) / MS_PER_DAY);
-      return Math.max(0, lastCol + daysAhead);
-    }
-    if (targetMs <= minMs) {
-      return Math.max(0, firstParsed.col);
-    }
-    let lo = 0;
-    let hi = parsedCandles.length - 1;
-    while (lo <= hi) {
-      const mid = (lo + hi) >> 1;
-      const midMs = parsedCandles[mid].ms;
-      if (midMs === targetMs) return Math.max(0, parsedCandles[mid].col);
-      if (midMs < targetMs) lo = mid + 1;
-      else hi = mid - 1;
-    }
-    const right = lo < parsedCandles.length ? parsedCandles[lo] : null;
-    const left = hi >= 0 ? parsedCandles[hi] : null;
-    if (left && right) {
-      const dLeft = Math.abs(targetMs - left.ms);
-      const dRight = Math.abs(right.ms - targetMs);
-      return Math.max(0, dLeft <= dRight ? left.col : right.col);
-    }
-    return Math.max(0, (right ?? left ?? firstParsed).col);
+    const dayOffset = Math.round((targetMs - firstParsed.ms) / MS_PER_DAY);
+    return Math.max(0, firstParsed.col + dayOffset);
   };
 
   const MONTH_NAMES = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
@@ -1523,5 +1478,5 @@ export function computeMonthlyImportantDayBands(params: {
     }
   }
 
-  return bands;
+  return bands.sort((a, b) => a.startCol - b.startCol || a.endCol - b.endCol);
 }

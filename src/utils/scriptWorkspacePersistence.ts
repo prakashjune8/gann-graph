@@ -135,6 +135,7 @@ export function hasMeaningfulScriptWork(snap: ScriptWorkspaceSnapshot): boolean 
   if (sanitizeIsoAnchorDate(snap.circleDegreeAnchorDate)) return true;
   if (
     snap.showMonthlyImportantDays ||
+    sanitizeMonthlyLookbackMonths(snap.monthlyImportantLookbackMonths) !== 3 ||
     Object.values(
       sanitizeMonthlyZoneToggles(snap.monthlyZoneToggles, snap.showMonthlyImportantDays, snap.monthlyImportantMode)
     ).some(Boolean)
@@ -178,7 +179,12 @@ let wsIsHydrating = false;
 let wsWriteInFlight = false;
 let wsPendingWrite = false;
 const wsDirtySymbols = new Set<string>();
+const wsClearedSymbols = new Set<string>();
 const wsDirtyChartModeSymbols = new Set<string>();
+
+export function hasWorkspacesHydratedFromDisk(): boolean {
+  return wsHydratedFromDesktop;
+}
 const wsHydrationListeners = new Set<() => void>();
 let chartModeBySymbolCache: Record<string, ChartDisplayMode> = {};
 
@@ -267,11 +273,59 @@ async function hydrateWorkspacesFromDesktopDisk(): Promise<void> {
           };
         }
       }
+      for (const clearedSym of wsClearedSymbols) {
+        delete mergedWorkspaces[clearedSym];
+      }
       for (const dirtySym of wsDirtySymbols) {
+        if (wsClearedSymbols.has(dirtySym)) continue;
         if (localMap[dirtySym]) {
-          mergedWorkspaces[dirtySym] = localMap[dirtySym];
-        } else {
-          delete mergedWorkspaces[dirtySym];
+          const diskBase = mergedWorkspaces[dirtySym];
+          if (diskBase) {
+            const loc = localMap[dirtySym];
+            const diskToggles = sanitizeImportantDateToggles(diskBase.importantDateToggles);
+            const locToggles = sanitizeImportantDateToggles(loc.importantDateToggles);
+            const diskZones = sanitizeMonthlyZoneToggles(
+              diskBase.monthlyZoneToggles,
+              diskBase.showMonthlyImportantDays,
+              diskBase.monthlyImportantMode
+            );
+            const locZones = sanitizeMonthlyZoneToggles(
+              loc.monthlyZoneToggles,
+              loc.showMonthlyImportantDays,
+              loc.monthlyImportantMode
+            );
+            const mergedZones = {
+              CORE_10: diskZones.CORE_10 || locZones.CORE_10,
+              FIXED_MONTHLY: diskZones.FIXED_MONTHLY || locZones.FIXED_MONTHLY,
+              FULL_12_MONTH: diskZones.FULL_12_MONTH || locZones.FULL_12_MONTH,
+            };
+            mergedWorkspaces[dirtySym] = {
+              ...diskBase,
+              ...loc,
+              customAngles: loc.customAngles?.length ? loc.customAngles : diskBase.customAngles || [],
+              tieredSeeds: loc.tieredSeeds?.length ? loc.tieredSeeds : diskBase.tieredSeeds || [],
+              lineDrawings: loc.lineDrawings?.length ? loc.lineDrawings : diskBase.lineDrawings || [],
+              transparentOverlay: loc.transparentOverlay?.enabled
+                ? loc.transparentOverlay
+                : diskBase.transparentOverlay,
+              circleDegreeAnchorDate:
+                sanitizeIsoAnchorDate(loc.circleDegreeAnchorDate) ??
+                sanitizeIsoAnchorDate(diskBase.circleDegreeAnchorDate),
+              importantDateToggles: {
+                SEASONAL: diskToggles.SEASONAL || locToggles.SEASONAL,
+                ANNIVERSARY: diskToggles.ANNIVERSARY || locToggles.ANNIVERSARY,
+                LONG_DURATION: diskToggles.LONG_DURATION || locToggles.LONG_DURATION,
+              },
+              monthlyZoneToggles: mergedZones,
+              showMonthlyImportantDays: Object.values(mergedZones).some(Boolean),
+              monthlyImportantLookbackMonths:
+                sanitizeMonthlyLookbackMonths(loc.monthlyImportantLookbackMonths) !== 3
+                  ? sanitizeMonthlyLookbackMonths(loc.monthlyImportantLookbackMonths)
+                  : sanitizeMonthlyLookbackMonths(diskBase.monthlyImportantLookbackMonths),
+            };
+          } else {
+            mergedWorkspaces[dirtySym] = localMap[dirtySym];
+          }
         }
       }
       writeAllWorkspaces(mergedWorkspaces);
@@ -298,8 +352,9 @@ async function hydrateWorkspacesFromDesktopDisk(): Promise<void> {
       chartModeBySymbolCache = mergedModes;
       writeChartModeLocalStorage();
 
-      const hadDirty = wsDirtySymbols.size > 0 || wsDirtyChartModeSymbols.size > 0;
+      const hadDirty = wsDirtySymbols.size > 0 || wsClearedSymbols.size > 0 || wsDirtyChartModeSymbols.size > 0;
       wsDirtySymbols.clear();
+      wsClearedSymbols.clear();
       wsDirtyChartModeSymbols.clear();
       wsHydratedFromDesktop = true;
       if (hadDirty) {
@@ -388,8 +443,19 @@ export function saveScriptWorkspace(symbol: string, snap: ScriptWorkspaceSnapsho
   saveChartModeForSymbol(key, cleanChartMode);
   const isLocked =
     Boolean(snap.customScaleLocked) || snap.scaleLockMode === "CUSTOM" || snap.autoFitY === false;
+  const cleanMonthlyZones = sanitizeMonthlyZoneToggles(
+    snap.monthlyZoneToggles,
+    snap.showMonthlyImportantDays,
+    snap.monthlyImportantMode
+  );
+  const { shortTermRanges: _legacySt, customPinnedDates: _legacyCp, ...cleanBaseSnap } = snap as ScriptWorkspaceSnapshot & {
+    shortTermRanges?: unknown;
+    customPinnedDates?: unknown;
+  };
+  void _legacySt;
+  void _legacyCp;
   const sanitizedSnap: ScriptWorkspaceSnapshot = {
-    ...snap,
+    ...cleanBaseSnap,
     symbol: key,
     savedAt: Date.now(),
     chartMode: cleanChartMode,
@@ -403,21 +469,30 @@ export function saveScriptWorkspace(symbol: string, snap: ScriptWorkspaceSnapsho
     measurementScaleMode: sanitizeMeasurementScaleMode(snap.measurementScaleMode),
     transparentOverlay: sanitizeTransparentOverlayConfig(snap.transparentOverlay),
     importantDateToggles: sanitizeImportantDateToggles(snap.importantDateToggles),
+    circleDegreeAnchorDate: sanitizeIsoAnchorDate(snap.circleDegreeAnchorDate),
+    monthlyZoneToggles: cleanMonthlyZones,
+    showMonthlyImportantDays: Object.values(cleanMonthlyZones).some(Boolean),
+    monthlyImportantLookbackMonths: sanitizeMonthlyLookbackMonths(snap.monthlyImportantLookbackMonths),
+    monthlyImportantMode: sanitizeMonthlyImportantMode(snap.monthlyImportantMode),
     lowestSeed: snap.lowestSeed,
     highestSeed: snap.highestSeed,
     customSeeds: snap.customSeeds || [],
   };
-  if (hasMeaningfulScriptWork(sanitizedSnap)) {
+  const meaningful = hasMeaningfulScriptWork(sanitizedSnap);
+  if (meaningful) {
     all[key] = sanitizedSnap;
-  } else {
-    // Untouched script: never store an empty snapshot so it stays a pristine pure bar graph
+    wsClearedSymbols.delete(key);
+    if (!wsHydratedFromDesktop) {
+      wsDirtySymbols.add(key);
+    }
+    writeAllWorkspaces(all);
+    flushWorkspacesToDesktopDisk();
+  } else if (wsHydratedFromDesktop) {
+    // Untouched script after hydration: never store an empty snapshot so it stays a pristine pure bar graph
     delete all[key];
+    writeAllWorkspaces(all);
+    flushWorkspacesToDesktopDisk();
   }
-  if (!wsHydratedFromDesktop) {
-    wsDirtySymbols.add(key);
-  }
-  writeAllWorkspaces(all);
-  flushWorkspacesToDesktopDisk();
 }
 
 export function loadScriptWorkspace(symbol: string): ScriptWorkspaceSnapshot | null {
@@ -540,12 +615,11 @@ export function clearScriptWorkspace(symbol: string): void {
   LineDiskBridge.saveMeasurementScaleForSymbol(key, "PRICE_TIME");
   saveChartModeForSymbol(key, "CANDLESTICK");
   const all = readAllWorkspaces();
-  if (key in all) {
-    delete all[key];
-    if (!wsHydratedFromDesktop) {
-      wsDirtySymbols.add(key);
-    }
-    writeAllWorkspaces(all);
-    flushWorkspacesToDesktopDisk();
+  delete all[key];
+  if (!wsHydratedFromDesktop) {
+    wsClearedSymbols.add(key);
+    wsDirtySymbols.delete(key);
   }
+  writeAllWorkspaces(all);
+  flushWorkspacesToDesktopDisk();
 }

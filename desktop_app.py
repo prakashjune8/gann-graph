@@ -444,12 +444,17 @@ class VaultJsApi:
         if not isinstance(raw_map, dict):
             return clean_map
         valid_modes = {"CANDLESTICK", "OHLC_BAR", "SWING_STEP", "HYBRID_CANDLE_SWING"}
+        valid_monthly_modes = {"CORE_10", "FIXED_MONTHLY", "FULL_12_MONTH"}
+        iso_date_re = re.compile(r"^\d{4}-\d{2}-\d{2}$")
         for sym, snap in raw_map.items():
             if not self._is_allowed_indian_symbol(sym) or not isinstance(snap, dict):
                 continue
             sym_key = sym.strip().upper()
             entry = dict(snap)
             entry["symbol"] = sym_key
+            # Strip removed legacy fields (P1-12)
+            entry.pop("shortTermRanges", None)
+            entry.pop("customPinnedDates", None)
             raw_cm = entry.get("chartMode")
             if isinstance(raw_cm, str) and raw_cm.strip().upper() in valid_modes:
                 entry["chartMode"] = raw_cm.strip().upper()
@@ -463,13 +468,44 @@ class VaultJsApi:
             raw_toggles = entry.get("importantDateToggles")
             raw_toggles_dict = raw_toggles if isinstance(raw_toggles, dict) else {}
             entry["importantDateToggles"] = {
-                "SHORT_TERM": raw_toggles_dict.get("SHORT_TERM") is True,
                 "SEASONAL": raw_toggles_dict.get("SEASONAL") is True,
-                "INTERMEDIATE_SEASONAL": raw_toggles_dict.get("INTERMEDIATE_SEASONAL") is True,
                 "ANNIVERSARY": raw_toggles_dict.get("ANNIVERSARY") is True,
                 "LONG_DURATION": raw_toggles_dict.get("LONG_DURATION") is True,
-                "CUSTOM_PINNED": raw_toggles_dict.get("CUSTOM_PINNED") is True,
             }
+            raw_anchor = entry.get("circleDegreeAnchorDate")
+            if isinstance(raw_anchor, str) and iso_date_re.match(raw_anchor.strip()):
+                entry["circleDegreeAnchorDate"] = raw_anchor.strip()
+            else:
+                entry["circleDegreeAnchorDate"] = None
+            raw_lb = entry.get("monthlyImportantLookbackMonths")
+            try:
+                lb_val = float(raw_lb)
+                if math.isfinite(lb_val):
+                    entry["monthlyImportantLookbackMonths"] = max(0, min(120, int(round(lb_val))))
+                else:
+                    entry["monthlyImportantLookbackMonths"] = 3
+            except (TypeError, ValueError):
+                entry["monthlyImportantLookbackMonths"] = 3
+            raw_mmode = entry.get("monthlyImportantMode")
+            mmode = raw_mmode.strip().upper() if isinstance(raw_mmode, str) and raw_mmode.strip().upper() in valid_monthly_modes else "FIXED_MONTHLY"
+            entry["monthlyImportantMode"] = mmode
+            raw_mz = entry.get("monthlyZoneToggles")
+            if isinstance(raw_mz, dict):
+                mz = {
+                    "CORE_10": raw_mz.get("CORE_10") is True,
+                    "FIXED_MONTHLY": raw_mz.get("FIXED_MONTHLY") is True,
+                    "FULL_12_MONTH": raw_mz.get("FULL_12_MONTH") is True,
+                }
+            elif entry.get("showMonthlyImportantDays") is True:
+                mz = {
+                    "CORE_10": mmode == "CORE_10",
+                    "FIXED_MONTHLY": mmode == "FIXED_MONTHLY",
+                    "FULL_12_MONTH": mmode == "FULL_12_MONTH",
+                }
+            else:
+                mz = {"CORE_10": False, "FIXED_MONTHLY": False, "FULL_12_MONTH": False}
+            entry["monthlyZoneToggles"] = mz
+            entry["showMonthlyImportantDays"] = any(mz.values())
             clean_map[sym_key] = entry
         return clean_map
 

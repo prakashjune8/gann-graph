@@ -337,7 +337,15 @@ const TimeCycleMasterTableSection: React.FC<{
         const nextDateStr = summary?.nextDate || "—";
         const catKey = `cycles.cat.${cat}`;
         const applyUserCircleDate = () => {
-          const clean = sanitizeIsoAnchorDate(circleAnchorDraft);
+          const trimmed = circleAnchorDraft.trim();
+          if (!trimmed) {
+            setCircleAnchorError(null);
+            if (circleDegreeAnchorDate) {
+              setCircleDegreeAnchorDate(null);
+            }
+            return;
+          }
+          const clean = sanitizeIsoAnchorDate(trimmed);
           if (!clean) {
             setCircleAnchorError("Use valid YYYY-MM-DD");
             return;
@@ -496,6 +504,355 @@ const TimeCycleMasterTableSection: React.FC<{
   );
 };
 
+interface MonthlyTimePeriodZoneSectionProps {
+  activeSymbol: string;
+  timePerUnit: string;
+  buttonStyle: React.CSSProperties;
+  getLabel: (key: string, fallback: string) => string;
+  onRenameContext: (
+    key: string,
+    defaultLabel: string,
+    description: string
+  ) => (e: React.MouseEvent) => void;
+}
+
+/**
+ * Isolated child component for Monthly Time Period Zone (1D) — keeps draft input & 12-Mo Ref
+ * local so keystrokes/toggles never re-render the top-level DraftingToolbar (P1-17, P2-10, P2-11).
+ */
+const MonthlyTimePeriodZoneSection: React.FC<MonthlyTimePeriodZoneSectionProps> = ({
+  activeSymbol,
+  timePerUnit,
+  buttonStyle,
+  getLabel,
+  onRenameContext,
+}) => {
+  const monthlyImportantLookbackMonths = useGridState((s) => s.monthlyImportantLookbackMonths);
+  const monthlyZoneToggles = useGridState((s) => s.monthlyZoneToggles);
+  const setMonthlyImportantLookbackMonths = useGridState((s) => s.setMonthlyImportantLookbackMonths);
+  const toggleMonthlyZoneMode = useGridState((s) => s.toggleMonthlyZoneMode);
+  const [monthlyLookbackDraft, setMonthlyLookbackDraft] = useState<string>(
+    String(monthlyImportantLookbackMonths)
+  );
+  const [show12MoRefTable, setShow12MoRefTable] = useState(false);
+
+  useEffect(() => {
+    setMonthlyLookbackDraft(String(monthlyImportantLookbackMonths));
+  }, [monthlyImportantLookbackMonths, activeSymbol]);
+
+  const activeMonthlyZoneCount = Object.values(monthlyZoneToggles).filter(Boolean).length;
+
+  const commitMonthlyLookback = () => {
+    const trimmed = monthlyLookbackDraft.trim();
+    if (!trimmed) {
+      setMonthlyLookbackDraft(String(monthlyImportantLookbackMonths));
+      return;
+    }
+    const parsed = Number(trimmed);
+    if (!Number.isFinite(parsed)) {
+      setMonthlyLookbackDraft(String(monthlyImportantLookbackMonths));
+      return;
+    }
+    const clamped = Math.max(0, Math.min(120, Math.round(parsed)));
+    setMonthlyLookbackDraft(String(clamped));
+    if (clamped !== monthlyImportantLookbackMonths) {
+      setMonthlyImportantLookbackMonths(clamped);
+    }
+  };
+
+  return (
+    <div
+      style={{
+        marginTop: "3px",
+        paddingTop: "5px",
+        borderTop: "1px solid rgba(217, 119, 6, 0.25)",
+        display: "flex",
+        flexDirection: "column",
+        gap: "4px",
+      }}
+    >
+      <div
+        onContextMenu={onRenameContext("cycles.sec.MONTHLY_IMPORTANT", "MONTHLY TIME PERIOD ZONE (1D)", "Monthly Time Period Zone Header")}
+        title="Right-click to rename"
+        style={{
+          display: "flex",
+          justifyContent: "space-between",
+          alignItems: "center",
+          fontSize: "8.5px",
+          fontWeight: "bold",
+          color: "#B45309",
+        }}
+      >
+        <span>{getLabel("cycles.sec.MONTHLY_IMPORTANT", "MONTHLY TIME PERIOD ZONE (1D)")}</span>
+        <span style={{ fontWeight: "normal", opacity: 0.85 }}>
+          {timePerUnit === "1D" ? "Shaded · +1 Yr" : "1D Chart Only"}
+        </span>
+      </div>
+
+      {/* Three Dedicated Independent Push Buttons (1D Chart Only) */}
+      <div style={{ display: "flex", flexDirection: "column", gap: "4px" }}>
+        {(
+          [
+            {
+              id: "CORE_10" as MonthlyImportantMode,
+              key: "cycles.monthly.CORE_10",
+              label: "Core 10 Seasonal",
+              sub: "Jan 5–6 … Dec 21",
+              color: "#047857",
+              bgOn: "#ECFDF5",
+              tip: "Gann's 10 Core Seasonal Turning Windows (Jan 5–6, Feb 5, Mar 21, May 6, Jun 21, Jul 7, Aug 8, Sep 23, Nov 8, Dec 21) — shaded on 1D chart",
+            },
+            {
+              id: "FIXED_MONTHLY" as MonthlyImportantMode,
+              key: "cycles.monthly.FIXED_MONTHLY",
+              label: "Monthly 1–15–EOM",
+              sub: "1–3 · 14–16 · 28–EOM",
+              color: "#D97706",
+              bgOn: "#FEF3C7",
+              tip: "Classic Monthly Important Days (1st–3rd, 14th–16th, 28th–End of Month) — shaded on 1D chart",
+            },
+            {
+              id: "FULL_12_MONTH" as MonthlyImportantMode,
+              key: "cycles.monthly.FULL_12_MONTH",
+              label: "Complete 12-Mo Table",
+              sub: "24 Windows Jan–Dec",
+              color: "#4F46E5",
+              bgOn: "#EEF2FF",
+              tip: "Complete 12-Month Gann Seasonal Periods of Change (all 24 monthly turning windows Jan–Dec) — shaded on 1D chart",
+            },
+          ]
+        ).map((btn) => {
+          const isOn = Boolean(monthlyZoneToggles[btn.id]);
+          return (
+            <button
+              key={btn.id}
+              type="button"
+              aria-pressed={isOn}
+              onClick={() => toggleMonthlyZoneMode(btn.id)}
+              onContextMenu={onRenameContext(btn.key, btn.label, `Monthly Zone Button: ${btn.label}`)}
+              title={`${btn.tip} (Right-click to rename)`}
+              style={{
+                ...buttonStyle,
+                display: "flex",
+                alignItems: "center",
+                justifyContent: "space-between",
+                gap: "6px",
+                width: "100%",
+                padding: "4px 7px",
+                fontSize: "9px",
+                backgroundColor: isOn ? btn.bgOn : "#FFFFFF",
+                borderColor: isOn ? btn.color : "rgba(74, 120, 102, 0.30)",
+                color: isOn ? btn.color : "#374151",
+                fontWeight: isOn ? "bold" : "normal",
+                boxShadow: isOn ? `inset 0 0 0 1px ${btn.color}33` : "none",
+              }}
+            >
+              <span style={{ display: "flex", alignItems: "center", gap: "5px", minWidth: 0, overflow: "hidden" }}>
+                <span
+                  style={{
+                    width: "7px",
+                    height: "7px",
+                    borderRadius: "50%",
+                    backgroundColor: btn.color,
+                    flexShrink: 0,
+                  }}
+                />
+                <span style={{ overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
+                  {getLabel(btn.key, btn.label)}
+                </span>
+              </span>
+              <span style={{ display: "flex", alignItems: "center", gap: "5px", flexShrink: 0, whiteSpace: "nowrap" }}>
+                <span style={{ fontSize: "7.5px", opacity: 0.78 }}>{btn.sub}</span>
+                <span>{isOn ? "✓ ON" : "OFF"}</span>
+              </span>
+            </button>
+          );
+        })}
+      </div>
+
+      {timePerUnit !== "1D" && activeMonthlyZoneCount > 0 && (
+        <div style={{ fontSize: "8px", color: "#B45309", opacity: 0.9 }}>
+          Active on 1D chart only (current: {timePerUnit})
+        </div>
+      )}
+
+      <div
+        style={{
+          display: "flex",
+          alignItems: "center",
+          justifyContent: "space-between",
+          gap: "4px",
+          fontSize: "8px",
+          color: "#78350F",
+        }}
+      >
+        <span style={{ fontWeight: "bold" }}>Look-Back (Mo):</span>
+        <div style={{ display: "flex", alignItems: "center", gap: "3px" }}>
+          {[
+            { label: "0M", val: 0 },
+            { label: "3M", val: 3 },
+            { label: "6M", val: 6 },
+            { label: "1Y", val: 12 },
+            { label: "2Y", val: 24 },
+          ].map((preset) => {
+            const active = monthlyImportantLookbackMonths === preset.val;
+            return (
+              <button
+                key={preset.label}
+                type="button"
+                onClick={() => setMonthlyImportantLookbackMonths(preset.val)}
+                title={
+                  preset.val === 0
+                    ? "0 months look-back (Upcoming +1 Year only)"
+                    : `Look back ${preset.val} months + 1 Year upcoming`
+                }
+                style={{
+                  ...buttonStyle,
+                  padding: "1px 4px",
+                  fontSize: "8px",
+                  backgroundColor: active ? "#D97706" : "#FFFFFF",
+                  borderColor: active ? "#B45309" : "rgba(217, 119, 6, 0.35)",
+                  color: active ? "#FFFFFF" : "#78350F",
+                  fontWeight: active ? "bold" : "normal",
+                }}
+              >
+                {preset.label}
+              </button>
+            );
+          })}
+        </div>
+      </div>
+
+      <div style={{ display: "flex", alignItems: "center", gap: "4px" }}>
+        <input
+          type="number"
+          min={0}
+          max={120}
+          step={1}
+          value={monthlyLookbackDraft}
+          onChange={(e) => setMonthlyLookbackDraft(e.target.value)}
+          onBlur={commitMonthlyLookback}
+          onKeyDown={(e) => {
+            if (e.key === "Enter") {
+              e.preventDefault();
+              commitMonthlyLookback();
+            }
+          }}
+          title="Custom look-back period in months (0 = Upcoming only, up to 120 months)"
+          style={{
+            width: "50px",
+            padding: "2px 4px",
+            fontSize: "8.5px",
+            fontFamily: "'Courier New', Courier, monospace",
+            border: "1px solid rgba(217, 119, 6, 0.45)",
+            borderRadius: "3px",
+            backgroundColor: "#FFFFFF",
+            color: "#2C3E35",
+          }}
+        />
+        <button
+          type="button"
+          onClick={commitMonthlyLookback}
+          style={{
+            ...buttonStyle,
+            padding: "2px 5px",
+            fontSize: "8px",
+            fontWeight: "bold",
+            backgroundColor: "#FEF3C7",
+            borderColor: "#D97706",
+            color: "#92400E",
+          }}
+        >
+          Set Mo
+        </button>
+        <button
+          type="button"
+          onClick={() => setShow12MoRefTable((v) => !v)}
+          title="Expand or hide the Complete 12-Month Gann Change Table reference"
+          style={{
+            ...buttonStyle,
+            padding: "2px 5px",
+            fontSize: "8px",
+            backgroundColor: show12MoRefTable ? "#ECFDF5" : "#FFFFFF",
+            borderColor: show12MoRefTable ? "#047857" : "rgba(217, 119, 6, 0.35)",
+            color: show12MoRefTable ? "#065F46" : "#78350F",
+            fontWeight: show12MoRefTable ? "bold" : "normal",
+          }}
+        >
+          {show12MoRefTable ? "Hide Table" : "12-Mo Ref"}
+        </button>
+        <span
+          style={{
+            marginLeft: "auto",
+            fontSize: "8px",
+            color: "#92400E",
+            fontWeight: "bold",
+            whiteSpace: "nowrap",
+          }}
+        >
+          +1 Yr
+        </span>
+      </div>
+
+      {show12MoRefTable && (
+        <div
+          style={{
+            marginTop: "2px",
+            maxHeight: "132px",
+            overflowY: "auto",
+            backgroundColor: "#FAF9F5",
+            border: "1px solid rgba(217, 119, 6, 0.30)",
+            borderRadius: "4px",
+            padding: "4px 6px",
+            display: "flex",
+            flexDirection: "column",
+            gap: "2px",
+            fontSize: "8px",
+            fontFamily: "'Courier New', Courier, monospace",
+          }}
+        >
+          {GANN_12_MONTH_CHANGE_TABLE.map((row) => (
+            <div
+              key={row.month}
+              style={{
+                display: "flex",
+                justifyContent: "space-between",
+                alignItems: "center",
+                gap: "6px",
+                borderBottom: "1px dashed rgba(217, 119, 6, 0.16)",
+                paddingBottom: "1px",
+              }}
+            >
+              <span
+                style={{
+                  fontWeight: "bold",
+                  color: row.priority === "MAJOR" ? "#047857" : "#92400E",
+                  minWidth: "26px",
+                }}
+              >
+                {row.monthName}
+              </span>
+              <span style={{ color: "#2C3E35", flex: 1 }}>
+                {row.windows.map((w) => w.shortLabel).join("  |  ")}
+              </span>
+              <span
+                title={row.priority === "MAJOR" ? "Major Seasonal Cardinal Month" : "Secondary Seasonal Month"}
+                style={{
+                  fontSize: "7.5px",
+                  color: row.priority === "MAJOR" ? "#047857" : "#B45309",
+                  opacity: 0.85,
+                }}
+              >
+                {row.priority === "MAJOR" ? "★" : "•"}
+              </span>
+            </div>
+          ))}
+        </div>
+      )}
+    </div>
+  );
+};
+
 interface DraftingToolbarProps {
   onOpenVaultBackup?: () => void;
   onToggleZenMode?: () => void;
@@ -545,17 +902,7 @@ export const DraftingToolbar: React.FC<DraftingToolbarProps> = ({
   const xAxisTimeMode = useGridState((s) => s.xAxisTimeMode);
   const setXAxisTimeMode = useGridState((s) => s.setXAxisTimeMode);
   const importantDateToggles = useGridState((s) => s.importantDateToggles);
-  const monthlyImportantLookbackMonths = useGridState((s) => s.monthlyImportantLookbackMonths);
   const monthlyZoneToggles = useGridState((s) => s.monthlyZoneToggles);
-  const setMonthlyImportantLookbackMonths = useGridState((s) => s.setMonthlyImportantLookbackMonths);
-  const toggleMonthlyZoneMode = useGridState((s) => s.toggleMonthlyZoneMode);
-  const [monthlyLookbackDraft, setMonthlyLookbackDraft] = useState<string>(
-    String(monthlyImportantLookbackMonths)
-  );
-  const [show12MoRefTable, setShow12MoRefTable] = useState(false);
-  useEffect(() => {
-    setMonthlyLookbackDraft(String(monthlyImportantLookbackMonths));
-  }, [monthlyImportantLookbackMonths]);
   const timePerUnit = useGridState((s) => s.timePerUnit);
   const transparentOverlay = useGridState((s) => s.transparentOverlay);
   const updateTransparentOverlay = useGridState((s) => s.updateTransparentOverlay);
@@ -701,9 +1048,10 @@ export const DraftingToolbar: React.FC<DraftingToolbarProps> = ({
       (t) => t.id !== "toggle-gann-swings-v2" && (t.isActive ? t.isActive(GridBridge) : false)
     ).length;
 
+  const activeImportantDatesCount = Object.values(importantDateToggles).filter(Boolean).length;
   const activeMonthlyZoneCount = Object.values(monthlyZoneToggles).filter(Boolean).length;
-  const activeTimeCyclesCount =
-    Object.values(importantDateToggles).filter(Boolean).length + activeMonthlyZoneCount;
+  const visibleMonthlyZoneCount = timePerUnit === "1D" ? activeMonthlyZoneCount : 0;
+  const activeTimeCyclesCount = activeImportantDatesCount + visibleMonthlyZoneCount;
 
   const [coordinatorState, setCoordinatorState] = useState(DataDisplayCoordinator.getState());
 
@@ -3197,302 +3545,21 @@ export const DraftingToolbar: React.FC<DraftingToolbarProps> = ({
               <TimeCycleMasterTableSection
                 activeSymbol={coordinatorState.activeSymbol}
                 xAxisTimeMode={xAxisTimeMode}
-                activeTimeCyclesCount={activeTimeCyclesCount}
+                activeTimeCyclesCount={activeImportantDatesCount}
                 onSwitchToCalendar={() => setXAxisTimeMode("CALENDAR_DATES")}
                 buttonStyle={buttonStyle}
                 getLabel={getLabel}
                 onRenameContext={onRenameContext}
               />
 
-              {/* Unified Monthly Time Period Zone (Core 10 | 1–15–EOM | Complete 12-Mo Table — Strictly 1D Chart Only) */}
-              <div
-                style={{
-                  marginTop: "3px",
-                  paddingTop: "5px",
-                  borderTop: "1px solid rgba(217, 119, 6, 0.25)",
-                  display: "flex",
-                  flexDirection: "column",
-                  gap: "4px",
-                }}
-              >
-                <div
-                  onContextMenu={onRenameContext("cycles.sec.MONTHLY_IMPORTANT", "MONTHLY TIME PERIOD ZONE (1D)", "Monthly Time Period Zone Header")}
-                  title="Right-click to rename"
-                  style={{
-                    display: "flex",
-                    justifyContent: "space-between",
-                    alignItems: "center",
-                    fontSize: "8.5px",
-                    fontWeight: "bold",
-                    color: "#B45309",
-                  }}
-                >
-                  <span>{getLabel("cycles.sec.MONTHLY_IMPORTANT", "MONTHLY TIME PERIOD ZONE (1D)")}</span>
-                  <span style={{ fontWeight: "normal", opacity: 0.85 }}>
-                    {timePerUnit === "1D" ? "Shaded · +1 Yr" : "1D Chart Only"}
-                  </span>
-                </div>
-
-                {/* Three Dedicated Independent Push Buttons (1D Chart Only) */}
-                <div style={{ display: "flex", flexDirection: "column", gap: "4px" }}>
-                  {(
-                    [
-                      {
-                        id: "CORE_10" as MonthlyImportantMode,
-                        key: "cycles.monthly.CORE_10",
-                        label: "Core 10 Seasonal",
-                        sub: "Jan 5–6 … Dec 21",
-                        color: "#047857",
-                        bgOn: "#ECFDF5",
-                        tip: "Gann's 10 Core Seasonal Turning Windows (Jan 5–6, Feb 5, Mar 21, May 6, Jun 21, Jul 7, Aug 8, Sep 23, Nov 8, Dec 21) — shaded on 1D chart",
-                      },
-                      {
-                        id: "FIXED_MONTHLY" as MonthlyImportantMode,
-                        key: "cycles.monthly.FIXED_MONTHLY",
-                        label: "Monthly 1–15–EOM",
-                        sub: "1–3 · 14–16 · 28–EOM",
-                        color: "#D97706",
-                        bgOn: "#FEF3C7",
-                        tip: "Classic Monthly Important Days (1st–3rd, 14th–16th, 28th–End of Month) — shaded on 1D chart",
-                      },
-                      {
-                        id: "FULL_12_MONTH" as MonthlyImportantMode,
-                        key: "cycles.monthly.FULL_12_MONTH",
-                        label: "Complete 12-Mo Table",
-                        sub: "24 Windows Jan–Dec",
-                        color: "#4F46E5",
-                        bgOn: "#EEF2FF",
-                        tip: "Complete 12-Month Gann Seasonal Periods of Change (all 24 monthly turning windows Jan–Dec) — shaded on 1D chart",
-                      },
-                    ]
-                  ).map((btn) => {
-                    const isOn = Boolean(monthlyZoneToggles[btn.id]);
-                    return (
-                      <button
-                        key={btn.id}
-                        type="button"
-                        aria-pressed={isOn}
-                        onClick={() => toggleMonthlyZoneMode(btn.id)}
-                        onContextMenu={onRenameContext(btn.key, btn.label, `Monthly Zone Button: ${btn.label}`)}
-                        title={`${btn.tip} (Right-click to rename)`}
-                        style={{
-                          ...buttonStyle,
-                          display: "flex",
-                          alignItems: "center",
-                          justifyContent: "space-between",
-                          gap: "6px",
-                          width: "100%",
-                          padding: "4px 7px",
-                          fontSize: "9px",
-                          backgroundColor: isOn ? btn.bgOn : "#FFFFFF",
-                          borderColor: isOn ? btn.color : "rgba(74, 120, 102, 0.30)",
-                          color: isOn ? btn.color : "#374151",
-                          fontWeight: isOn ? "bold" : "normal",
-                          boxShadow: isOn ? `inset 0 0 0 1px ${btn.color}33` : "none",
-                        }}
-                      >
-                        <span style={{ display: "flex", alignItems: "center", gap: "5px", minWidth: 0, overflow: "hidden" }}>
-                          <span
-                            style={{
-                              width: "7px",
-                              height: "7px",
-                              borderRadius: "50%",
-                              backgroundColor: btn.color,
-                              flexShrink: 0,
-                            }}
-                          />
-                          <span style={{ overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
-                            {getLabel(btn.key, btn.label)}
-                          </span>
-                        </span>
-                        <span style={{ display: "flex", alignItems: "center", gap: "5px", flexShrink: 0, whiteSpace: "nowrap" }}>
-                          <span style={{ fontSize: "7.5px", opacity: 0.78 }}>{btn.sub}</span>
-                          <span>{isOn ? "✓ ON" : "OFF"}</span>
-                        </span>
-                      </button>
-                    );
-                  })}
-                </div>
-
-                {timePerUnit !== "1D" && activeMonthlyZoneCount > 0 && (
-                  <div style={{ fontSize: "8px", color: "#B45309", opacity: 0.9 }}>
-                    Active on 1D chart only (current: {timePerUnit})
-                  </div>
-                )}
-
-                <div
-                  style={{
-                    display: "flex",
-                    alignItems: "center",
-                    justifyContent: "space-between",
-                    gap: "4px",
-                    fontSize: "8px",
-                    color: "#78350F",
-                  }}
-                >
-                  <span style={{ fontWeight: "bold" }}>Look-Back (Mo):</span>
-                  <div style={{ display: "flex", alignItems: "center", gap: "3px" }}>
-                    {[
-                      { label: "0M", val: 0 },
-                      { label: "3M", val: 3 },
-                      { label: "6M", val: 6 },
-                      { label: "1Y", val: 12 },
-                      { label: "2Y", val: 24 },
-                    ].map((preset) => {
-                      const active = monthlyImportantLookbackMonths === preset.val;
-                      return (
-                        <button
-                          key={preset.label}
-                          type="button"
-                          onClick={() => setMonthlyImportantLookbackMonths(preset.val)}
-                          title={
-                            preset.val === 0
-                              ? "0 months look-back (Upcoming +1 Year only)"
-                              : `Look back ${preset.val} months + 1 Year upcoming`
-                          }
-                          style={{
-                            ...buttonStyle,
-                            padding: "1px 4px",
-                            fontSize: "8px",
-                            backgroundColor: active ? "#D97706" : "#FFFFFF",
-                            borderColor: active ? "#B45309" : "rgba(217, 119, 6, 0.35)",
-                            color: active ? "#FFFFFF" : "#78350F",
-                            fontWeight: active ? "bold" : "normal",
-                          }}
-                        >
-                          {preset.label}
-                        </button>
-                      );
-                    })}
-                  </div>
-                </div>
-
-                <div style={{ display: "flex", alignItems: "center", gap: "4px" }}>
-                  <input
-                    type="number"
-                    min={0}
-                    max={120}
-                    step={1}
-                    value={monthlyLookbackDraft}
-                    onChange={(e) => setMonthlyLookbackDraft(e.target.value)}
-                    onBlur={() => setMonthlyImportantLookbackMonths(Number(monthlyLookbackDraft))}
-                    onKeyDown={(e) => {
-                      if (e.key === "Enter") {
-                        e.preventDefault();
-                        setMonthlyImportantLookbackMonths(Number(monthlyLookbackDraft));
-                      }
-                    }}
-                    title="Custom look-back period in months (0 = Upcoming only, up to 120 months)"
-                    style={{
-                      width: "50px",
-                      padding: "2px 4px",
-                      fontSize: "8.5px",
-                      fontFamily: "'Courier New', Courier, monospace",
-                      border: "1px solid rgba(217, 119, 6, 0.45)",
-                      borderRadius: "3px",
-                      backgroundColor: "#FFFFFF",
-                      color: "#2C3E35",
-                    }}
-                  />
-                  <button
-                    type="button"
-                    onClick={() => setMonthlyImportantLookbackMonths(Number(monthlyLookbackDraft))}
-                    style={{
-                      ...buttonStyle,
-                      padding: "2px 5px",
-                      fontSize: "8px",
-                      fontWeight: "bold",
-                      backgroundColor: "#FEF3C7",
-                      borderColor: "#D97706",
-                      color: "#92400E",
-                    }}
-                  >
-                    Set Mo
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setShow12MoRefTable((v) => !v)}
-                    title="Expand or hide the Complete 12-Month Gann Change Table reference"
-                    style={{
-                      ...buttonStyle,
-                      padding: "2px 5px",
-                      fontSize: "8px",
-                      backgroundColor: show12MoRefTable ? "#ECFDF5" : "#FFFFFF",
-                      borderColor: show12MoRefTable ? "#047857" : "rgba(217, 119, 6, 0.35)",
-                      color: show12MoRefTable ? "#065F46" : "#78350F",
-                      fontWeight: show12MoRefTable ? "bold" : "normal",
-                    }}
-                  >
-                    {show12MoRefTable ? "Hide Table" : "12-Mo Ref"}
-                  </button>
-                  <span
-                    style={{
-                      marginLeft: "auto",
-                      fontSize: "8px",
-                      color: "#92400E",
-                      fontWeight: "bold",
-                      whiteSpace: "nowrap",
-                    }}
-                  >
-                    +1 Yr
-                  </span>
-                </div>
-
-                {show12MoRefTable && (
-                  <div
-                    style={{
-                      marginTop: "2px",
-                      maxHeight: "132px",
-                      overflowY: "auto",
-                      backgroundColor: "#FAF9F5",
-                      border: "1px solid rgba(217, 119, 6, 0.30)",
-                      borderRadius: "4px",
-                      padding: "4px 6px",
-                      display: "flex",
-                      flexDirection: "column",
-                      gap: "2px",
-                      fontSize: "8px",
-                      fontFamily: "'Courier New', Courier, monospace",
-                    }}
-                  >
-                    {GANN_12_MONTH_CHANGE_TABLE.map((row) => (
-                      <div
-                        key={row.month}
-                        style={{
-                          display: "flex",
-                          justifyContent: "space-between",
-                          alignItems: "center",
-                          gap: "6px",
-                          borderBottom: "1px dashed rgba(217, 119, 6, 0.16)",
-                          paddingBottom: "1px",
-                        }}
-                      >
-                        <span
-                          style={{
-                            fontWeight: "bold",
-                            color: row.priority === "MAJOR" ? "#047857" : "#92400E",
-                            minWidth: "26px",
-                          }}
-                        >
-                          {row.monthName}
-                        </span>
-                        <span style={{ color: "#2C3E35", flex: 1 }}>
-                          {row.windows.map((w) => w.shortLabel).join("  |  ")}
-                        </span>
-                        <span
-                          style={{
-                            fontSize: "7.5px",
-                            color: row.priority === "MAJOR" ? "#047857" : "#B45309",
-                            opacity: 0.85,
-                          }}
-                        >
-                          {row.priority === "MAJOR" ? "★" : "•"}
-                        </span>
-                      </div>
-                    ))}
-                  </div>
-                )}
-              </div>
+              {/* Unified Monthly Time Period Zone (isolated child component — P1-17, P2-10, P2-11) */}
+              <MonthlyTimePeriodZoneSection
+                activeSymbol={coordinatorState.activeSymbol}
+                timePerUnit={timePerUnit}
+                buttonStyle={buttonStyle}
+                getLabel={getLabel}
+                onRenameContext={onRenameContext}
+              />
             </div>
           )}
         </div>

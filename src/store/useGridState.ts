@@ -1,5 +1,6 @@
 import { create } from "zustand";
 import { Point2D, GridCoord, SwingPoint, CandleData, ChartDisplayMode, ManualSeedPoint, CustomSeedPoint, ActiveCustomSeedPick } from "../types/gann";
+import { isBullionOrExcluded } from "../utils/indianInstrumentFilter";
 import { verifyKeEAspectRatio, SentinelAuditResult } from "../utils/ratioSentinel";
 import {
   ScriptWorkspaceSnapshot,
@@ -42,26 +43,32 @@ import {
   sanitizeTransparentOverlayConfig,
 } from "../modules/transparent-overlay";
 
-let userTouchedTransparentOverlay = false;
-let userTouchedXAxisTimeMode = false;
+const userTouchedTransparentOverlaySymbols = new Set<string>();
+const userTouchedXAxisTimeSymbols = new Set<string>();
 const userTouchedImportantDateSymbols = new Set<string>();
 const userTouchedCircleAnchorSymbols = new Set<string>();
 const userTouchedMonthlyImportantSymbols = new Set<string>();
 const userTouchedSeedSymbols = new Set<string>();
 let overlaySaveDebounceTimer: ReturnType<typeof setTimeout> | null = null;
+function cancelPendingOverlayWorkspaceSave(): void {
+  if (overlaySaveDebounceTimer) {
+    clearTimeout(overlaySaveDebounceTimer);
+    overlaySaveDebounceTimer = null;
+  }
+}
 function scheduleTransparentOverlayWorkspaceSave(
   saveFn: (sym: string, tf: string) => void,
   symbol: string,
   timeframe: string,
   debounced: boolean
 ): void {
-  if (overlaySaveDebounceTimer) {
-    clearTimeout(overlaySaveDebounceTimer);
-    overlaySaveDebounceTimer = null;
-  }
+  cancelPendingOverlayWorkspaceSave();
   if (debounced) {
+    const targetSym = (symbol || "NIFTY 50").trim().toUpperCase();
     overlaySaveDebounceTimer = setTimeout(() => {
       overlaySaveDebounceTimer = null;
+      const curSym = (useGridState.getState().activeSymbol || "NIFTY 50").trim().toUpperCase();
+      if (curSym !== targetSym) return;
       saveFn(symbol, timeframe);
     }, 180);
   } else {
@@ -643,7 +650,8 @@ export const useGridState = create<GridState>((set, get) => ({
     })),
 
   toggleTransparentOverlay: () => {
-    userTouchedTransparentOverlay = true;
+    const activeSym = (get().activeSymbol || "NIFTY 50").trim().toUpperCase();
+    userTouchedTransparentOverlaySymbols.add(activeSym);
     set((s) => ({
       transparentOverlay: {
         ...s.transparentOverlay,
@@ -654,7 +662,8 @@ export const useGridState = create<GridState>((set, get) => ({
     scheduleTransparentOverlayWorkspaceSave(st.saveCurrentScriptWorkspace, st.activeSymbol, st.timePerUnit, false);
   },
   updateTransparentOverlay: (partial) => {
-    userTouchedTransparentOverlay = true;
+    const activeSym = (get().activeSymbol || "NIFTY 50").trim().toUpperCase();
+    userTouchedTransparentOverlaySymbols.add(activeSym);
     const keys = Object.keys(partial);
     const isOpacitySliderOnly = keys.length === 1 && keys[0] === "opacity";
     set((s) => ({
@@ -672,7 +681,8 @@ export const useGridState = create<GridState>((set, get) => ({
     );
   },
   toggleCustomOverlayRay: (rayKey) => {
-    userTouchedTransparentOverlay = true;
+    const activeSym = (get().activeSymbol || "NIFTY 50").trim().toUpperCase();
+    userTouchedTransparentOverlaySymbols.add(activeSym);
     set((s) => {
       const curr = s.transparentOverlay.customRays || [];
       const next = curr.includes(rayKey)
@@ -714,7 +724,7 @@ export const useGridState = create<GridState>((set, get) => ({
       const preset = s.customOverlayPresets.find((p) => p.id === id);
       if (!preset) return s;
       applied = true;
-      userTouchedTransparentOverlay = true;
+      userTouchedTransparentOverlaySymbols.add((s.activeSymbol || "NIFTY 50").trim().toUpperCase());
       return {
         transparentOverlay: sanitizeTransparentOverlayConfig({
           ...s.transparentOverlay,
@@ -977,7 +987,8 @@ export const useGridState = create<GridState>((set, get) => ({
 
   setXAxisTimeMode: (mode) => {
     const clean = sanitizeXAxisTimeMode(mode);
-    userTouchedXAxisTimeMode = true;
+    const activeSym = (get().activeSymbol || "NIFTY 50").trim().toUpperCase();
+    userTouchedXAxisTimeSymbols.add(activeSym);
     if (get().xAxisTimeMode === clean) return;
     set({ xAxisTimeMode: clean });
     const s = get();
@@ -1015,16 +1026,14 @@ export const useGridState = create<GridState>((set, get) => ({
     s.saveCurrentScriptWorkspace(s.activeSymbol, s.timePerUnit);
   },
   toggleMonthlyImportantDays: () => {
-    const activeSym = (get().activeSymbol || "NIFTY 50").trim().toUpperCase();
-    userTouchedMonthlyImportantSymbols.add(activeSym);
-    set((s) => ({ showMonthlyImportantDays: !s.showMonthlyImportantDays }));
-    const s = get();
-    s.saveCurrentScriptWorkspace(s.activeSymbol, s.timePerUnit);
+    const st = get();
+    st.toggleMonthlyZoneMode(st.monthlyImportantMode);
   },
   setMonthlyImportantLookbackMonths: (months) => {
+    const clean = sanitizeMonthlyLookbackMonths(months);
+    if (get().monthlyImportantLookbackMonths === clean) return;
     const activeSym = (get().activeSymbol || "NIFTY 50").trim().toUpperCase();
     userTouchedMonthlyImportantSymbols.add(activeSym);
-    const clean = sanitizeMonthlyLookbackMonths(months);
     set({ monthlyImportantLookbackMonths: clean });
     const s = get();
     s.saveCurrentScriptWorkspace(s.activeSymbol, s.timePerUnit);
@@ -1365,8 +1374,12 @@ export const useGridState = create<GridState>((set, get) => ({
 
   // 3-Tier Manual Seeds State (starts empty for pure bar-graph startup)
   activeSymbol: "NIFTY 50",
-  setActiveSymbol: (symbol) =>
-    set({ activeSymbol: (symbol || "NIFTY 50").trim().toUpperCase() }),
+  setActiveSymbol: (symbol) => {
+    const norm = (symbol || "NIFTY 50").trim().toUpperCase();
+    if (isBullionOrExcluded(norm)) return;
+    cancelPendingOverlayWorkspaceSave();
+    set({ activeSymbol: norm });
+  },
   tieredSeeds: [],
   activeTieredSeedPick: null,
   seedPlacementBanner: null,
@@ -1695,7 +1708,8 @@ export const useGridState = create<GridState>((set, get) => ({
     const s = get();
     s.saveCurrentScriptWorkspace(s.activeSymbol, s.timePerUnit);
   },
-  resetWorkspaceToPureBarGraph: () =>
+  resetWorkspaceToPureBarGraph: () => {
+    cancelPendingOverlayWorkspaceSave();
     set({
       lowestSeed: null,
       highestSeed: null,
@@ -1738,11 +1752,14 @@ export const useGridState = create<GridState>((set, get) => ({
       activeCustomSeedPick: null,
       isAngleDrawMode: false,
       selectedAngleId: null,
+      hoveredAngleId: null,
       editingAngleId: null,
       undoStack: [],
       redoStack: [],
-    }),
+    });
+  },
   applyScriptWorkspaceSnapshot: (snap) => {
+    cancelPendingOverlayWorkspaceSave();
     const candles = get().candles;
     const resyncSeed = <T extends ManualSeedPoint>(seed: T | null): T | null => {
       if (!seed || !seed.date || candles.length === 0) return seed;
@@ -1753,6 +1770,11 @@ export const useGridState = create<GridState>((set, get) => ({
     };
     const cleanTiered = sanitizeTieredSeedsList(snap.tieredSeeds);
     const anchors = deriveLegacyAnchorsFromTieredSeeds(cleanTiered);
+    const cleanMonthlyZones = sanitizeMonthlyZoneToggles(
+      snap.monthlyZoneToggles,
+      snap.showMonthlyImportantDays,
+      snap.monthlyImportantMode
+    );
     set({
       tieredSeeds: cleanTiered,
       lowestSeed: resyncSeed(anchors.lowestSeed),
@@ -1794,16 +1816,10 @@ export const useGridState = create<GridState>((set, get) => ({
         : { ...DEFAULT_MASTER_360_CIRCLE_CONFIG, enabled: false },
       importantDateToggles: sanitizeImportantDateToggles(snap.importantDateToggles),
       circleDegreeAnchorDate: sanitizeIsoAnchorDate(snap.circleDegreeAnchorDate),
-      showMonthlyImportantDays: Object.values(
-        sanitizeMonthlyZoneToggles(snap.monthlyZoneToggles, snap.showMonthlyImportantDays, snap.monthlyImportantMode)
-      ).some(Boolean),
+      showMonthlyImportantDays: Object.values(cleanMonthlyZones).some(Boolean),
       monthlyImportantLookbackMonths: sanitizeMonthlyLookbackMonths(snap.monthlyImportantLookbackMonths),
       monthlyImportantMode: sanitizeMonthlyImportantMode(snap.monthlyImportantMode),
-      monthlyZoneToggles: sanitizeMonthlyZoneToggles(
-        snap.monthlyZoneToggles,
-        snap.showMonthlyImportantDays,
-        snap.monthlyImportantMode
-      ),
+      monthlyZoneToggles: cleanMonthlyZones,
       showSwingVisualizer: Boolean(snap.showSwingVisualizer),
       showTopAxis: snap.showTopAxis !== undefined ? Boolean(snap.showTopAxis) : true,
       showBottomAxis: snap.showBottomAxis !== undefined ? Boolean(snap.showBottomAxis) : true,
@@ -1828,6 +1844,7 @@ export const useGridState = create<GridState>((set, get) => ({
       activeCustomSeedPick: null,
       isAngleDrawMode: false,
       selectedAngleId: null,
+      hoveredAngleId: null,
       editingAngleId: null,
       undoStack: [],
       redoStack: [],
@@ -2363,11 +2380,32 @@ onWorkspacesHydrated(() => {
     if (snap.showLeftAxis === false && s.showLeftAxis) updates.showLeftAxis = false;
     if (snap.showRightAxis === false && s.showRightAxis) updates.showRightAxis = false;
     if (snap.isAxisTransparent === true && !s.isAxisTransparent) updates.isAxisTransparent = true;
-    if (snap.transparentOverlay?.enabled && !s.transparentOverlay.enabled && !userTouchedTransparentOverlay) {
+    if (snap.transparentOverlay?.enabled && !s.transparentOverlay.enabled && !userTouchedTransparentOverlaySymbols.has(sym)) {
       updates.transparentOverlay = sanitizeTransparentOverlayConfig(snap.transparentOverlay);
     }
+    if (snap.customAngles && snap.customAngles.length > 0 && s.customAngles.length === 0) {
+      updates.customAngles = snap.customAngles;
+    }
+    if (snap.master360Circle?.enabled && !s.master360Circle.enabled) {
+      updates.master360Circle = {
+        ...DEFAULT_MASTER_360_CIRCLE_CONFIG,
+        enabled: true,
+        opacity: clampMaster360Opacity(snap.master360Circle.opacity),
+        scaleFactor: clampMaster360ScaleFactor(snap.master360Circle.scaleFactor),
+        timeRepeat: clampMaster360Repeat(snap.master360Circle.timeRepeat),
+        priceRepeat: clampMaster360Repeat(snap.master360Circle.priceRepeat),
+      };
+    }
+    if ((snap.customScaleLocked || snap.scaleLockMode === "CUSTOM") && !s.customScaleLocked) {
+      if (Number.isFinite(snap.pricePerUnit) && snap.pricePerUnit > 0) {
+        updates.pricePerUnit = Math.min(10000, Math.max(0.01, Math.round(snap.pricePerUnit * 10000) / 10000));
+      }
+      updates.autoFitY = false;
+      updates.customScaleLocked = true;
+      updates.scaleLockMode = "CUSTOM";
+    }
     const diskXMode = sanitizeXAxisTimeMode(snap.xAxisTimeMode);
-    if (diskXMode !== "CALENDAR_DATES" && s.xAxisTimeMode === "CALENDAR_DATES" && !userTouchedXAxisTimeMode) {
+    if (diskXMode !== "CALENDAR_DATES" && s.xAxisTimeMode === "CALENDAR_DATES" && !userTouchedXAxisTimeSymbols.has(sym)) {
       updates.xAxisTimeMode = diskXMode;
     }
     if (!userTouchedImportantDateSymbols.has(sym)) {

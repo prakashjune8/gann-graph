@@ -14,7 +14,10 @@
  */
 
 import { useGridState } from "../../store/useGridState";
-import { loadScriptWorkspace } from "../../utils/scriptWorkspacePersistence";
+import {
+  loadScriptWorkspace,
+  hasWorkspacesHydratedFromDisk,
+} from "../../utils/scriptWorkspacePersistence";
 import {
   isPermittedIndianInstrument,
   filterPermittedSeries,
@@ -515,7 +518,7 @@ class DataDisplayCoordinatorEngine {
 
     const gridStore = useGridState.getState();
     const outgoingSymbol = this.state.activeSymbol;
-    if (outgoingSymbol) {
+    if (outgoingSymbol && hasWorkspacesHydratedFromDisk()) {
       gridStore.saveCurrentScriptWorkspace(outgoingSymbol, this.state.activeTimeframe);
     }
 
