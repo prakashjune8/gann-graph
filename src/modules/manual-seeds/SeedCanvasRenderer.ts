@@ -3,7 +3,7 @@ import { TieredSeed } from "./SeedTypes";
 import {
   formatSeedDateLabel,
   isSeedVisibleOnTimeframe,
-  resolveSeedDisplayCol,
+  resolveSeedDisplayColInRange,
 } from "./SeedEngine";
 
 export interface RenderTieredSeedsParams {
@@ -33,7 +33,7 @@ const MAX_COLLISION_STEPS = 12;
  * Per-candles-array cache for resolved display columns.
  * Automatically garbage-collected whenever the candle array reference changes.
  */
-const displayColCache = new WeakMap<readonly CandleData[], Map<string, number>>();
+const displayColCache = new WeakMap<readonly CandleData[], Map<string, number | null>>();
 
 /**
  * Bounded cache for measured pill text widths (font is constant PILL_FONT).
@@ -44,17 +44,16 @@ function getCachedDisplayCol(
   seed: TieredSeed,
   candles: readonly CandleData[],
   currentTimeframe: string
-): number {
+): number | null {
   let inner = displayColCache.get(candles);
   if (!inner) {
-    inner = new Map<string, number>();
+    inner = new Map<string, number | null>();
     displayColCache.set(candles, inner);
   }
   const key = `${seed.id}|${seed.date}|${seed.gridCol}|${currentTimeframe}`;
-  const cached = inner.get(key);
-  if (cached !== undefined) return cached;
+  if (inner.has(key)) return inner.get(key) ?? null;
 
-  const col = resolveSeedDisplayCol(seed, candles, currentTimeframe);
+  const col = resolveSeedDisplayColInRange(seed, candles, currentTimeframe);
   inner.set(key, col);
   return col;
 }
@@ -118,7 +117,11 @@ export function renderTieredSeedsOnCanvas(params: RenderTieredSeedsParams): void
   if (q1ClipW <= 0 || q1ClipH <= 0) return;
 
   const renderPills = scaledBase >= LOD_HIDE_PILLS_THRESHOLD_PX;
-  const placedPills: PillRect[] = [];
+  // Pre-seed AABB exclusion zones for top-right BaseUnitCornerReadout HUD & top toolbar band (P1-1)
+  const placedPills: PillRect[] = [
+    { x1: mainRight - 332, y1: topRulerClip, x2: mainRight, y2: topRulerClip + 136 },
+    { x1: q1ClipLeft, y1: topRulerClip, x2: mainRight, y2: topRulerClip + 42 },
+  ];
 
   ctx.save();
   ctx.beginPath();
@@ -137,8 +140,9 @@ export function renderTieredSeedsOnCanvas(params: RenderTieredSeedsParams): void
     if (!isSeedVisibleOnTimeframe(seed, currentTimeframe)) continue;
 
     const displayCol = getCachedDisplayCol(seed, candles, currentTimeframe);
+    if (displayCol === null) continue;
     const sx = Math.round(panX + displayCol * scaledBase) + 0.5;
-    const rawSy = worldToScreen(displayCol * baseUnit, priceToWorldY(seed.price)).y;
+    const rawSy = worldToScreen(displayCol * baseUnit, priceToWorldY(Math.max(0, seed.price))).y;
     if (!Number.isFinite(sx) || !Number.isFinite(rawSy)) continue;
     const sy = Math.round(rawSy) + 0.5;
 

@@ -42,7 +42,29 @@ export function normalizeTimeframeKey(tf: string): string {
   if (up === "1W" || up === "1 WEEK" || up === "WEEKLY" || up === "W") return "1W";
   if (up === "1D" || up === "1 DAY" || up === "DAILY" || up === "D") return "1D";
   if (up === "1H" || up === "60M" || up === "HOURLY") return "1H";
+  const minMatch = raw.match(/^(\d+)\s*(?:m|min|mins|M)$/i);
+  if (minMatch && !(raw.endsWith("M") && parseInt(minMatch[1], 10) === 1)) {
+    const mins = parseInt(minMatch[1], 10);
+    if (Number.isFinite(mins) && mins >= 1 && mins < 1440) {
+      if (mins % 60 === 0) return `${mins / 60}H`;
+      return `${mins}m`;
+    }
+  }
+  const hrMatch = raw.match(/^(\d+)\s*(?:h|hr|hrs)$/i);
+  if (hrMatch) {
+    const hrs = parseInt(hrMatch[1], 10);
+    if (Number.isFinite(hrs) && hrs >= 1 && hrs < 24) {
+      return `${hrs}H`;
+    }
+  }
   return raw;
+}
+
+const SEED_NAME_CTRL_RE = /[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F-\u009F\u200B-\u200F\u202A-\u202E\uFEFF]+/g;
+
+export function sanitizeSeedName(raw: unknown): string {
+  if (typeof raw !== "string") return "";
+  return raw.replace(SEED_NAME_CTRL_RE, "").replace(/\s+/g, " ").trim().slice(0, 48);
 }
 
 export function isHTFTimeframe(tf: string): boolean {
@@ -84,22 +106,22 @@ export function formatSeedDateLabel(raw: string): string {
 }
 
 /**
- * Parses YYYY-MM-DD or YYYY-MM-DD HH:MM(:SS) into local wall-clock epoch ms
- * with zero UTC vs IST (+05:30) skew.
+ * Parses YYYY-MM-DD or YYYY-MM-DD HH:MM(:SS) into DST-free UTC wall-clock epoch ms
+ * so IST naive timestamps never suffer local-timezone DST shifts (P1-5).
  */
 export function parseWallClockMs(ts: string): number {
   const m = (ts || "")
     .trim()
     .match(/^(\d{4})-(\d{2})-(\d{2})(?:[T\s](\d{2}):(\d{2})(?::(\d{2}))?)?/);
   if (!m) return NaN;
-  return new Date(
+  return Date.UTC(
     Number(m[1]),
     Number(m[2]) - 1,
     Number(m[3]),
     m[4] ? Number(m[4]) : 0,
     m[5] ? Number(m[5]) : 0,
     m[6] ? Number(m[6]) : 0
-  ).getTime();
+  );
 }
 
 function getCandleMsArray(candles: readonly CandleData[]): number[] {
@@ -112,12 +134,16 @@ function getCandleMsArray(candles: readonly CandleData[]): number[] {
 }
 
 /**
- * Dynamic per-seed timeframe visibility resolution.
- * Supports arbitrary custom & Gann intraday timeframes (1m, 2m, 4m, 5m, 8m, 15m, 1H, custom).
+ * Dynamic per-seed timeframe visibility resolution with strict HTF vs INTRADAY lane isolation (P0-1).
+ * HTF (HISTORIC/INTERMEDIATE) seeds NEVER appear on INTRADAY charts, and INTRADAY seeds NEVER appear on 1M/1W/1D.
  */
 export function isSeedVisibleOnTimeframe(seed: TieredSeed, currentTf: string): boolean {
-  if (seed.showOnAllTimeframes) return true;
   const tf = normalizeTimeframeKey(currentTf);
+  const targetLane: SeedLane = isHTFTimeframe(tf) ? "HTF" : "INTRADAY";
+  const seedLane: SeedLane = getTierLane(seed.tier);
+  if (seedLane !== targetLane) return false;
+
+  if (seed.showOnAllTimeframes) return true;
   if (seed.visibilityByTimeframe && tf in seed.visibilityByTimeframe) {
     return Boolean(seed.visibilityByTimeframe[tf]);
   }
@@ -127,11 +153,12 @@ export function isSeedVisibleOnTimeframe(seed: TieredSeed, currentTf: string): b
   if (seed.tier === "INTERMEDIATE") {
     return tf === "1W" || tf === "1D";
   }
-  return !isHTFTimeframe(tf);
+  return true;
 }
 
 /**
- * Strictly sanitizes and clamps any TieredSeed to Quadrant I (+x >= 0, +y >= 0).
+ * Strictly sanitizes and clamps any TieredSeed to Quadrant I (+x >= 0, +y >= 0)
+ * and strips any cross-lane visibilityByTimeframe keys (P0-1, P1-11).
  */
 export function sanitizeTieredSeed(
   raw: Partial<TieredSeed> & Pick<TieredSeed, "tier" | "polarity" | "price" | "gridCol">
@@ -140,6 +167,7 @@ export function sanitizeTieredSeed(
     raw.tier === "HISTORIC" || raw.tier === "INTERMEDIATE" || raw.tier === "INTRADAY"
       ? raw.tier
       : "HISTORIC";
+  const lane = getTierLane(tier);
   const polarity: SeedPolarity = raw.polarity === "HIGH" ? "HIGH" : "LOW";
   const symbol: SeedSymbol =
     raw.symbol && (SEED_SYMBOL_OPTIONS as readonly string[]).includes(raw.symbol)
@@ -150,7 +178,11 @@ export function sanitizeTieredSeed(
   if (raw.visibilityByTimeframe && typeof raw.visibilityByTimeframe === "object") {
     for (const [k, v] of Object.entries(raw.visibilityByTimeframe)) {
       if (typeof k === "string" && k.trim()) {
-        cleanVis[normalizeTimeframeKey(k)] = Boolean(v);
+        const normKey = normalizeTimeframeKey(k);
+        const keyLane: SeedLane = isHTFTimeframe(normKey) ? "HTF" : "INTRADAY";
+        if (keyLane === lane) {
+          cleanVis[normKey] = Boolean(v);
+        }
       }
     }
   }
@@ -159,8 +191,8 @@ export function sanitizeTieredSeed(
     id: raw.id || `tseed-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
     tier,
     polarity,
-    lane: getTierLane(tier),
-    name: typeof raw.name === "string" ? raw.name.trim() : "",
+    lane,
+    name: sanitizeSeedName(raw.name),
     symbol,
     color: getFixedSeedColor(polarity),
     date: typeof raw.date === "string" ? raw.date.trim() : "",
@@ -205,18 +237,18 @@ export function deriveLegacyAnchorsFromTieredSeeds(seeds: readonly TieredSeed[])
     return { lowestSeed: null, highestSeed: null, customSeeds: [] };
   }
 
-  const htfLows = activeSeeds.filter((s) => s.lane === "HTF" && s.polarity === "LOW");
-  const allLows = htfLows.length > 0 ? htfLows : activeSeeds.filter((s) => s.polarity === "LOW");
+  // Keep legacy anchor fields strictly HTF-only so INTRADAY seeds never leak into HTF anchor slots (P1-4)
+  const htfActive = activeSeeds.filter((s) => getTierLane(s.tier) === "HTF");
+  const htfLows = htfActive.filter((s) => s.polarity === "LOW");
   const primaryLow =
-    allLows.length > 0
-      ? allLows.reduce((best, cur) => (cur.price < best.price ? cur : best), allLows[0])
+    htfLows.length > 0
+      ? htfLows.reduce((best, cur) => (cur.price < best.price ? cur : best), htfLows[0])
       : null;
 
-  const htfHighs = activeSeeds.filter((s) => s.lane === "HTF" && s.polarity === "HIGH");
-  const allHighs = htfHighs.length > 0 ? htfHighs : activeSeeds.filter((s) => s.polarity === "HIGH");
+  const htfHighs = htfActive.filter((s) => s.polarity === "HIGH");
   const primaryHigh =
-    allHighs.length > 0
-      ? allHighs.reduce((best, cur) => (cur.price > best.price ? cur : best), allHighs[0])
+    htfHighs.length > 0
+      ? htfHighs.reduce((best, cur) => (cur.price > best.price ? cur : best), htfHighs[0])
       : null;
 
   const lowestSeed: ManualSeedPoint | null = primaryLow
@@ -237,7 +269,7 @@ export function deriveLegacyAnchorsFromTieredSeeds(seeds: readonly TieredSeed[])
       }
     : null;
 
-  const customSeeds: CustomSeedPoint[] = activeSeeds
+  const customSeeds: CustomSeedPoint[] = htfActive
     .filter((s) => s.id !== primaryLow?.id && s.id !== primaryHigh?.id)
     .map((s) => ({
       id: s.id,
@@ -347,12 +379,18 @@ export function resolveMagneticSeedPick(params: {
  * using O(log N) containing-bar binary search on cached local wall-clock timestamps.
  * Never snaps intraday seeds to the 09:15 session open via date-only prefix matching.
  */
-export function resolveSeedDisplayCol(
+/**
+ * Resolves a seed's display column strictly within the loaded candle window,
+ * returning `null` if the seed's date/timestamp lies outside the loaded range
+ * or on a missing intraday session day (prevents false bar-0 / last-bar pinning — P0-2).
+ */
+export function resolveSeedDisplayColInRange(
   seed: TieredSeed,
   candles: readonly CandleData[],
   currentTf: string
-): number {
-  if (candles.length === 0 || !seed.date) {
+): number | null {
+  if (candles.length === 0) return null;
+  if (!seed.date) {
     return Math.round(clampQ1(seed.gridCol));
   }
 
@@ -360,7 +398,6 @@ export function resolveSeedDisplayCol(
   const htfChart = isHTFTimeframe(tf);
   const seedDateClean = seed.date.trim();
   const seedDate10 = seedDateClean.slice(0, 10);
-  const seedHasTime = seedDateClean.length > 10;
 
   // 1. Exact timestamp or HTF magnetic extreme match
   if (htfChart) {
@@ -380,42 +417,62 @@ export function resolveSeedDisplayCol(
       const hit = candles.find((c) => c.timestamp.startsWith(ym));
       if (hit) return Math.round(clampQ1(hit.gridCol));
     }
-  } else if (!seedHasTime) {
-    // HTF date-only seed explicitly toggled visible on an intraday chart
-    const dayHit = candles.find((c) => c.timestamp.slice(0, 10) === seedDate10);
-    if (dayHit) return Math.round(clampQ1(dayHit.gridCol));
   }
 
-  // 2. O(log N) containing-bar binary search (greatest candle.ms <= targetMs)
+  // 2. O(log N) containing-bar binary search with strict window & intraday-day bounds
   const targetMs = parseWallClockMs(seedDateClean);
-  if (Number.isFinite(targetMs)) {
-    const msArr = getCandleMsArray(candles);
-    let lo = 0;
-    let hi = msArr.length - 1;
-    let bestIdx = -1;
-    while (lo <= hi) {
-      const mid = (lo + hi) >> 1;
-      const mVal = msArr[mid];
-      if (!Number.isFinite(mVal)) {
-        lo = mid + 1;
-        continue;
-      }
-      if (mVal <= targetMs) {
-        bestIdx = mid;
-        lo = mid + 1;
-      } else {
-        hi = mid - 1;
-      }
-    }
-    if (bestIdx >= 0) {
-      return Math.round(clampQ1(candles[bestIdx].gridCol));
-    }
-    if (candles.length > 0) {
-      return Math.round(clampQ1(candles[0].gridCol));
-    }
+  if (!Number.isFinite(targetMs)) {
     return Math.round(clampQ1(seed.gridCol));
   }
 
+  const msArr = getCandleMsArray(candles);
+  const firstMs = msArr[0];
+  const lastMs = msArr[msArr.length - 1];
+  const barDurationMs = htfChart
+    ? (tf === "1M" ? 31 : tf === "1W" ? 7 : 1) * 86400 * 1000
+    : Math.max(1, parseIntradayBarMinutes(tf)) * 60 * 1000;
+
+  if (Number.isFinite(firstMs) && targetMs < firstMs) {
+    return null;
+  }
+  if (Number.isFinite(lastMs) && targetMs >= lastMs + barDurationMs) {
+    return null;
+  }
+
+  let lo = 0;
+  let hi = msArr.length - 1;
+  let bestIdx = -1;
+  while (lo <= hi) {
+    const mid = (lo + hi) >> 1;
+    const mVal = msArr[mid];
+    if (!Number.isFinite(mVal)) {
+      lo = mid + 1;
+      continue;
+    }
+    if (mVal <= targetMs) {
+      bestIdx = mid;
+      lo = mid + 1;
+    } else {
+      hi = mid - 1;
+    }
+  }
+  if (bestIdx < 0) return null;
+
+  // On intraday charts, verify the matched candle is on the exact same session date
+  if (!htfChart && candles[bestIdx].timestamp.slice(0, 10) !== seedDate10) {
+    return null;
+  }
+
+  return Math.round(clampQ1(candles[bestIdx].gridCol));
+}
+
+export function resolveSeedDisplayCol(
+  seed: TieredSeed,
+  candles: readonly CandleData[],
+  currentTf: string
+): number {
+  const inRange = resolveSeedDisplayColInRange(seed, candles, currentTf);
+  if (inRange !== null) return inRange;
   return Math.round(clampQ1(seed.gridCol));
 }
 
@@ -427,13 +484,13 @@ export function parseIntradayBarMinutes(tf: string): number {
   if (m) return Math.max(1, parseInt(m[1], 10));
   const h = norm.match(/^(\d+)\s*h(?:r(?:s)?)?$/i);
   if (h) return Math.max(1, parseInt(h[1], 10) * 60);
-  return 15;
+  return 0;
 }
 
 function formatLocalTimestamp(ms: number): string {
   const d = new Date(ms);
   const pad = (n: number) => String(n).padStart(2, "0");
-  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}`;
+  return `${d.getUTCFullYear()}-${pad(d.getUTCMonth() + 1)}-${pad(d.getUTCDate())} ${pad(d.getUTCHours())}:${pad(d.getUTCMinutes())}:${pad(d.getUTCSeconds())}`;
 }
 
 /**

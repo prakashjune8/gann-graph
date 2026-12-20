@@ -20,11 +20,13 @@ class SeedDiskBridgeClass {
   private isHydrating = false;
   private dirtySymbols = new Set<string>();
   private clearedSymbols = new Set<string>();
+  private deletedIdsBySymbol = new Map<string, Set<string>>();
   private hydrationListeners = new Set<HydrationCallback>();
   private writeInFlight = false;
   private pendingWrite = false;
   private fallbackTimers: ReturnType<typeof setTimeout>[] = [];
   private readyHandler: (() => void) | null = null;
+  private tryHydrateFn: (() => Promise<void>) | null = null;
 
   constructor() {
     this.loadFromLocalStorage();
@@ -39,7 +41,10 @@ class SeedDiskBridgeClass {
     const nextCross: Record<string, TieredSeed[]> = {};
     for (const [sym, list] of Object.entries(this.bySymbol)) {
       if (!isAllowedIndianInstrument(sym)) continue;
-      const historic = list.filter((s) => s.tier === "HISTORIC");
+      // Only mirror native Historic seeds (never re-export imported foreign seeds — stops ping-pong echo P1-10)
+      const historic = list.filter(
+        (s) => s.tier === "HISTORIC" && (!s.originSymbol || this.normalizeSymbol(s.originSymbol) === sym)
+      );
       if (historic.length > 0) {
         nextCross[sym] = historic;
       }
@@ -97,7 +102,14 @@ class SeedDiskBridgeClass {
    * so pre-hydration mutations on 1 symbol never overwrite other symbols on disk.
    */
   private flushDesktopDiskSerialized(): void {
-    if (!this.hasHydratedFromDesktop || typeof window === "undefined") return;
+    if (typeof window === "undefined") return;
+    if (!this.hasHydratedFromDesktop) {
+      // Retry hydration lazily if earlier pywebviewready/timer hooks missed (prevents permanent write lockout — P1-6)
+      if (!this.isHydrating && this.tryHydrateFn) {
+        void this.tryHydrateFn();
+      }
+      return;
+    }
     const saver = window.pywebview?.api?.save_tiered_seeds;
     if (typeof saver !== "function") return;
 
@@ -148,7 +160,7 @@ class SeedDiskBridgeClass {
             }
           }
 
-          // Merge disk data underneath any symbols already mutated in this session (additive merge unless explicitly cleared — P1-8)
+          // Merge disk data underneath any symbols already mutated in this session (respects clearedSymbols & partial deletedIds tombstones — P1-6)
           const mergedBySym: Record<string, TieredSeed[]> = { ...diskBySym };
           for (const sym of this.dirtySymbols) {
             if (this.clearedSymbols.has(sym)) {
@@ -156,13 +168,19 @@ class SeedDiskBridgeClass {
             } else if (this.bySymbol[sym] && this.bySymbol[sym].length > 0) {
               const localList = this.bySymbol[sym];
               const localIds = new Set(localList.map((s) => s.id));
-              const diskRemainder = (diskBySym[sym] || []).filter((s) => !localIds.has(s.id));
+              const deletedIds = this.deletedIdsBySymbol.get(sym);
+              const diskRemainder = (diskBySym[sym] || []).filter(
+                (s) => !localIds.has(s.id) && (!deletedIds || !deletedIds.has(s.id))
+              );
               mergedBySym[sym] = [...diskRemainder, ...localList];
             } else {
               delete mergedBySym[sym];
             }
           }
+          const hadDirty = this.dirtySymbols.size > 0;
+          this.dirtySymbols.clear();
           this.clearedSymbols.clear();
+          this.deletedIdsBySymbol.clear();
 
           this.bySymbol = mergedBySym;
           // Reconcile crossSectorHistoric cleanly from authoritative bySymbol
@@ -171,7 +189,7 @@ class SeedDiskBridgeClass {
           this.cleanupHydrationHooks();
           this.writeLocalStorage();
 
-          if (this.dirtySymbols.size > 0) {
+          if (hadDirty) {
             this.flushDesktopDiskSerialized();
           }
 
@@ -190,10 +208,12 @@ class SeedDiskBridgeClass {
       }
     };
 
+    this.tryHydrateFn = tryHydrate;
     void tryHydrate();
 
     this.readyHandler = () => {
-      void tryHydrate();
+      this.tryHydrateFn = tryHydrate;
+    void tryHydrate();
     };
     window.addEventListener("pywebviewready", this.readyHandler);
 
@@ -230,7 +250,27 @@ class SeedDiskBridgeClass {
     if (!key || !isAllowedIndianInstrument(key)) return;
 
     const clean = sanitizeTieredSeedsList([...seeds]);
-    this.dirtySymbols.add(key);
+    if (!this.hasHydratedFromDesktop) {
+      this.dirtySymbols.add(key);
+      // Record per-ID tombstones for any previously known local seed removed before hydration (P1-6)
+      const prevList = this.bySymbol[key] || [];
+      if (prevList.length > 0) {
+        const nextIds = new Set(clean.map((s) => s.id));
+        let tombstones = this.deletedIdsBySymbol.get(key);
+        for (const prev of prevList) {
+          if (!nextIds.has(prev.id)) {
+            if (!tombstones) {
+              tombstones = new Set<string>();
+              this.deletedIdsBySymbol.set(key, tombstones);
+            }
+            tombstones.add(prev.id);
+          }
+        }
+        if (tombstones) {
+          for (const id of nextIds) tombstones.delete(id);
+        }
+      }
+    }
 
     if (clean.length > 0) {
       this.bySymbol[key] = clean;

@@ -1,6 +1,7 @@
-import React, { useMemo, useRef, useState } from "react";
+import React, { useEffect, useMemo, useRef, useState } from "react";
 import { useGridState } from "../../store/useGridState";
 import { DataDisplayCoordinator } from "../data-display/DataDisplayCoordinator";
+import { MenuBarController } from "../menu-bar";
 import {
   SEED_COLOR_HIGH,
   SEED_COLOR_LOW,
@@ -16,6 +17,7 @@ import {
   isHTFTimeframe,
   isSeedVisibleOnTimeframe,
   normalizeTimeframeKey,
+  sanitizeSeedName,
 } from "./SeedEngine";
 import { SeedDiskBridge } from "./SeedDiskBridge";
 import { inspectSeedOnTargetTimeframe } from "./SeedInspectHelper";
@@ -74,9 +76,17 @@ export const SeedPopover: React.FC<SeedPopoverProps> = ({
     () => tieredSeeds.filter((s) => s.tier === "INTRADAY"),
     [tieredSeeds]
   );
+  const [crossSectorRev, setCrossSectorRev] = useState(0);
+
+  useEffect(() => {
+    return SeedDiskBridge.onHydrated(() => {
+      setCrossSectorRev((v) => v + 1);
+    });
+  }, []);
+
   const crossSectorRefs = useMemo(
     () => (showCrossSector ? SeedDiskBridge.getCrossSectorHistoricReferences(activeSymbol) : []),
-    [showCrossSector, activeSymbol, tieredSeeds]
+    [showCrossSector, activeSymbol, tieredSeeds, crossSectorRev]
   );
 
   const currentList =
@@ -86,22 +96,24 @@ export const SeedPopover: React.FC<SeedPopoverProps> = ({
       ? intermediateSeeds
       : intradaySeeds;
 
-  const armChartPick = (tier: SeedTier, polarity: SeedPolarity) => {
+  const armChartPick = async (tier: SeedTier, polarity: SeedPolarity) => {
+    const cleanDraft = sanitizeSeedName(optionalNameDraft);
+    setOptionalNameDraft("");
+    onClose();
+    // Await timeframe switch before arming chart pick so fast clicks never snap onto stale-TF candles (P0-3)
     if (tier === "HISTORIC" && normTf !== "1M") {
-      DataDisplayCoordinator.setTimeframe("1M");
+      await DataDisplayCoordinator.setTimeframe("1M");
     } else if (tier === "INTERMEDIATE" && normTf !== "1W") {
-      DataDisplayCoordinator.setTimeframe("1W");
+      await DataDisplayCoordinator.setTimeframe("1W");
     } else if (tier === "INTRADAY" && isHTFTimeframe(normTf)) {
-      DataDisplayCoordinator.setTimeframe("60m");
+      await DataDisplayCoordinator.setTimeframe("60m");
     }
     setActiveTieredSeedPick({
       tier,
       polarity,
-      name: optionalNameDraft.trim() || undefined,
+      name: cleanDraft || undefined,
       symbol: getDefaultSeedSymbol(tier, polarity),
     });
-    setOptionalNameDraft("");
-    onClose();
   };
 
   const inspectSeed = (seed: TieredSeed) => {
@@ -115,7 +127,7 @@ export const SeedPopover: React.FC<SeedPopoverProps> = ({
       setEditingNameId(null);
       return;
     }
-    const trimmed = editingNameValue.trim();
+    const trimmed = sanitizeSeedName(editingNameValue);
     if (trimmed !== seed.name) {
       updateTieredSeed(seed.id, { name: trimmed });
     }
@@ -124,13 +136,15 @@ export const SeedPopover: React.FC<SeedPopoverProps> = ({
 
   return (
     <div
+      role="dialog"
+      aria-label="3-Tier Manual Seeds"
       style={{
         position: "absolute",
         top: "100%",
         left: 0,
         marginTop: "6px",
         width: "404px",
-        maxWidth: "94vw",
+        maxWidth: "calc(100vw - 24px)",
         maxHeight: "calc(100vh - var(--gann-toolbar-bottom, 96px) - 44px)",
         backgroundColor: "#FAF9F5",
         border: "1.5px solid #2E7D32",
@@ -267,6 +281,7 @@ export const SeedPopover: React.FC<SeedPopoverProps> = ({
         >
           <input
             type="text"
+            maxLength={48}
             placeholder="Optional event/location name (e.g. COVID Low, Election Peak)"
             value={optionalNameDraft}
             onChange={(e) => setOptionalNameDraft(e.target.value)}
@@ -402,6 +417,7 @@ export const SeedPopover: React.FC<SeedPopoverProps> = ({
                         <input
                           autoFocus
                           type="text"
+                          maxLength={48}
                           value={editingNameValue}
                           onChange={(e) => setEditingNameValue(e.target.value)}
                           onBlur={() => commitInlineName(seed)}
@@ -614,56 +630,46 @@ export const SeedPopover: React.FC<SeedPopoverProps> = ({
                             </label>
                           );
                         })}
-                        {!isHTFTimeframe(normTf) && (
-                          <button
-                            onClick={() =>
-                              setTieredSeedTimeframeVisibility(seed.id, normTf, !isVisibleNow)
-                            }
-                            style={{
-                              padding: "1px 5px",
-                              fontSize: "8px",
-                              fontFamily: "'Courier New', Courier, monospace",
-                              borderRadius: "3px",
-                              border: `1px solid ${isVisibleNow ? "#1B5E20" : "#CBD5E1"}`,
-                              backgroundColor: isVisibleNow ? "#E8F5E9" : "#FFFFFF",
-                              color: isVisibleNow ? "#1B5E20" : "#64748B",
-                              fontWeight: isVisibleNow ? "bold" : "normal",
-                              cursor: "pointer",
-                            }}
-                          >
-                            {isVisibleNow ? "✓" : ""} Show on {normTf}
-                          </button>
-                        )}
                       </div>
                     ) : (
-                      /* Dynamic Current-TF Toggle for Intermediate & Intraday Seeds */
-                      <button
-                        onClick={() =>
-                          setTieredSeedTimeframeVisibility(seed.id, normTf, !isVisibleNow)
-                        }
-                        title={`Toggle visibility of this seed on the active chart timeframe (${normTf})`}
-                        style={{
-                          padding: "2px 6px",
-                          fontSize: "8.5px",
-                          fontFamily: "'Courier New', Courier, monospace",
-                          borderRadius: "3px",
-                          border: `1px solid ${isVisibleNow ? "#1B5E20" : "#94A3B8"}`,
-                          backgroundColor: isVisibleNow ? "#E8F5E9" : "#FFFFFF",
-                          color: isVisibleNow ? "#1B5E20" : "#475569",
-                          fontWeight: isVisibleNow ? "bold" : "normal",
-                          cursor: "pointer",
-                        }}
-                      >
-                        {isVisibleNow ? "✓ " : ""}Show on [{normTf}]
-                      </button>
+                      /* Lane-Scoped Current-TF Toggle for Intermediate (HTF) & Intraday Seeds (P0-1) */
+                      (seed.lane === "HTF") === isHTFTimeframe(normTf) ? (
+                        <button
+                          type="button"
+                          aria-pressed={isVisibleNow}
+                          onClick={() =>
+                            setTieredSeedTimeframeVisibility(seed.id, normTf, !isVisibleNow)
+                          }
+                          title={`Toggle visibility of this ${seed.lane} seed on ${normTf}`}
+                          style={{
+                            padding: "2px 6px",
+                            fontSize: "8.5px",
+                            fontFamily: "'Courier New', Courier, monospace",
+                            borderRadius: "3px",
+                            border: `1px solid ${isVisibleNow ? "#1B5E20" : "#94A3B8"}`,
+                            backgroundColor: isVisibleNow ? "#E8F5E9" : "#FFFFFF",
+                            color: isVisibleNow ? "#1B5E20" : "#475569",
+                            fontWeight: isVisibleNow ? "bold" : "normal",
+                            cursor: "pointer",
+                          }}
+                        >
+                          {isVisibleNow ? "✓ " : ""}Show on [{normTf}]
+                        </button>
+                      ) : (
+                        <span style={{ fontSize: "8px", color: "#94A3B8", fontStyle: "italic" }}>
+                          {seed.lane === "HTF" ? "HTF charts only" : "Intraday charts only"}
+                        </span>
+                      )
                     )}
 
                     <div style={{ display: "flex", alignItems: "center", gap: "4px" }}>
                       <button
+                        type="button"
+                        aria-pressed={Boolean(seed.showOnAllTimeframes)}
                         onClick={() =>
                           setTieredSeedAllTimeframes(seed.id, !seed.showOnAllTimeframes)
                         }
-                        title="Show this seed across ALL timeframes"
+                        title={`Show this seed across ALL ${seed.lane} timeframes (strict lane isolation)`}
                         style={{
                           padding: "1px 5px",
                           fontSize: "8px",
@@ -676,24 +682,34 @@ export const SeedPopover: React.FC<SeedPopoverProps> = ({
                           cursor: "pointer",
                         }}
                       >
-                        All TFs
+                        {seed.lane === "HTF" ? "All HTF" : "All Intra"}
                       </button>
-                      <button
-                        onClick={() => resetTieredSeedTimeframeVisibility(seed.id)}
-                        title="Revert timeframe visibility to tier default"
-                        style={{
-                          padding: "1px 5px",
-                          fontSize: "8px",
-                          fontFamily: "'Courier New', Courier, monospace",
-                          borderRadius: "3px",
-                          border: "1px solid #CBD5E1",
-                          backgroundColor: "#FFFFFF",
-                          color: "#64748B",
-                          cursor: "pointer",
-                        }}
-                      >
-                        Reset TF
-                      </button>
+                      {(() => {
+                        const isDefaultTf =
+                          !seed.showOnAllTimeframes &&
+                          Object.keys(seed.visibilityByTimeframe || {}).length === 0;
+                        return (
+                          <button
+                            type="button"
+                            disabled={isDefaultTf}
+                            onClick={() => resetTieredSeedTimeframeVisibility(seed.id)}
+                            title="Revert timeframe visibility to tier default"
+                            style={{
+                              padding: "1px 5px",
+                              fontSize: "8px",
+                              fontFamily: "'Courier New', Courier, monospace",
+                              borderRadius: "3px",
+                              border: "1px solid #CBD5E1",
+                              backgroundColor: "#FFFFFF",
+                              color: isDefaultTf ? "#CBD5E1" : "#64748B",
+                              cursor: isDefaultTf ? "not-allowed" : "pointer",
+                              opacity: isDefaultTf ? 0.6 : 1,
+                            }}
+                          >
+                            Reset TF
+                          </button>
+                        );
+                      })()}
                     </div>
                   </div>
                 </div>
@@ -760,32 +776,49 @@ export const SeedPopover: React.FC<SeedPopoverProps> = ({
                         <strong>[{ref.originSymbol}]</strong> {ref.name || ref.polarity} ·{" "}
                         {formatSeedDateLabel(ref.date)} @ ₹{ref.price.toLocaleString("en-IN")}
                       </span>
-                      <button
-                        onClick={() =>
-                          addTieredSeed({
-                            ...ref,
-                            id: undefined,
-                            name: ref.name
-                              ? `${ref.originSymbol}: ${ref.name}`
-                              : `${ref.originSymbol} ${ref.polarity}`,
-                            active: false, // Explicit user Active/Inactive authority!
-                          })
-                        }
-                        style={{
-                          padding: "2px 6px",
-                          fontSize: "8px",
-                          fontWeight: "bold",
-                          fontFamily: "'Courier New', Courier, monospace",
-                          backgroundColor: "#E8F5E9",
-                          border: "1px solid #2E7D32",
-                          color: "#1B5E20",
-                          borderRadius: "3px",
-                          cursor: "pointer",
-                          flexShrink: 0,
-                        }}
-                      >
-                        + Import
-                      </button>
+                      {(() => {
+                        const alreadyImported = tieredSeeds.some(
+                          (ts) =>
+                            ts.tier === "HISTORIC" &&
+                            ts.originSymbol === ref.originSymbol &&
+                            ts.date === ref.date &&
+                            ts.polarity === ref.polarity &&
+                            Math.abs(ts.price - ref.price) < 0.01
+                        );
+                        return (
+                          <button
+                            type="button"
+                            disabled={alreadyImported}
+                            onClick={() => {
+                              if (alreadyImported) return;
+                              addTieredSeed({
+                                ...ref,
+                                id: undefined,
+                                name: sanitizeSeedName(
+                                  ref.name
+                                    ? `${ref.originSymbol}: ${ref.name}`
+                                    : `${ref.originSymbol} ${ref.polarity}`
+                                ),
+                                active: false, // Explicit user Active/Inactive authority!
+                              });
+                            }}
+                            style={{
+                              padding: "2px 6px",
+                              fontSize: "8px",
+                              fontWeight: "bold",
+                              fontFamily: "'Courier New', Courier, monospace",
+                              backgroundColor: alreadyImported ? "#F1F5F9" : "#E8F5E9",
+                              border: `1px solid ${alreadyImported ? "#CBD5E1" : "#2E7D32"}`,
+                              color: alreadyImported ? "#64748B" : "#1B5E20",
+                              borderRadius: "3px",
+                              cursor: alreadyImported ? "not-allowed" : "pointer",
+                              flexShrink: 0,
+                            }}
+                          >
+                            {alreadyImported ? "✓ Imported" : "+ Import"}
+                          </button>
+                        );
+                      })()}
                     </div>
                   ))
                 )}
@@ -810,8 +843,15 @@ export const SeedPopover: React.FC<SeedPopoverProps> = ({
       >
         <div style={{ display: "flex", alignItems: "center", gap: "8px" }}>
           <button
+            type="button"
             disabled={intradaySeeds.length === 0}
-            onClick={() => clearIntradaySeeds()}
+            onClick={() => {
+              const count = intradaySeeds.length;
+              clearIntradaySeeds();
+              if (count > 0) {
+                MenuBarController.showToast(`🧹 Cleared ${count} Intraday seed${count > 1 ? "s" : ""} (Ctrl+Z to undo)`);
+              }
+            }}
             style={{
               fontSize: "9px",
               color: intradaySeeds.length > 0 ? "#B45309" : "#94A3B8",
@@ -827,8 +867,15 @@ export const SeedPopover: React.FC<SeedPopoverProps> = ({
             🧹 Clear Intraday{intradaySeeds.length > 0 ? ` (${intradaySeeds.length})` : ""}
           </button>
           <button
+            type="button"
             disabled={tieredSeeds.length === 0}
-            onClick={() => clearAllTieredSeeds()}
+            onClick={() => {
+              const count = tieredSeeds.length;
+              clearAllTieredSeeds();
+              if (count > 0) {
+                MenuBarController.showToast(`🗑 Cleared ${count} seed${count > 1 ? "s" : ""} (Ctrl+Z to undo)`);
+              }
+            }}
             style={{
               fontSize: "9px",
               color: tieredSeeds.length > 0 ? "#DC2626" : "#94A3B8",
@@ -846,6 +893,7 @@ export const SeedPopover: React.FC<SeedPopoverProps> = ({
         </div>
 
         <button
+          type="button"
           onClick={onClose}
           style={{
             padding: "4px 12px",

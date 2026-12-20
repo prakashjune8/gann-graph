@@ -43,11 +43,12 @@ function centerViewportOnSeedDate(seedDate: string): void {
 
   const viewportW = typeof window !== "undefined" ? window.innerWidth : 1440;
   const leftOffset = store.showLeftAxis ? 84 : 0;
+  const rightOffset = store.showRightAxis ? 88 : 0;
   const scaledBase = store.baseUnit * store.zoom;
   if (!Number.isFinite(scaledBase) || scaledBase <= 0) return;
 
   const safeCol = Math.round(clampQ1(match.gridCol));
-  const drawableCenterX = leftOffset + (viewportW - leftOffset) * 0.5;
+  const drawableCenterX = leftOffset + Math.max(120, viewportW - leftOffset - rightOffset) * 0.5;
   const targetPanX = Math.round(drawableCenterX - safeCol * scaledBase);
   store.setPanX(targetPanX);
 }

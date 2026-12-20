@@ -190,6 +190,8 @@ const wsTouchedOverlaySymbols = new Set<string>();
 const wsTouchedMaster360Symbols = new Set<string>();
 const wsTouchedScaleSymbols = new Set<string>();
 const wsTouchedCustomAnglesSymbols = new Set<string>();
+const wsTouchedSeedsSymbols = new Set<string>();
+const wsSessionResetSymbols = new Set<string>();
 
 export function markScaleTouchedForSymbol(symbol: string): void {
   const key = normalizeSymbol(symbol);
@@ -203,6 +205,23 @@ export function markCustomAnglesTouchedForSymbol(symbol: string): void {
   if (key && !isExcludedSymbol(key) && !wsHydratedFromDesktop) {
     wsTouchedCustomAnglesSymbols.add(key);
   }
+}
+
+export function markSeedsTouchedForSymbol(symbol: string): void {
+  const key = normalizeSymbol(symbol);
+  if (key && !isExcludedSymbol(key) && !wsHydratedFromDesktop) {
+    wsTouchedSeedsSymbols.add(key);
+  }
+}
+
+export function isWorkspaceResetInSession(symbol: string): boolean {
+  const key = normalizeSymbol(symbol);
+  return Boolean(key && wsSessionResetSymbols.has(key));
+}
+
+export function clearWorkspaceResetFlag(symbol: string): void {
+  const key = normalizeSymbol(symbol);
+  if (key) wsSessionResetSymbols.delete(key);
 }
 
 export function hasWorkspacesHydratedFromDisk(): boolean {
@@ -339,7 +358,11 @@ async function hydrateWorkspacesFromDesktopDisk(): Promise<void> {
                 : loc.customAngles?.length
                 ? loc.customAngles
                 : diskBase.customAngles || [],
-              tieredSeeds: loc.tieredSeeds?.length ? loc.tieredSeeds : diskBase.tieredSeeds || [],
+              tieredSeeds: wsTouchedSeedsSymbols.has(dirtySym)
+                ? loc.tieredSeeds || []
+                : loc.tieredSeeds?.length
+                ? loc.tieredSeeds
+                : diskBase.tieredSeeds || [],
               lineDrawings: loc.lineDrawings?.length ? loc.lineDrawings : diskBase.lineDrawings || [],
               transparentOverlay:
                 loc.transparentOverlay?.enabled || wsTouchedOverlaySymbols.has(dirtySym)
@@ -401,6 +424,7 @@ async function hydrateWorkspacesFromDesktopDisk(): Promise<void> {
       wsTouchedMaster360Symbols.clear();
       wsTouchedScaleSymbols.clear();
       wsTouchedCustomAnglesSymbols.clear();
+      wsTouchedSeedsSymbols.clear();
       wsHydratedFromDesktop = true;
       if (hadDirty) {
         flushWorkspacesToDesktopDisk();
@@ -526,6 +550,7 @@ export function saveScriptWorkspace(symbol: string, snap: ScriptWorkspaceSnapsho
   };
   const meaningful = hasMeaningfulScriptWork(sanitizedSnap);
   if (meaningful) {
+    wsSessionResetSymbols.delete(key);
     if (!wsHydratedFromDesktop && all[key]?.transparentOverlay?.enabled !== sanitizedSnap.transparentOverlay.enabled) {
       wsTouchedOverlaySymbols.add(key);
     }
@@ -680,6 +705,7 @@ export function clearScriptWorkspace(symbol: string): void {
   saveChartModeForSymbol(key, "CANDLESTICK");
   const all = readAllWorkspaces();
   delete all[key];
+  wsSessionResetSymbols.add(key);
   if (!wsHydratedFromDesktop) {
     wsClearedSymbols.add(key);
     wsDirtySymbols.delete(key);

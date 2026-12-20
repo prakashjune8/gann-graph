@@ -14,6 +14,7 @@ import {
   onWorkspacesHydrated,
   markScaleTouchedForSymbol,
   markCustomAnglesTouchedForSymbol,
+  markSeedsTouchedForSymbol,
 } from "../utils/scriptWorkspacePersistence";
 import {
   CustomGannAngle,
@@ -1456,6 +1457,10 @@ export const useGridState = create<GridState>((set, get) => ({
     if (isBullionOrExcluded(norm)) return;
     cancelPendingOverlayWorkspaceSave();
     const prevSym = (get().activeSymbol || "NIFTY 50").trim().toUpperCase();
+    if (norm !== prevSym) {
+      // Clear stale touch guard on symbol switch so returning later can hydrate from SeedDiskBridge (P1-7)
+      userTouchedSeedSymbols.delete(norm);
+    }
     const savedTbd = TimeByDegreesDiskBridge.getConfigForSymbol(norm);
     set({
       activeSymbol: norm,
@@ -1541,9 +1546,15 @@ export const useGridState = create<GridState>((set, get) => ({
 
   addTieredSeed: (rawSeed) => {
     const clean = sanitizeTieredSeed(rawSeed);
+    const activeSym = (get().activeSymbol || "NIFTY 50").trim().toUpperCase();
+    if (isBullionOrExcluded(activeSym) || isBullionOrExcluded(clean.originSymbol)) {
+      return clean;
+    }
     set((s) => {
       const nextSeeds = [...s.tieredSeeds, clean];
       const anchors = deriveLegacyAnchorsFromTieredSeeds(nextSeeds);
+      userTouchedSeedSymbols.add(activeSym);
+      markSeedsTouchedForSymbol(activeSym);
       // ALWAYS persist under the active chart symbol — never overwrite foreign originSymbol!
       SeedDiskBridge.saveSeedsForSymbol(s.activeSymbol, nextSeeds);
       return {
@@ -1651,7 +1662,9 @@ export const useGridState = create<GridState>((set, get) => ({
       if (!target) return s;
       const nextSeeds = s.tieredSeeds.filter((ts) => ts.id !== id);
       const anchors = deriveLegacyAnchorsFromTieredSeeds(nextSeeds);
-      userTouchedSeedSymbols.add((s.activeSymbol || "NIFTY 50").trim().toUpperCase());
+      const symKey = (s.activeSymbol || "NIFTY 50").trim().toUpperCase();
+      userTouchedSeedSymbols.add(symKey);
+      markSeedsTouchedForSymbol(symKey);
       SeedDiskBridge.saveSeedsForSymbol(s.activeSymbol, nextSeeds);
       const clearedLinkedTbd =
         s.timeByDegrees.linkedSeedId === id
@@ -1665,6 +1678,7 @@ export const useGridState = create<GridState>((set, get) => ({
         redoStack: [],
         tieredSeeds: nextSeeds,
         timeByDegrees: clearedLinkedTbd,
+        seedPlacementBanner: s.seedPlacementBanner?.seedId === id ? null : s.seedPlacementBanner,
         ...anchors,
       };
     }),
@@ -1674,7 +1688,9 @@ export const useGridState = create<GridState>((set, get) => ({
       if (!hasIntraday) return s;
       const nextSeeds = s.tieredSeeds.filter((ts) => ts.tier !== "INTRADAY");
       const anchors = deriveLegacyAnchorsFromTieredSeeds(nextSeeds);
-      userTouchedSeedSymbols.add((s.activeSymbol || "NIFTY 50").trim().toUpperCase());
+      const symKey = (s.activeSymbol || "NIFTY 50").trim().toUpperCase();
+      userTouchedSeedSymbols.add(symKey);
+      markSeedsTouchedForSymbol(symKey);
       SeedDiskBridge.saveSeedsForSymbol(s.activeSymbol, nextSeeds);
       const linkedRemoved =
         Boolean(s.timeByDegrees.linkedSeedId) &&
@@ -1685,11 +1701,15 @@ export const useGridState = create<GridState>((set, get) => ({
       if (clearedLinkedTbd !== s.timeByDegrees) {
         TimeByDegreesDiskBridge.saveConfigForSymbol(s.activeSymbol, clearedLinkedTbd);
       }
+      const bannerRemoved =
+        Boolean(s.seedPlacementBanner) &&
+        !nextSeeds.some((ts) => ts.id === s.seedPlacementBanner?.seedId);
       return {
         undoStack: captureUndoSnapshot(s, "Clear Intraday Seeds"),
         redoStack: [],
         tieredSeeds: nextSeeds,
         timeByDegrees: clearedLinkedTbd,
+        seedPlacementBanner: bannerRemoved ? null : s.seedPlacementBanner,
         activeTieredSeedPick:
           s.activeTieredSeedPick?.tier === "INTRADAY" ? null : s.activeTieredSeedPick,
         ...anchors,
@@ -1700,7 +1720,9 @@ export const useGridState = create<GridState>((set, get) => ({
       if (s.tieredSeeds.length === 0) {
         return { activeTieredSeedPick: null, seedPlacementBanner: null };
       }
-      userTouchedSeedSymbols.add((s.activeSymbol || "NIFTY 50").trim().toUpperCase());
+      const symKey = (s.activeSymbol || "NIFTY 50").trim().toUpperCase();
+      userTouchedSeedSymbols.add(symKey);
+      markSeedsTouchedForSymbol(symKey);
       SeedDiskBridge.saveSeedsForSymbol(s.activeSymbol, []);
       const clearedLinkedTbd = s.timeByDegrees.linkedSeedId
         ? sanitizeTimeByDegreesConfig({ ...s.timeByDegrees, linkedSeedId: null })
@@ -1735,6 +1757,15 @@ export const useGridState = create<GridState>((set, get) => ({
       if (userTouchedSeedSymbols.has(sym) && s.activeSymbol === sym) return s;
       const diskSeeds = SeedDiskBridge.getSeedsForSymbol(sym);
       if (diskSeeds.length === 0) {
+        // Once SeedDiskBridge has hydrated, empty disk seeds supersede any stale script_workspaces.json fallback (P0-5)
+        if (SeedDiskBridge.hasHydrated() && s.activeSymbol === sym && s.tieredSeeds.length > 0) {
+          return {
+            tieredSeeds: [],
+            lowestSeed: null,
+            highestSeed: null,
+            customSeeds: [],
+          };
+        }
         return s.activeSymbol === sym ? s : { activeSymbol: sym };
       }
       const anchors = deriveLegacyAnchorsFromTieredSeeds(diskSeeds);

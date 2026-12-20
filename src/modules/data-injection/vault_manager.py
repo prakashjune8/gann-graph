@@ -220,7 +220,8 @@ def _select_source_timeframe(req_tf: str, lane: str, req_minutes: int, stored_tf
 
 _BULLION_FORBIDDEN_RE = re.compile(
     r"(GOLD(?:M|MINI|GUINEA|PETAL|TEN|BEES)?|SILVER(?:M|MIC|MINI|BEES)?|"
-    r"BULLION|BULLDEX|MCXBULLDEX|XAU(?:USD|INR|FUT|[0-9])?|XAG(?:USD|INR|FUT|[0-9])?|PLATINUM|PALLADIUM)",
+    r"BULLION|BULLDEX|MCXBULLDEX|XAU(?:USD|INR|FUT|[0-9])?|XAG(?:USD|INR|FUT|[0-9])?|"
+    r"XPT(?:USD|INR|FUT|[0-9])?|XPD(?:USD|INR|FUT|[0-9])?|PLATINUM|PALLADIUM)",
     re.IGNORECASE,
 )
 
@@ -1163,6 +1164,8 @@ def list_vault_series(vault_root: Path = DEFAULT_VAULT_ROOT) -> Dict[str, Any]:
               AND UPPER(symbol) NOT LIKE '%BULLDEX%'
               AND UPPER(symbol) NOT LIKE '%XAU%'
               AND UPPER(symbol) NOT LIKE '%XAG%'
+              AND UPPER(symbol) NOT LIKE '%XPT%'
+              AND UPPER(symbol) NOT LIKE '%XPD%'
               AND UPPER(symbol) NOT LIKE '%PLATINUM%'
               AND UPPER(symbol) NOT LIKE '%PALLADIUM%'
             GROUP BY symbol, exchange, instrument_token, asset_class, segment

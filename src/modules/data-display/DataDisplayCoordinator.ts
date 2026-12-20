@@ -17,6 +17,8 @@ import { useGridState } from "../../store/useGridState";
 import {
   loadScriptWorkspace,
   hasWorkspacesHydratedFromDisk,
+  isWorkspaceResetInSession,
+  clearWorkspaceResetFlag,
 } from "../../utils/scriptWorkspacePersistence";
 import {
   isPermittedIndianInstrument,
@@ -530,8 +532,11 @@ class DataDisplayCoordinatorEngine {
     if (res.superseded || this.state.activeSymbol !== symbol || this.state.activeTimeframe !== timeframe) {
       return res;
     }
-    // Re-read workspace after async vault load so disk-hydrated lines/seeds/measurementScaleMode are never wiped
-    const latestWorkspace = loadScriptWorkspace(symbol) || savedWorkspace;
+    // Re-read workspace after async vault load — never resurrect a script cleared in-flight via Reset Script to Pure Bar (P0-6)
+    const latestWorkspace = isWorkspaceResetInSession(symbol)
+      ? null
+      : loadScriptWorkspace(symbol) || savedWorkspace;
+    clearWorkspaceResetFlag(symbol);
     const gridStore = useGridState.getState();
     if (!res.success) {
       // Clear any stale state to preserve a clean empty prompt (keep loadedWorkspaceSymbol = null so disk is never wiped — P0-1)
@@ -646,7 +651,10 @@ class DataDisplayCoordinatorEngine {
     if (res.superseded || this.state.activeSymbol !== symbol || this.state.activeTimeframe !== targetTf) {
       return res;
     }
-    const latestWorkspace = loadScriptWorkspace(symbol) || savedWorkspace;
+    const latestWorkspace = isWorkspaceResetInSession(symbol)
+      ? null
+      : loadScriptWorkspace(symbol) || savedWorkspace;
+    clearWorkspaceResetFlag(symbol);
     if (res.success && latestWorkspace) {
       gridStore.applyScriptWorkspaceSnapshot(latestWorkspace);
       this.loadedWorkspaceSymbol = symbol;

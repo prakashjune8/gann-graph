@@ -53,7 +53,7 @@ import {
   renderTieredSeedsOnCanvas,
   resolveMagneticSeedPick,
   resolveExact1mTurningBarAsync,
-  resolveSeedDisplayCol,
+  resolveSeedDisplayColInRange,
   isSeedVisibleOnTimeframe,
   inspectSeedOnTargetTimeframe,
   SeedDiskBridge,
@@ -295,6 +295,15 @@ export const GannCanvas: React.FC = () => {
     polarity: "HIGH" | "LOW";
     tier: "HISTORIC" | "INTERMEDIATE" | "INTRADAY";
   } | null>(null);
+  const seedDrilldownAbortRef = useRef<AbortController | null>(null);
+
+  // Abort any in-flight 1m magnetic drilldown query on symbol/timeframe switch or unmount (P0-3)
+  useEffect(() => {
+    return () => {
+      seedDrilldownAbortRef.current?.abort();
+      seedDrilldownAbortRef.current = null;
+    };
+  }, [activeSymbol, timePerUnit]);
   const mouseDownPosRef = useRef<{ x: number; y: number }>({ x: 0, y: 0 });
 
   const isDraggingRef = useRef(false);
@@ -2602,7 +2611,23 @@ export const GannCanvas: React.FC = () => {
       const sx = Math.round(sp.screenX) + 0.5;
       const sy = Math.round(sp.screenY) + 0.5;
 
+      const previewLeftRuler = showLeftAxis ? 84 : 0;
+      const previewRightRuler = showRightAxis ? 88 : 0;
+      const previewTopRuler = showTopAxis ? 30 : 0;
+      const previewBottomRuler = showBottomAxis ? 32 : 0;
+      const q1ClipLeft = Math.max(previewLeftRuler, Math.round(pan.x));
+      const q1ClipRight = Math.round(width - previewRightRuler);
+      const q1ClipTop = Math.round(previewTopRuler);
+      const q1ClipBottom = Math.min(Math.round(height - previewBottomRuler), Math.round(pan.y));
+      const q1ClipW = Math.max(0, q1ClipRight - q1ClipLeft);
+      const q1ClipH = Math.max(0, q1ClipBottom - q1ClipTop);
+
       ctx.save();
+      if (q1ClipW > 0 && q1ClipH > 0) {
+        ctx.beginPath();
+        ctx.rect(q1ClipLeft, q1ClipTop, q1ClipW, q1ClipH);
+        ctx.clip();
+      }
       // Hollow target ring + crisp 2.2px pinpoint right on the exact wick tip
       ctx.strokeStyle = seedColor;
       ctx.lineWidth = 1.8;
@@ -2640,8 +2665,14 @@ export const GannCanvas: React.FC = () => {
       const bH = 18;
       let bX = sx + 14;
       let bY = sp.polarity === "HIGH" ? sy - 24 : sy + 10;
-      if (bX + bW > width - 95) bX = sx - bW - 14;
-      if (bY < 38) bY = sy + 14;
+      if (bX + bW > q1ClipRight - 6) bX = sx - bW - 14;
+      if (bX < q1ClipLeft + 4) bX = q1ClipLeft + 4;
+      if (bY < q1ClipTop + 44) bY = sy + 14;
+      if (bY + bH > q1ClipBottom - 4) bY = Math.max(q1ClipTop + 4, q1ClipBottom - bH - 4);
+      // Dodge top-right BaseUnitCornerReadout HUD (P1-2)
+      if (bX + bW > q1ClipRight - 332 && bY < q1ClipTop + 136) {
+        bY = Math.min(q1ClipBottom - bH - 4, q1ClipTop + 140);
+      }
 
       ctx.fillStyle = "rgba(247, 246, 240, 0.96)";
       ctx.strokeStyle = seedColor;
@@ -2970,11 +3001,16 @@ export const GannCanvas: React.FC = () => {
     } | null = null;
     if (tieredSeeds.length > 0 && !isAngleDrawMode && !isLineDrawActive && !isSeedPickActive) {
       const activeTf = timePerUnit || "1D";
+      const seedQ1Left = Math.max(mainLeft, Math.round(pan.x));
+      const seedQ1Bottom = Math.min(mainBottom, Math.round(pan.y));
       let nearestDist = 14;
       for (const sd of tieredSeeds) {
         if (!isSeedVisibleOnTimeframe(sd, activeTf)) continue;
-        const sdCol = resolveSeedDisplayCol(sd, candles, activeTf);
+        const sdCol = resolveSeedDisplayColInRange(sd, candles, activeTf);
+        if (sdCol === null) continue;
         const pt = worldToScreen(sdCol * baseUnit, priceToWorldY(Math.max(0, sd.price)));
+        // Ignore seeds clipped behind rulers or outside visible Quadrant I (P1-3)
+        if (pt.x < seedQ1Left || pt.x > mainRight || pt.y < mainTop || pt.y > seedQ1Bottom) continue;
         const d = Math.hypot(cursorScreen.x - pt.x, cursorScreen.y - pt.y);
         if (d <= nearestDist) {
           nearestDist = d;
@@ -2982,8 +3018,6 @@ export const GannCanvas: React.FC = () => {
         }
       }
       if (hoveredSeedAnchor) {
-        const seedQ1Left = Math.max(mainLeft, Math.round(pan.x));
-        const seedQ1Bottom = Math.min(mainBottom, Math.round(pan.y));
         const sdCoord = formatAnchorCoordinate(
           hoveredSeedAnchor.seed.date,
           hoveredSeedAnchor.col,
@@ -3958,6 +3992,19 @@ export const GannCanvas: React.FC = () => {
       const rect = container.getBoundingClientRect();
       const screenX = e.clientX - rect.left;
       const screenY = e.clientY - rect.top;
+      // Reject clicks landing on axis rulers so seeds only attach inside the Quadrant I plot area (P2-1)
+      const leftMargin = showLeftAxis ? 84 : 0;
+      const rightMargin = showRightAxis ? 88 : 0;
+      const topMargin = showTopAxis ? 30 : 0;
+      const bottomMargin = showBottomAxis ? 32 : 0;
+      if (
+        screenX < leftMargin ||
+        screenX > rect.width - rightMargin ||
+        screenY < topMargin ||
+        screenY > rect.height - bottomMargin
+      ) {
+        return;
+      }
       const worldX = (screenX - pan.x) / zoom;
       const worldY = (pan.y - screenY) / zoom;
       const clickedPrice = Math.max(0, worldToPrice(worldY));
@@ -3972,7 +4019,7 @@ export const GannCanvas: React.FC = () => {
         currentTimeframe: timePerUnit || "1D",
       });
 
-      const activeSym = DataDisplayCoordinator.getState().activeSymbol || "NIFTY 50";
+      const activeSym = (useGridState.getState().activeSymbol || DataDisplayCoordinator.getState().activeSymbol || "NIFTY 50").trim().toUpperCase();
       const created = addTieredSeed({
         tier: activeTieredSeedPick.tier,
         polarity: activeTieredSeedPick.polarity,
@@ -3997,6 +4044,7 @@ export const GannCanvas: React.FC = () => {
         tier: created.tier,
         polarity: created.polarity,
         date: created.date,
+        gridCol: created.gridCol,
         price: created.price,
         inspectTimeframe: created.resolvedTimeframe,
         timestamp: Date.now(),
@@ -4007,6 +4055,9 @@ export const GannCanvas: React.FC = () => {
         const expectedSymbol = activeSym;
         const initialDate = created.date;
         const initialPrice = created.price;
+        seedDrilldownAbortRef.current?.abort();
+        const controller = new AbortController();
+        seedDrilldownAbortRef.current = controller;
         void resolveExact1mTurningBarAsync({
           symbol: expectedSymbol,
           clickedTimestamp: resolved.nearCandle.timestamp,
@@ -4014,11 +4065,14 @@ export const GannCanvas: React.FC = () => {
           polarity: created.polarity,
           fallbackDate: initialDate,
           fallbackPrice: initialPrice,
+          signal: controller.signal,
         }).then((refined) => {
-          if (!refined.refined) return;
-          // Guard against symbol switch, deleted seed, or user-edited seed before applying async refinement
-          if (DataDisplayCoordinator.getState().activeSymbol !== expectedSymbol) return;
+          if (controller.signal.aborted || !refined.refined) return;
+          // Guard against symbol switch, deleted seed, or user-edited seed before applying async refinement (P0-3)
+          const coordSym = (DataDisplayCoordinator.getState().activeSymbol || "").trim().toUpperCase();
           const liveState = useGridState.getState();
+          const storeSym = (liveState.activeSymbol || "").trim().toUpperCase();
+          if (coordSym !== expectedSymbol || storeSym !== expectedSymbol) return;
           const currentSeed = liveState.tieredSeeds.find((s) => s.id === created.id);
           if (!currentSeed) return;
           if (currentSeed.date !== initialDate || currentSeed.price !== initialPrice) return;
@@ -4037,6 +4091,7 @@ export const GannCanvas: React.FC = () => {
               tier: created.tier,
               polarity: created.polarity,
               date: refined.date,
+              gridCol: created.gridCol,
               price: refined.price,
               inspectTimeframe: "1m",
               timestamp: Date.now(),
@@ -4835,7 +4890,7 @@ export const GannCanvas: React.FC = () => {
             <strong>
               {formatAnchorCoordinate(
                 seedPlacementBanner.date || undefined,
-                0,
+                seedPlacementBanner.gridCol ?? 0,
                 seedPlacementBanner.price,
                 candles,
                 timePerUnit || "1D",

@@ -404,6 +404,15 @@ class MenuBarControllerClass {
       const active = useGridState.getState().activeToolbarPanel;
       if (active === "NONE") return;
       if (document.querySelector('[role="dialog"][aria-modal="true"], [data-rename-dialog]')) return;
+      // Let inline <input>/<textarea> inside an open shelf handle Escape first (e.g. SeedPopover inline rename — P1-9)
+      const focused = document.activeElement as HTMLElement | null;
+      if (
+        focused &&
+        (focused.tagName === "INPUT" || focused.tagName === "TEXTAREA") &&
+        containerRef.current?.contains(focused)
+      ) {
+        return;
+      }
       if (e.key === "Escape") {
         e.preventDefault();
         e.stopPropagation();

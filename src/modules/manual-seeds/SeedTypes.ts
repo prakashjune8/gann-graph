@@ -41,6 +41,7 @@ export interface SeedPlacementBanner {
   tier: SeedTier;
   polarity: SeedPolarity;
   date: string;
+  gridCol?: number;
   price: number;
   inspectTimeframe: "1D" | "1m";
   timestamp: number;

@@ -1908,9 +1908,12 @@ export const DraftingToolbar: React.FC<DraftingToolbarProps> = ({
 
         {/* Compact Top-Bar 3-Tier Manual Seeds Button */}
         <button
+          type="button"
+          aria-expanded={isSeedModalOpen}
+          aria-haspopup="dialog"
           onClick={() => {
-            setOpenMenu("NONE");
-            setIsSeedModalOpen((prev) => !prev);
+            setIsMoreMenuOpen(false);
+            MenuBarController.toggleFrontline("SEEDS");
           }}
           onContextMenu={onRenameContext("frontline.SEEDS", "Seeds", "Frontline Seeds Menu")}
           style={MenuBarUISupport.getFrontlinePillStyle({
