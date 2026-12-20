@@ -15,7 +15,11 @@ import {
   DEFAULT_TRANSPARENT_OVERLAY_CONFIG,
   sanitizeTransparentOverlayConfig,
 } from "../modules/transparent-overlay";
-import { Master360CircleConfig } from "../modules/master-360-circle";
+import {
+  Master360CircleConfig,
+  DEFAULT_MASTER_360_CIRCLE_CONFIG,
+  sanitizeMaster360CircleConfig,
+} from "../modules/master-360-circle";
 import {
   IndependentLineDrawing,
   LineDiskBridge,
@@ -183,6 +187,7 @@ const wsDirtySymbols = new Set<string>();
 const wsClearedSymbols = new Set<string>();
 const wsDirtyChartModeSymbols = new Set<string>();
 const wsTouchedOverlaySymbols = new Set<string>();
+const wsTouchedMaster360Symbols = new Set<string>();
 
 export function hasWorkspacesHydratedFromDisk(): boolean {
   return wsHydratedFromDesktop;
@@ -272,6 +277,8 @@ async function hydrateWorkspacesFromDesktopDisk(): Promise<void> {
             chartMode: sanitizeChartMode((snap as ScriptWorkspaceSnapshot).chartMode),
             xAxisTimeMode: sanitizeXAxisTimeMode((snap as ScriptWorkspaceSnapshot).xAxisTimeMode),
             importantDateToggles: sanitizeImportantDateToggles((snap as ScriptWorkspaceSnapshot).importantDateToggles),
+            transparentOverlay: sanitizeTransparentOverlayConfig((snap as ScriptWorkspaceSnapshot).transparentOverlay),
+            master360Circle: sanitizeMaster360CircleConfig((snap as ScriptWorkspaceSnapshot).master360Circle),
           };
         }
       }
@@ -311,6 +318,10 @@ async function hydrateWorkspacesFromDesktopDisk(): Promise<void> {
                 loc.transparentOverlay?.enabled || wsTouchedOverlaySymbols.has(dirtySym)
                   ? sanitizeTransparentOverlayConfig(loc.transparentOverlay)
                   : sanitizeTransparentOverlayConfig(diskBase.transparentOverlay),
+              master360Circle:
+                loc.master360Circle?.enabled || wsTouchedMaster360Symbols.has(dirtySym)
+                  ? sanitizeMaster360CircleConfig(loc.master360Circle)
+                  : sanitizeMaster360CircleConfig(diskBase.master360Circle),
               circleDegreeAnchorDate:
                 sanitizeIsoAnchorDate(loc.circleDegreeAnchorDate) ??
                 sanitizeIsoAnchorDate(diskBase.circleDegreeAnchorDate),
@@ -360,6 +371,7 @@ async function hydrateWorkspacesFromDesktopDisk(): Promise<void> {
       wsClearedSymbols.clear();
       wsDirtyChartModeSymbols.clear();
       wsTouchedOverlaySymbols.clear();
+      wsTouchedMaster360Symbols.clear();
       wsHydratedFromDesktop = true;
       if (hadDirty) {
         flushWorkspacesToDesktopDisk();
@@ -472,6 +484,7 @@ export function saveScriptWorkspace(symbol: string, snap: ScriptWorkspaceSnapsho
     lineDrawings: cleanLines,
     measurementScaleMode: sanitizeMeasurementScaleMode(snap.measurementScaleMode),
     transparentOverlay: sanitizeTransparentOverlayConfig(snap.transparentOverlay),
+    master360Circle: sanitizeMaster360CircleConfig(snap.master360Circle),
     importantDateToggles: sanitizeImportantDateToggles(snap.importantDateToggles),
     circleDegreeAnchorDate: sanitizeIsoAnchorDate(snap.circleDegreeAnchorDate),
     monthlyZoneToggles: cleanMonthlyZones,
@@ -486,6 +499,9 @@ export function saveScriptWorkspace(symbol: string, snap: ScriptWorkspaceSnapsho
   if (meaningful) {
     if (!wsHydratedFromDesktop && all[key]?.transparentOverlay?.enabled !== sanitizedSnap.transparentOverlay.enabled) {
       wsTouchedOverlaySymbols.add(key);
+    }
+    if (!wsHydratedFromDesktop && all[key]?.master360Circle?.enabled !== sanitizedSnap.master360Circle?.enabled) {
+      wsTouchedMaster360Symbols.add(key);
     }
     all[key] = sanitizedSnap;
     wsClearedSymbols.delete(key);
@@ -505,6 +521,7 @@ export function saveScriptWorkspace(symbol: string, snap: ScriptWorkspaceSnapsho
     wsClearedSymbols.add(key);
     wsDirtySymbols.delete(key);
     wsTouchedOverlaySymbols.add(key);
+    wsTouchedMaster360Symbols.add(key);
     writeAllWorkspaces(all);
   }
 }
@@ -571,6 +588,7 @@ export function loadScriptWorkspace(symbol: string): ScriptWorkspaceSnapshot | n
       customAngles: [],
       lineDrawings: [],
       transparentOverlay: { ...DEFAULT_TRANSPARENT_OVERLAY_CONFIG, enabled: false },
+      master360Circle: { ...DEFAULT_MASTER_360_CIRCLE_CONFIG, enabled: false },
       importantDateToggles: {
         SEASONAL: false,
         ANNIVERSARY: false,
@@ -597,6 +615,7 @@ export function loadScriptWorkspace(symbol: string): ScriptWorkspaceSnapshot | n
     lineDrawings: cleanLines,
     measurementScaleMode: cleanScaleMode,
     transparentOverlay: sanitizeTransparentOverlayConfig(snap?.transparentOverlay),
+    master360Circle: sanitizeMaster360CircleConfig(snap?.master360Circle),
     importantDateToggles: sanitizeImportantDateToggles(snap?.importantDateToggles),
     circleDegreeAnchorDate: sanitizeIsoAnchorDate(snap?.circleDegreeAnchorDate),
     showMonthlyImportantDays: Object.values(

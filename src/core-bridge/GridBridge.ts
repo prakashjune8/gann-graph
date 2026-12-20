@@ -14,6 +14,7 @@
 import { useGridState, GridState } from "../store/useGridState";
 import { Point2D, GridCoord, SwingPoint, CandleData, ChartDisplayMode, ManualSeedPoint } from "../types/gann";
 import { XAxisTimeMode } from "../modules/time-cycles";
+import { Master360CircleConfig } from "../modules/master-360-circle";
 
 export type OverlayRenderer = (
   ctx: CanvasRenderingContext2D,
@@ -83,6 +84,9 @@ export interface IGridBridge {
   // Chart Mode & Feature Dispatchers
   setChartMode(mode: ChartDisplayMode): void;
   setXAxisTimeMode(mode: XAxisTimeMode): void;
+  getMaster360Circle(): Master360CircleConfig;
+  toggleMaster360Circle(): void;
+  updateMaster360Circle(partial: Partial<Master360CircleConfig>): void;
 
   // Manual Seed Accessors & Dispatchers
   getLowestSeed(): ManualSeedPoint | null;
@@ -337,6 +341,18 @@ class CoreGridBridge implements IGridBridge {
 
   clearAllData(): void {
     useGridState.getState().clearAllData();
+  }
+
+  getMaster360Circle(): Master360CircleConfig {
+    return useGridState.getState().master360Circle;
+  }
+
+  toggleMaster360Circle(): void {
+    useGridState.getState().toggleMaster360Circle();
+  }
+
+  updateMaster360Circle(partial: Partial<Master360CircleConfig>): void {
+    useGridState.getState().updateMaster360Circle(partial);
   }
 
   loadSampleDataset(): void {

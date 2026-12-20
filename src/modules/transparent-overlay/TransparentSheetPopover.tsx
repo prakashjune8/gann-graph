@@ -6,6 +6,12 @@ import {
   OVERLAY_PRICE_MULTIPLIERS,
   resolveGeneralSheetSpec,
 } from "./TransparentOverlayEngine";
+import {
+  MASTER_360_SCALE_OPTIONS,
+  MAX_MASTER_360_REPEAT,
+  Master360AnchorSource,
+  Master360Direction,
+} from "../master-360-circle";
 
 interface TransparentSheetPopoverProps {
   buttonStyle: React.CSSProperties;
@@ -24,8 +30,7 @@ export const TransparentSheetPopover: React.FC<TransparentSheetPopoverProps> = (
 }) => {
   const transparentOverlay = useGridState((s) => s.transparentOverlay);
   const updateTransparentOverlay = useGridState((s) => s.updateTransparentOverlay);
-  const master360Circle = useGridState((s) => s.master360Circle);
-  const toggleMaster360Circle = useGridState((s) => s.toggleMaster360Circle);
+  const isMaster360Enabled = useGridState((s) => s.master360Circle.enabled);
   const updateMaster360Circle = useGridState((s) => s.updateMaster360Circle);
   const pricePerUnit = useGridState((s) => s.pricePerUnit);
 
@@ -908,6 +913,7 @@ export const TransparentSheetPopover: React.FC<TransparentSheetPopoverProps> = (
             updateTransparentOverlay({ enabled: false, timeRepeat: 1, priceRepeat: 1 })
           }
           title="Delete / remove the active Transparent Overlay Sheet and reset tiling"
+          onContextMenu={onRenameContext("sheets.DELETE_OVERLAY", "Delete Overlay Sheet", "Delete Active Overlay Sheet Button")}
           style={{
             ...buttonStyle,
             width: "100%",
@@ -920,369 +926,26 @@ export const TransparentSheetPopover: React.FC<TransparentSheetPopoverProps> = (
             fontWeight: "bold",
           }}
         >
-          🗑 Delete Overlay Sheet
+          🗑 {getLabel("sheets.DELETE_OVERLAY", "Delete Overlay Sheet")}
         </button>
       )}
 
-      {/* INTEGRATED MASTER SHEET: Master Chart 360 Circle */}
-      <div
-        style={{
-          marginTop: "2px",
-          paddingTop: "6px",
-          borderTop: "1.5px solid rgba(4, 120, 87, 0.30)",
-          display: "flex",
-          flexDirection: "column",
-          gap: "5px",
-        }}
-      >
-        <div
-          onContextMenu={onRenameContext("sheets.sec.MASTER360", "MASTER 360° CIRCLE CHART", "Master 360 Circle Header")}
-          title="Right-click to rename"
-          style={{
-            fontSize: "9.5px",
-            fontWeight: "bold",
-            color: "#047857",
-            borderBottom: "1px solid rgba(4, 120, 87, 0.22)",
-            paddingBottom: "3px",
-            display: "flex",
-            justifyContent: "space-between",
-            alignItems: "center",
-          }}
-        >
-          <span>{getLabel("sheets.sec.MASTER360", "MASTER 360° CIRCLE CHART")}</span>
-          <span style={{ fontSize: "8.5px", fontWeight: "normal", color: "#546E7A" }}>
-            {master360Circle.enabled
-              ? `${master360Circle.scaleFactor ?? 1}× • ${master360Circle.timeRepeat ?? 1}×${master360Circle.priceRepeat ?? 1}`
-              : "OFF"}
-          </span>
-        </div>
+      {/* ISOLATED MASTER CHART 360° CIRCLE SECTION (P2-6) */}
+      <Master360CircleSection
+        buttonStyle={buttonStyle}
+        getLabel={getLabel}
+        onRenameContext={onRenameContext}
+      />
 
+      {transparentOverlay.enabled && isMaster360Enabled && (
         <button
-          onClick={() => toggleMaster360Circle()}
-          onContextMenu={onRenameContext("sheets.MASTER360", "Master Chart 360 Circle", "Master Chart 360 Circle Toggle")}
-          title="W.D. Gann Master 360° Circle Chart attached to Quadrant I and ₹/sq scale. (Right-click to rename)"
-          style={{
-            ...buttonStyle,
-            display: "flex",
-            alignItems: "center",
-            width: "100%",
-            justifyContent: "space-between",
-            padding: "6px 10px",
-            fontSize: "10px",
-            backgroundColor: master360Circle.enabled ? "#047857" : "#FFFFFF",
-            color: master360Circle.enabled ? "#FFFFFF" : "#1E2A24",
-            borderColor: master360Circle.enabled ? "#047857" : "rgba(4, 120, 87, 0.40)",
-            fontWeight: master360Circle.enabled ? "bold" : "normal",
-          }}
-        >
-          <span>{getLabel("sheets.MASTER360", "Master Chart 360 Circle")}</span>
-          <span style={{ fontSize: "9px", opacity: master360Circle.enabled ? 1 : 0.72 }}>
-            {master360Circle.enabled ? "✓ ON" : "360°"}
-          </span>
-        </button>
-
-        <div
-          style={{
-            display: "flex",
-            alignItems: "center",
-            gap: "6px",
-            fontSize: "8.5px",
-            color: "#312E81",
-          }}
-        >
-          <span style={{ whiteSpace: "nowrap", fontWeight: "bold" }}>360 Opacity:</span>
-          <input
-            type="range"
-            min={15}
-            max={60}
-            step={5}
-            value={Math.round(master360Circle.opacity * 100)}
-            onChange={(e) =>
-              updateMaster360Circle({ opacity: Number(e.target.value) / 100 })
-            }
-            style={{ flex: 1, accentColor: "#312E81", cursor: "pointer" }}
-          />
-          <span style={{ width: "28px", textAlign: "right", fontWeight: "bold", color: "#312E81" }}>
-            {Math.round(master360Circle.opacity * 100)}%
-          </span>
-        </div>
-
-        <div
-          style={{
-            display: "flex",
-            alignItems: "center",
-            gap: "4px",
-            fontSize: "8.5px",
-            color: "#312E81",
-          }}
-        >
-          <span style={{ whiteSpace: "nowrap", fontWeight: "bold" }}>360 Size:</span>
-          {([1, 2, 4, 5] as const).map((sf) => {
-            const isSf = (master360Circle.scaleFactor ?? 1) === sf;
-            return (
-              <button
-                key={sf}
-                onClick={() => updateMaster360Circle({ scaleFactor: sf })}
-                title={`Isotropic 1:1 grid scale (${sf}× = ${72 * sf}×${72 * sf} squares per 360° cycle)`}
-                style={{
-                  ...buttonStyle,
-                  flex: 1,
-                  justifyContent: "center",
-                  padding: "2px 4px",
-                  fontSize: "8.5px",
-                  backgroundColor: isSf ? "#312E81" : "#FFFFFF",
-                  color: isSf ? "#FFFFFF" : "#312E81",
-                  borderColor: isSf ? "#312E81" : "rgba(67, 56, 202, 0.35)",
-                  fontWeight: isSf ? "bold" : "normal",
-                }}
-              >
-                {sf}×
-              </button>
-            );
-          })}
-        </div>
-
-        <div
-          style={{
-            display: "flex",
-            flexWrap: "wrap",
-            alignItems: "center",
-            justifyContent: "space-between",
-            gap: "3px",
-            fontSize: "7.8px",
-            padding: "3px 5px",
-            borderRadius: "3px",
-            backgroundColor: "#F8FAFC",
-            border: "1px solid rgba(30, 41, 59, 0.16)",
-            fontWeight: "bold",
-          }}
-          title="Color code for Master Chart 360 Circle lines"
-        >
-          <span style={{ color: "#047857" }}>□ 360 Box</span>
-          <span style={{ color: "#78350F" }}>━ H</span>
-          <span style={{ color: "#1D4ED8" }}>┃ V</span>
-          <span style={{ color: "#0E7490" }}>╋ 1/3,2/3</span>
-          <span style={{ color: "#EA580C" }}>╳ 45°</span>
-          <span style={{ color: "#DC2626" }}>━ 180°</span>
-        </div>
-
-        {/* Edge-to-Edge Cycle Repeat Controls (+ / −) for Master 360 Circle */}
-        <div
-          style={{
-            display: "flex",
-            flexDirection: "column",
-            gap: "3px",
-            paddingTop: "3px",
-            borderTop: "1px solid rgba(67, 56, 202, 0.18)",
-            fontSize: "8.5px",
-            color: "#312E81",
-          }}
-        >
-          {/* Price (Y-Axis) 360° Cycle Repeat */}
-          <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: "3px" }}>
-            <span style={{ fontWeight: "bold", minWidth: "44px" }}>Y-Cycle:</span>
-            <div style={{ display: "flex", alignItems: "center", gap: "3px", flex: 1, justifyContent: "flex-end" }}>
-              {[1, 2, 3].map((r) => {
-                const active = (master360Circle.priceRepeat ?? 1) === r;
-                return (
-                  <button
-                    key={`m360-p-${r}`}
-                    onClick={() => updateMaster360Circle({ priceRepeat: r })}
-                    title={`Stack ${r}× vertical 360° cycles along Y-axis (repeats after 360°)`}
-                    style={{
-                      ...buttonStyle,
-                      padding: "2px 5px",
-                      fontSize: "8.5px",
-                      backgroundColor: active ? "#312E81" : "#FFFFFF",
-                      color: active ? "#FFFFFF" : "#1E2A24",
-                      borderColor: active ? "#312E81" : "rgba(67, 56, 202, 0.35)",
-                      fontWeight: active ? "bold" : "normal",
-                    }}
-                  >
-                    {r}x
-                  </button>
-                );
-              })}
-              {(master360Circle.priceRepeat ?? 1) > 3 && (
-                <span
-                  style={{
-                    padding: "2px 5px",
-                    fontSize: "8.5px",
-                    fontWeight: "bold",
-                    borderRadius: "3px",
-                    backgroundColor: "#312E81",
-                    color: "#FFFFFF",
-                    border: "1px solid #312E81",
-                  }}
-                >
-                  {master360Circle.priceRepeat}x
-                </span>
-              )}
-              <button
-                onClick={() =>
-                  updateMaster360Circle({
-                    priceRepeat: Math.max(1, (master360Circle.priceRepeat ?? 1) - 1),
-                  })
-                }
-                disabled={(master360Circle.priceRepeat ?? 1) <= 1}
-                title="Subtract −1 vertical 360° cycle on Y-axis (min 1x)"
-                style={{
-                  ...buttonStyle,
-                  padding: "2px 7px",
-                  fontSize: "9.5px",
-                  fontWeight: "bold",
-                  backgroundColor: "#EEF2FF",
-                  color: "#312E81",
-                  borderColor: "#312E81",
-                  opacity: (master360Circle.priceRepeat ?? 1) <= 1 ? 0.45 : 1,
-                  cursor: (master360Circle.priceRepeat ?? 1) <= 1 ? "not-allowed" : "pointer",
-                }}
-              >
-                −
-              </button>
-              <button
-                onClick={() =>
-                  updateMaster360Circle({
-                    priceRepeat: Math.min(12, (master360Circle.priceRepeat ?? 1) + 1),
-                  })
-                }
-                disabled={(master360Circle.priceRepeat ?? 1) >= 12}
-                title="Add +1 vertical 360° cycle above 360° on Y-axis (up to 12x)"
-                style={{
-                  ...buttonStyle,
-                  padding: "2px 7px",
-                  fontSize: "9.5px",
-                  fontWeight: "bold",
-                  backgroundColor: "#E0E7FF",
-                  color: "#312E81",
-                  borderColor: "#312E81",
-                  opacity: (master360Circle.priceRepeat ?? 1) >= 12 ? 0.45 : 1,
-                  cursor: (master360Circle.priceRepeat ?? 1) >= 12 ? "not-allowed" : "pointer",
-                }}
-              >
-                +
-              </button>
-            </div>
-          </div>
-
-          {/* Time (X-Axis) Sheet Repeat */}
-          <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: "3px" }}>
-            <span style={{ fontWeight: "bold", minWidth: "44px" }}>X-Cycle:</span>
-            <div style={{ display: "flex", alignItems: "center", gap: "3px", flex: 1, justifyContent: "flex-end" }}>
-              {[1, 2, 3].map((r) => {
-                const active = (master360Circle.timeRepeat ?? 1) === r;
-                return (
-                  <button
-                    key={`m360-t-${r}`}
-                    onClick={() => updateMaster360Circle({ timeRepeat: r })}
-                    title={`Lay ${r}× sheets edge-to-edge East along X-axis`}
-                    style={{
-                      ...buttonStyle,
-                      padding: "2px 5px",
-                      fontSize: "8.5px",
-                      backgroundColor: active ? "#312E81" : "#FFFFFF",
-                      color: active ? "#FFFFFF" : "#1E2A24",
-                      borderColor: active ? "#312E81" : "rgba(67, 56, 202, 0.35)",
-                      fontWeight: active ? "bold" : "normal",
-                    }}
-                  >
-                    {r}x
-                  </button>
-                );
-              })}
-              {(master360Circle.timeRepeat ?? 1) > 3 && (
-                <span
-                  style={{
-                    padding: "2px 5px",
-                    fontSize: "8.5px",
-                    fontWeight: "bold",
-                    borderRadius: "3px",
-                    backgroundColor: "#312E81",
-                    color: "#FFFFFF",
-                    border: "1px solid #312E81",
-                  }}
-                >
-                  {master360Circle.timeRepeat}x
-                </span>
-              )}
-              <button
-                onClick={() =>
-                  updateMaster360Circle({
-                    timeRepeat: Math.max(1, (master360Circle.timeRepeat ?? 1) - 1),
-                  })
-                }
-                disabled={(master360Circle.timeRepeat ?? 1) <= 1}
-                title="Subtract −1 horizontal sheet on X-axis (min 1x)"
-                style={{
-                  ...buttonStyle,
-                  padding: "2px 7px",
-                  fontSize: "9.5px",
-                  fontWeight: "bold",
-                  backgroundColor: "#EEF2FF",
-                  color: "#312E81",
-                  borderColor: "#312E81",
-                  opacity: (master360Circle.timeRepeat ?? 1) <= 1 ? 0.45 : 1,
-                  cursor: (master360Circle.timeRepeat ?? 1) <= 1 ? "not-allowed" : "pointer",
-                }}
-              >
-                −
-              </button>
-              <button
-                onClick={() =>
-                  updateMaster360Circle({
-                    timeRepeat: Math.min(12, (master360Circle.timeRepeat ?? 1) + 1),
-                  })
-                }
-                disabled={(master360Circle.timeRepeat ?? 1) >= 12}
-                title="Add +1 horizontal sheet East along X-axis (up to 12x)"
-                style={{
-                  ...buttonStyle,
-                  padding: "2px 7px",
-                  fontSize: "9.5px",
-                  fontWeight: "bold",
-                  backgroundColor: "#E0E7FF",
-                  color: "#312E81",
-                  borderColor: "#312E81",
-                  opacity: (master360Circle.timeRepeat ?? 1) >= 12 ? 0.45 : 1,
-                  cursor: (master360Circle.timeRepeat ?? 1) >= 12 ? "not-allowed" : "pointer",
-                }}
-              >
-                +
-              </button>
-            </div>
-          </div>
-        </div>
-
-        {master360Circle.enabled && (
-          <button
-            onClick={() =>
-              updateMaster360Circle({ enabled: false, timeRepeat: 1, priceRepeat: 1 })
-            }
-            title="Delete / remove the active Master Chart 360 Circle overlay and reset cycles"
-            style={{
-              ...buttonStyle,
-              width: "100%",
-              justifyContent: "center",
-              padding: "4px 6px",
-              fontSize: "9px",
-              backgroundColor: "#FEF2F2",
-              borderColor: "#DC2626",
-              color: "#B91C1C",
-              fontWeight: "bold",
-            }}
-          >
-            🗑 Delete Master 360 Circle
-          </button>
-        )}
-      </div>
-
-      {transparentOverlay.enabled && master360Circle.enabled && (
-        <button
+          type="button"
           onClick={() => {
             updateTransparentOverlay({ enabled: false, timeRepeat: 1, priceRepeat: 1 });
             updateMaster360Circle({ enabled: false, timeRepeat: 1, priceRepeat: 1 });
           }}
-          title="Delete / remove all active Transparent Sheets at once"
+          onContextMenu={onRenameContext("sheets.DELETE_ALL", "Delete All Overlay Sheets", "Delete All Overlay Sheets Button")}
+          title="Delete / remove all active Transparent Sheets at once (Right-click to rename)"
           style={{
             ...buttonStyle,
             width: "100%",
@@ -1295,9 +958,468 @@ export const TransparentSheetPopover: React.FC<TransparentSheetPopoverProps> = (
             fontWeight: "bold",
           }}
         >
-          🗑 Delete All Overlay Sheets
+          🗑 {getLabel("sheets.DELETE_ALL", "Delete All Overlay Sheets")}
         </button>
       )}
     </div>
   );
 };
+
+const Master360CircleSection: React.FC<TransparentSheetPopoverProps> = React.memo(({
+  buttonStyle,
+  getLabel,
+  onRenameContext,
+}) => {
+  const master360Circle = useGridState((s) => s.master360Circle);
+  const toggleMaster360Circle = useGridState((s) => s.toggleMaster360Circle);
+  const updateMaster360Circle = useGridState((s) => s.updateMaster360Circle);
+  const pricePerUnit = useGridState((s) => s.pricePerUnit);
+
+  const sfCur = master360Circle.scaleFactor ?? 1;
+  const safePpu = Number.isFinite(pricePerUnit) && pricePerUnit > 0 ? pricePerUnit : 25;
+  const cycleSpanInr = Math.round(72 * sfCur * safePpu);
+  const anchorCur: Master360AnchorSource = master360Circle.anchorSource || "AUTO_SWING";
+  const dirCur: Master360Direction = master360Circle.direction === "DOWN" ? "DOWN" : "UP";
+
+  return (
+    <div
+      style={{
+        marginTop: "2px",
+        paddingTop: "6px",
+        borderTop: "1.5px solid rgba(4, 120, 87, 0.30)",
+        display: "flex",
+        flexDirection: "column",
+        gap: "5px",
+      }}
+    >
+      <div
+        onContextMenu={onRenameContext("sheets.sec.MASTER360", "MASTER 360° CIRCLE CHART", "Master 360 Circle Header")}
+        title="Right-click to rename"
+        style={{
+          fontSize: "9.5px",
+          fontWeight: "bold",
+          color: "#047857",
+          borderBottom: "1px solid rgba(4, 120, 87, 0.22)",
+          paddingBottom: "3px",
+          display: "flex",
+          justifyContent: "space-between",
+          alignItems: "center",
+        }}
+      >
+        <span>{getLabel("sheets.sec.MASTER360", "MASTER 360° CIRCLE CHART")}</span>
+        <span style={{ fontSize: "8.5px", fontWeight: "normal", color: "#546E7A" }}>
+          {master360Circle.enabled
+            ? `${sfCur}× • ${master360Circle.timeRepeat ?? 1}×${master360Circle.priceRepeat ?? 1}`
+            : "OFF"}
+        </span>
+      </div>
+
+      <button
+        type="button"
+        aria-pressed={master360Circle.enabled}
+        onClick={() => toggleMaster360Circle()}
+        onContextMenu={onRenameContext("sheets.MASTER360", "Master Chart 360 Circle", "Master Chart 360 Circle Toggle")}
+        title="W.D. Gann Master 360° Circle Chart attached to Quadrant I and ₹/sq scale. (Right-click to rename)"
+        style={{
+          ...buttonStyle,
+          display: "flex",
+          alignItems: "center",
+          width: "100%",
+          justifyContent: "space-between",
+          padding: "6px 10px",
+          fontSize: "10px",
+          backgroundColor: master360Circle.enabled ? "#047857" : "#FFFFFF",
+          color: master360Circle.enabled ? "#FFFFFF" : "#1E2A24",
+          borderColor: master360Circle.enabled ? "#047857" : "rgba(4, 120, 87, 0.40)",
+          fontWeight: master360Circle.enabled ? "bold" : "normal",
+        }}
+      >
+        <span>{getLabel("sheets.MASTER360", "Master Chart 360 Circle")}</span>
+        <span style={{ fontSize: "9px", opacity: master360Circle.enabled ? 1 : 0.72 }}>
+          {master360Circle.enabled ? "✓ ON" : "360°"}
+        </span>
+      </button>
+
+      {/* Effective ₹/360° Cycle Height & Anchor/Direction Controls (P1-3) */}
+      <div
+        style={{
+          display: "flex",
+          justifyContent: "space-between",
+          alignItems: "center",
+          fontSize: "8px",
+          color: "#047857",
+          fontWeight: "bold",
+          backgroundColor: "#ECFDF5",
+          border: "1px solid rgba(4, 120, 87, 0.22)",
+          borderRadius: "3px",
+          padding: "2px 5px",
+        }}
+      >
+        <span>1 Cycle ({72 * sfCur}×{72 * sfCur} sq)</span>
+        <span>₹{cycleSpanInr.toLocaleString("en-IN")} / 360°</span>
+      </div>
+
+      <div style={{ display: "flex", alignItems: "center", gap: "3px", fontSize: "8.2px", color: "#047857" }}>
+        <span style={{ fontWeight: "bold", minWidth: "38px" }}>Anchor:</span>
+        {(
+          [
+            { id: "AUTO_SWING", label: "Auto" },
+            { id: "LOWEST_SEED", label: "Low" },
+            { id: "HIGHEST_SEED", label: "High" },
+          ] as const
+        ).map((opt) => {
+          const active = anchorCur === opt.id;
+          return (
+            <button
+              key={opt.id}
+              type="button"
+              aria-pressed={active}
+              onClick={() =>
+                updateMaster360Circle({
+                  anchorSource: opt.id,
+                  direction: opt.id === "HIGHEST_SEED" ? "DOWN" : opt.id === "LOWEST_SEED" ? "UP" : dirCur,
+                })
+              }
+              style={{
+                ...buttonStyle,
+                flex: 1,
+                justifyContent: "center",
+                padding: "2px 3px",
+                fontSize: "8px",
+                backgroundColor: active ? "#047857" : "#FFFFFF",
+                color: active ? "#FFFFFF" : "#047857",
+                borderColor: active ? "#047857" : "rgba(4, 120, 87, 0.35)",
+                fontWeight: active ? "bold" : "normal",
+              }}
+            >
+              {opt.label}
+            </button>
+          );
+        })}
+        <button
+          type="button"
+          aria-pressed={dirCur === "DOWN"}
+          onClick={() => updateMaster360Circle({ direction: dirCur === "UP" ? "DOWN" : "UP" })}
+          title="Toggle Master 360° projection direction (Upward from anchor vs Downward from anchor, clipped to ₹0)"
+          style={{
+            ...buttonStyle,
+            padding: "2px 5px",
+            fontSize: "8px",
+            backgroundColor: dirCur === "DOWN" ? "#B91C1C" : "#047857",
+            color: "#FFFFFF",
+            borderColor: dirCur === "DOWN" ? "#B91C1C" : "#047857",
+            fontWeight: "bold",
+          }}
+        >
+          {dirCur === "DOWN" ? "↓ Dn" : "↑ Up"}
+        </button>
+      </div>
+
+      <div
+        style={{
+          display: "flex",
+          alignItems: "center",
+          gap: "6px",
+          fontSize: "8.5px",
+          color: "#312E81",
+        }}
+      >
+        <span style={{ whiteSpace: "nowrap", fontWeight: "bold" }}>360 Opacity:</span>
+        <input
+          type="range"
+          min={15}
+          max={60}
+          step={5}
+          value={Math.round(master360Circle.opacity * 100)}
+          onChange={(e) =>
+            updateMaster360Circle({ opacity: Number(e.target.value) / 100 })
+          }
+          style={{ flex: 1, accentColor: "#312E81", cursor: "pointer" }}
+        />
+        <span style={{ width: "28px", textAlign: "right", fontWeight: "bold", color: "#312E81" }}>
+          {Math.round(master360Circle.opacity * 100)}%
+        </span>
+      </div>
+
+      <div
+        style={{
+          display: "flex",
+          alignItems: "center",
+          gap: "4px",
+          fontSize: "8.5px",
+          color: "#312E81",
+        }}
+      >
+        <span style={{ whiteSpace: "nowrap", fontWeight: "bold" }}>360 Size:</span>
+        {MASTER_360_SCALE_OPTIONS.map((sf) => {
+          const isSf = sfCur === sf;
+          return (
+            <button
+              key={sf}
+              type="button"
+              aria-pressed={isSf}
+              onClick={() => updateMaster360Circle({ scaleFactor: sf })}
+              title={`Isotropic 1:1 grid scale (${sf}× = ${72 * sf}×${72 * sf} squares per 360° cycle)`}
+              style={{
+                ...buttonStyle,
+                flex: 1,
+                justifyContent: "center",
+                padding: "2px 4px",
+                fontSize: "8.5px",
+                backgroundColor: isSf ? "#312E81" : "#FFFFFF",
+                color: isSf ? "#FFFFFF" : "#312E81",
+                borderColor: isSf ? "#312E81" : "rgba(67, 56, 202, 0.35)",
+                fontWeight: isSf ? "bold" : "normal",
+              }}
+            >
+              {sf}×
+            </button>
+          );
+        })}
+      </div>
+
+      <div
+        style={{
+          display: "flex",
+          flexWrap: "wrap",
+          alignItems: "center",
+          justifyContent: "space-between",
+          gap: "3px",
+          fontSize: "7.8px",
+          padding: "3px 5px",
+          borderRadius: "3px",
+          backgroundColor: "#F8FAFC",
+          border: "1px solid rgba(30, 41, 59, 0.16)",
+          fontWeight: "bold",
+        }}
+        title="Color code for Master Chart 360 Circle lines"
+      >
+        <span style={{ color: "#047857" }}>□ 360 Box</span>
+        <span style={{ color: "#78350F" }}>━ H</span>
+        <span style={{ color: "#1D4ED8" }}>┃ V</span>
+        <span style={{ color: "#0E7490" }}>╋ 1/3,2/3</span>
+        <span style={{ color: "#EA580C" }}>╳ 45°</span>
+        <span style={{ color: "#DC2626" }}>╋ 180°</span>
+      </div>
+
+      {/* Edge-to-Edge Cycle Repeat Controls (+ / −) for Master 360 Circle */}
+      <div
+        style={{
+          display: "flex",
+          flexDirection: "column",
+          gap: "3px",
+          paddingTop: "3px",
+          borderTop: "1px solid rgba(67, 56, 202, 0.18)",
+          fontSize: "8.5px",
+          color: "#312E81",
+        }}
+      >
+        {/* Price (Y-Axis) 360° Cycle Repeat */}
+        <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: "3px" }}>
+          <span style={{ fontWeight: "bold", minWidth: "44px" }}>Y-Cycle:</span>
+          <div style={{ display: "flex", alignItems: "center", gap: "3px", flex: 1, justifyContent: "flex-end" }}>
+            {[1, 2, 3].map((r) => {
+              const active = (master360Circle.priceRepeat ?? 1) === r;
+              return (
+                <button
+                  key={`m360-p-${r}`}
+                  type="button"
+                  aria-pressed={active}
+                  onClick={() => updateMaster360Circle({ priceRepeat: r })}
+                  title={`Stack ${r}× vertical 360° cycles along Y-axis (repeats after 360°)`}
+                  style={{
+                    ...buttonStyle,
+                    padding: "2px 5px",
+                    fontSize: "8.5px",
+                    backgroundColor: active ? "#312E81" : "#FFFFFF",
+                    color: active ? "#FFFFFF" : "#1E2A24",
+                    borderColor: active ? "#312E81" : "rgba(67, 56, 202, 0.35)",
+                    fontWeight: active ? "bold" : "normal",
+                  }}
+                >
+                  {r}x
+                </button>
+              );
+            })}
+            {(master360Circle.priceRepeat ?? 1) > 3 && (
+              <span
+                style={{
+                  padding: "2px 5px",
+                  fontSize: "8.5px",
+                  fontWeight: "bold",
+                  borderRadius: "3px",
+                  backgroundColor: "#312E81",
+                  color: "#FFFFFF",
+                  border: "1px solid #312E81",
+                }}
+              >
+                {master360Circle.priceRepeat}x
+              </span>
+            )}
+            <button
+              type="button"
+              onClick={() =>
+                updateMaster360Circle({
+                  priceRepeat: Math.max(1, (master360Circle.priceRepeat ?? 1) - 1),
+                })
+              }
+              disabled={(master360Circle.priceRepeat ?? 1) <= 1}
+              title="Subtract −1 vertical 360° cycle on Y-axis (min 1x)"
+              style={{
+                ...buttonStyle,
+                padding: "2px 7px",
+                fontSize: "9.5px",
+                fontWeight: "bold",
+                backgroundColor: "#EEF2FF",
+                color: "#312E81",
+                borderColor: "#312E81",
+                opacity: (master360Circle.priceRepeat ?? 1) <= 1 ? 0.45 : 1,
+                cursor: (master360Circle.priceRepeat ?? 1) <= 1 ? "not-allowed" : "pointer",
+              }}
+            >
+              −
+            </button>
+            <button
+              type="button"
+              onClick={() =>
+                updateMaster360Circle({
+                  priceRepeat: Math.min(MAX_MASTER_360_REPEAT, (master360Circle.priceRepeat ?? 1) + 1),
+                })
+              }
+              disabled={(master360Circle.priceRepeat ?? 1) >= MAX_MASTER_360_REPEAT}
+              title={`Add +1 vertical 360° cycle on Y-axis (up to ${MAX_MASTER_360_REPEAT}x)`}
+              style={{
+                ...buttonStyle,
+                padding: "2px 7px",
+                fontSize: "9.5px",
+                fontWeight: "bold",
+                backgroundColor: "#E0E7FF",
+                color: "#312E81",
+                borderColor: "#312E81",
+                opacity: (master360Circle.priceRepeat ?? 1) >= MAX_MASTER_360_REPEAT ? 0.45 : 1,
+                cursor: (master360Circle.priceRepeat ?? 1) >= MAX_MASTER_360_REPEAT ? "not-allowed" : "pointer",
+              }}
+            >
+              +
+            </button>
+          </div>
+        </div>
+
+        {/* Time (X-Axis) Sheet Repeat */}
+        <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: "3px" }}>
+          <span style={{ fontWeight: "bold", minWidth: "44px" }}>X-Cycle:</span>
+          <div style={{ display: "flex", alignItems: "center", gap: "3px", flex: 1, justifyContent: "flex-end" }}>
+            {[1, 2, 3].map((r) => {
+              const active = (master360Circle.timeRepeat ?? 1) === r;
+              return (
+                <button
+                  key={`m360-t-${r}`}
+                  type="button"
+                  aria-pressed={active}
+                  onClick={() => updateMaster360Circle({ timeRepeat: r })}
+                  title={`Lay ${r}× sheets edge-to-edge East along X-axis`}
+                  style={{
+                    ...buttonStyle,
+                    padding: "2px 5px",
+                    fontSize: "8.5px",
+                    backgroundColor: active ? "#312E81" : "#FFFFFF",
+                    color: active ? "#FFFFFF" : "#1E2A24",
+                    borderColor: active ? "#312E81" : "rgba(67, 56, 202, 0.35)",
+                    fontWeight: active ? "bold" : "normal",
+                  }}
+                >
+                  {r}x
+                </button>
+              );
+            })}
+            {(master360Circle.timeRepeat ?? 1) > 3 && (
+              <span
+                style={{
+                  padding: "2px 5px",
+                  fontSize: "8.5px",
+                  fontWeight: "bold",
+                  borderRadius: "3px",
+                  backgroundColor: "#312E81",
+                  color: "#FFFFFF",
+                  border: "1px solid #312E81",
+                }}
+              >
+                {master360Circle.timeRepeat}x
+              </span>
+            )}
+            <button
+              type="button"
+              onClick={() =>
+                updateMaster360Circle({
+                  timeRepeat: Math.max(1, (master360Circle.timeRepeat ?? 1) - 1),
+                })
+              }
+              disabled={(master360Circle.timeRepeat ?? 1) <= 1}
+              title="Subtract −1 horizontal sheet on X-axis (min 1x)"
+              style={{
+                ...buttonStyle,
+                padding: "2px 7px",
+                fontSize: "9.5px",
+                fontWeight: "bold",
+                backgroundColor: "#EEF2FF",
+                color: "#312E81",
+                borderColor: "#312E81",
+                opacity: (master360Circle.timeRepeat ?? 1) <= 1 ? 0.45 : 1,
+                cursor: (master360Circle.timeRepeat ?? 1) <= 1 ? "not-allowed" : "pointer",
+              }}
+            >
+              −
+            </button>
+            <button
+              type="button"
+              onClick={() =>
+                updateMaster360Circle({
+                  timeRepeat: Math.min(MAX_MASTER_360_REPEAT, (master360Circle.timeRepeat ?? 1) + 1),
+                })
+              }
+              disabled={(master360Circle.timeRepeat ?? 1) >= MAX_MASTER_360_REPEAT}
+              title={`Add +1 horizontal sheet East along X-axis (up to ${MAX_MASTER_360_REPEAT}x)`}
+              style={{
+                ...buttonStyle,
+                padding: "2px 7px",
+                fontSize: "9.5px",
+                fontWeight: "bold",
+                backgroundColor: "#E0E7FF",
+                color: "#312E81",
+                borderColor: "#312E81",
+                opacity: (master360Circle.timeRepeat ?? 1) >= MAX_MASTER_360_REPEAT ? 0.45 : 1,
+                cursor: (master360Circle.timeRepeat ?? 1) >= MAX_MASTER_360_REPEAT ? "not-allowed" : "pointer",
+              }}
+            >
+              +
+            </button>
+          </div>
+        </div>
+      </div>
+
+      {master360Circle.enabled && (
+        <button
+          type="button"
+          onClick={() =>
+            updateMaster360Circle({ enabled: false, timeRepeat: 1, priceRepeat: 1 })
+          }
+          onContextMenu={onRenameContext("sheets.DELETE_MASTER360", "Delete Master 360 Circle", "Delete Master 360 Circle Button")}
+          title="Delete / remove the active Master Chart 360 Circle overlay and reset cycles (Right-click to rename)"
+          style={{
+            ...buttonStyle,
+            width: "100%",
+            justifyContent: "center",
+            padding: "4px 6px",
+            fontSize: "9px",
+            backgroundColor: "#FEF2F2",
+            borderColor: "#DC2626",
+            color: "#B91C1C",
+            fontWeight: "bold",
+          }}
+        >
+          🗑 {getLabel("sheets.DELETE_MASTER360", "Delete Master 360 Circle")}
+        </button>
+      )}
+    </div>
+  );
+});

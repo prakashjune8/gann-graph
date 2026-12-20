@@ -31,7 +31,11 @@ import {
   TbdDegreeMarker,
 } from "../modules/time-by-degrees";
 import { renderTransparentOverlaySheet, computeOverlayScreenBounds } from "../modules/transparent-overlay";
-import { renderMaster360CircleSheet } from "../modules/master-360-circle";
+import {
+  renderMaster360CircleSheet,
+  computeMaster360ScreenBounds,
+  getMaster360CellValue,
+} from "../modules/master-360-circle";
 import {
   renderIndependentLineDrawings,
   renderPendingLinePreview,
@@ -1448,7 +1452,7 @@ export const GannCanvas: React.FC = () => {
       });
     }
 
-    // 5a2b. Experimental Isolated Test Sheet: Master Chart 360 Circle (W.D. Gann Page 401 Square of 12)
+    // 5a2b. Independent Master Chart 360° Circle (W.D. Gann Page 401 Square of 12)
     if (master360Circle.enabled) {
       const ovTopClip = showTopAxis ? 30 : 0;
       const ovLeftClip = Math.max(mainLeft, Math.round(pan.x));
@@ -1458,6 +1462,7 @@ export const GannCanvas: React.FC = () => {
         config: master360Circle,
         lowestSeed,
         highestSeed,
+        tieredSeeds,
         candles,
         timePerUnit,
         baseUnit,
@@ -1490,7 +1495,7 @@ export const GannCanvas: React.FC = () => {
         const by = Math.round(topRulerClip + 76) + 0.5;
         const cornerHudReserve = showRightAxis ? 328 : 336;
         const hudSafeRight =
-          transparentOverlay.enabled || width < 1380
+          transparentOverlay.enabled || master360Circle.enabled || width < 1380
             ? mainRight - cornerHudReserve
             : mainRight - 2;
         const tbdBadgeRightBound = Math.max(q1ClipLeft, hudSafeRight);
@@ -2653,12 +2658,149 @@ export const GannCanvas: React.FC = () => {
       return;
     }
 
-    // 1c. Independent Free-Moving Precision Cursor INSIDE Active Transparent Sheet Overlay
+    // 1c. Independent Free-Moving Precision Cursor INSIDE Active Master 360° Circle (topmost) or Transparent Sheet Overlay
     // Moves smoothly pixel-by-pixel without snapping to the outside graph grid so marking inside the overlay is effortless.
     const { cursorScreen, cursorGrid } = useGridState.getState();
     let handledInsideOverlay = false;
 
-    if (isHovered && !isAngleDrawMode && !isLineDrawActive && transparentOverlay.enabled) {
+    if (isHovered && !isAngleDrawMode && !isLineDrawActive && master360Circle.enabled) {
+      const mBounds = computeMaster360ScreenBounds({
+        config: master360Circle,
+        lowestSeed,
+        highestSeed,
+        tieredSeeds,
+        candles,
+        timePerUnit,
+        baseUnit,
+        pricePerUnit: safePricePerUnit,
+        worldToScreen,
+        priceToWorldY,
+      });
+
+      if (mBounds) {
+        const leftRulerW = showLeftAxis ? 84 : 0;
+        const rightRulerW = showRightAxis ? 88 : 0;
+        const topRulerH = showTopAxis ? 30 : 0;
+        const bottomRulerH = showBottomAxis ? 32 : 0;
+        const visLeft = Math.max(leftRulerW, Math.round(pan.x), mBounds.rectLeft);
+        const visRight = Math.min(width - rightRulerW, mBounds.rectRight);
+        const visTop = Math.max(topRulerH, mBounds.rectTop);
+        const visBottom = Math.min(height - bottomRulerH, Math.round(pan.y), mBounds.rectBottom);
+
+        const sx = cursorScreen.x;
+        const sy = cursorScreen.y;
+
+        if (sx >= visLeft && sx <= visRight && sy >= visTop && sy <= visBottom) {
+          handledInsideOverlay = true;
+          prevInOverlayCursorRef.current = true;
+          ctx.clearRect(0, 0, width, height);
+          prevDirtyRectsRef.current = null;
+
+          const ovW = Math.max(1, mBounds.rectRight - mBounds.rectLeft);
+          const ovH = Math.max(1, mBounds.rectBottom - mBounds.rectTop);
+          const fracX = Math.max(0, Math.min(0.999999, (sx - mBounds.rectLeft) / ovW));
+          const rawFracY = Math.max(0, Math.min(0.999999, (mBounds.rectBottom - sy) / ovH));
+
+          const totalColsAll = 12 * mBounds.timeRepeat;
+          const totalRowsAll = 24 * mBounds.priceRepeat;
+          const globalCol0 = Math.min(totalColsAll - 1, Math.floor(fracX * totalColsAll));
+          const tileX = Math.floor(globalCol0 / 12);
+          const localCol1 = (globalCol0 % 12) + 1;
+          const colDeg = localCol1 * 30;
+
+          const rawRow0 = Math.min(totalRowsAll - 1, Math.floor(rawFracY * totalRowsAll));
+          const tileY = mBounds.direction === "DOWN"
+            ? Math.floor((totalRowsAll - 1 - rawRow0) / 24)
+            : Math.floor(rawRow0 / 24);
+          const localRow1 = (rawRow0 % 24) + 1;
+          const cellVal = getMaster360CellValue(globalCol0 + 1, localRow1);
+
+          const freePrice = Math.max(0, mBounds.priceLow + rawFracY * (mBounds.priceHigh - mBounds.priceLow));
+          const freeCol = Math.max(0, Math.round(mBounds.colStart + fracX * (mBounds.colEnd - mBounds.colStart)));
+          const freeDate = resolveDateForGridCol(candles, freeCol, timePerUnit);
+
+          ctx.save();
+          ctx.beginPath();
+          ctx.rect(visLeft, visTop, Math.max(0, visRight - visLeft), Math.max(0, visBottom - visTop));
+          ctx.clip();
+
+          const snappedSx = Math.round(sx) + 0.5;
+          const snappedSy = Math.round(sy) + 0.5;
+          ctx.strokeStyle = mBounds.primaryStroke;
+          ctx.globalAlpha = 0.85;
+          ctx.lineWidth = 1.1;
+          ctx.setLineDash([3, 3]);
+          ctx.beginPath();
+          ctx.moveTo(snappedSx, visTop);
+          ctx.lineTo(snappedSx, visBottom);
+          ctx.moveTo(visLeft, snappedSy);
+          ctx.lineTo(visRight, snappedSy);
+          ctx.stroke();
+
+          ctx.setLineDash([]);
+          ctx.globalAlpha = 1.0;
+          ctx.strokeStyle = mBounds.primaryStroke;
+          ctx.lineWidth = 1.5;
+          ctx.beginPath();
+          ctx.arc(sx, sy, 6, 0, Math.PI * 2);
+          ctx.stroke();
+
+          ctx.fillStyle = mBounds.primaryStroke;
+          ctx.beginPath();
+          ctx.arc(sx, sy, 2, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.restore();
+
+          ctx.save();
+          const mCoordText = formatAnchorCoordinate(
+            freeDate,
+            freeCol,
+            freePrice,
+            candles,
+            timePerUnit || "1D",
+            measurementScaleMode
+          );
+          const tileTag = mBounds.timeRepeat > 1 || mBounds.priceRepeat > 1 ? ` T(${tileX + 1},${tileY + 1})` : "";
+          const mBadge = `[${mBounds.sheetTitle}${tileTag}] ${colDeg}° R${localRow1} #${cellVal} | ${mCoordText}`;
+          ctx.font = "bold 9.5px 'Courier New', Courier, monospace";
+          const txtW = ctx.measureText(mBadge).width;
+          const bW = txtW + 12;
+          const bH = 18;
+          let bX = sx + 12;
+          let bY = sy - 24;
+          if (bX + bW > width - rightRulerW - 6) bX = Math.max(leftRulerW + 6, sx - bW - 12);
+          if (bY < topRulerH + 6) bY = sy + 12;
+          bY = Math.min(bY, height - bottomRulerH - bH - 4);
+          const cornerHudBottom = topRulerH + (transparentOverlay.enabled ? 136 : 96);
+          const cornerHudLeft = width - rightRulerW - 332;
+          if (bY < cornerHudBottom && bX + bW > cornerHudLeft) {
+            const shiftedLeft = sx - bW - 12;
+            if (shiftedLeft >= leftRulerW + 6 && shiftedLeft + bW <= cornerHudLeft) {
+              bX = shiftedLeft;
+            } else {
+              bY = Math.min(height - bottomRulerH - bH - 4, Math.max(bY, cornerHudBottom + 4));
+            }
+          }
+
+          ctx.fillStyle = "rgba(250, 249, 245, 0.96)";
+          ctx.strokeStyle = mBounds.primaryStroke;
+          ctx.lineWidth = 1.3;
+          ctx.beginPath();
+          if (ctx.roundRect) ctx.roundRect(bX, bY, bW, bH, 4);
+          else ctx.rect(bX, bY, bW, bH);
+          ctx.fill();
+          ctx.stroke();
+
+          ctx.fillStyle = mBounds.primaryStroke;
+          ctx.textAlign = "left";
+          ctx.textBaseline = "middle";
+          ctx.fillText(mBadge, bX + 6, bY + bH / 2 + 0.5);
+          ctx.restore();
+        }
+      }
+    }
+
+    if (!handledInsideOverlay && isHovered && !isAngleDrawMode && !isLineDrawActive && transparentOverlay.enabled) {
       const ovBounds = computeOverlayScreenBounds({
         config: transparentOverlay,
         lowestSeed,
@@ -3013,8 +3155,9 @@ export const GannCanvas: React.FC = () => {
       if (bX + bW > width - rightRulerWidth - 4) bX = cx - bW - 8;
       bX = Math.max(leftRulerWidth + 4, Math.min(width - rightRulerWidth - bW - 4, bX));
       if (bY < topRulerHeight + 14) bY = cy + 18;
-      // Keep crosshair HUD clear of top-right BaseUnitCornerReadout (P2-9)
-      const cornerHudBottom = topRulerHeight + (transparentOverlay.enabled ? 96 : 56);
+      // Keep crosshair HUD clear of top-right BaseUnitCornerReadout (P2-5, P2-9)
+      const activeOverlayCardCount = (transparentOverlay.enabled ? 1 : 0) + (master360Circle.enabled ? 1 : 0);
+      const cornerHudBottom = topRulerHeight + (activeOverlayCardCount >= 2 ? 136 : activeOverlayCardCount === 1 ? 96 : 56);
       if (bY - 11 < cornerHudBottom && bX + bW > mainRight - 332) {
         const shiftedLeft = cx - bW - 8;
         if (shiftedLeft >= leftRulerWidth + 4 && shiftedLeft + bW <= mainRight - 332) {

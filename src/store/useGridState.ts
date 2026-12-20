@@ -41,6 +41,7 @@ import {
 } from "../modules/transparent-overlay";
 
 const userTouchedTransparentOverlaySymbols = new Set<string>();
+const userTouchedMaster360Symbols = new Set<string>();
 const userTouchedXAxisTimeSymbols = new Set<string>();
 const userTouchedImportantDateSymbols = new Set<string>();
 const userTouchedCircleAnchorSymbols = new Set<string>();
@@ -75,9 +76,7 @@ function scheduleTransparentOverlayWorkspaceSave(
 import {
   Master360CircleConfig,
   DEFAULT_MASTER_360_CIRCLE_CONFIG,
-  clampMaster360Opacity,
-  clampMaster360ScaleFactor,
-  clampMaster360Repeat,
+  sanitizeMaster360CircleConfig,
 } from "../modules/master-360-circle";
 import {
   IndependentLineDrawing,
@@ -640,38 +639,44 @@ export const useGridState = create<GridState>((set, get) => ({
   // Transparent Overlay Sheet State & Actions
   transparentOverlay: { ...DEFAULT_TRANSPARENT_OVERLAY_CONFIG },
 
-  // Experimental Isolated Test Sheet: Master Chart 360 Circle
+  // Independent Master Chart 360° Circle State & Actions
   master360Circle: { ...DEFAULT_MASTER_360_CIRCLE_CONFIG },
-  toggleMaster360Circle: () =>
+  toggleMaster360Circle: () => {
+    const activeSym = (get().activeSymbol || "NIFTY 50").trim().toUpperCase();
+    userTouchedMaster360Symbols.add(activeSym);
     set((s) => ({
-      master360Circle: {
+      master360Circle: sanitizeMaster360CircleConfig({
         ...s.master360Circle,
         enabled: !s.master360Circle.enabled,
-      },
-    })),
-  updateMaster360Circle: (partial) =>
+      }),
+    }));
+    const st = get();
+    scheduleTransparentOverlayWorkspaceSave(
+      st.saveCurrentScriptWorkspace,
+      st.activeSymbol,
+      st.timePerUnit,
+      false
+    );
+  },
+  updateMaster360Circle: (partial) => {
+    const activeSym = (get().activeSymbol || "NIFTY 50").trim().toUpperCase();
+    userTouchedMaster360Symbols.add(activeSym);
+    const keys = Object.keys(partial);
+    const isOpacitySliderOnly = keys.length === 1 && keys[0] === "opacity";
     set((s) => ({
-      master360Circle: {
+      master360Circle: sanitizeMaster360CircleConfig({
         ...s.master360Circle,
         ...partial,
-        opacity:
-          partial.opacity !== undefined
-            ? clampMaster360Opacity(partial.opacity)
-            : s.master360Circle.opacity,
-        scaleFactor:
-          partial.scaleFactor !== undefined
-            ? clampMaster360ScaleFactor(partial.scaleFactor)
-            : clampMaster360ScaleFactor(s.master360Circle.scaleFactor),
-        timeRepeat:
-          partial.timeRepeat !== undefined
-            ? clampMaster360Repeat(partial.timeRepeat)
-            : clampMaster360Repeat(s.master360Circle.timeRepeat),
-        priceRepeat:
-          partial.priceRepeat !== undefined
-            ? clampMaster360Repeat(partial.priceRepeat)
-            : clampMaster360Repeat(s.master360Circle.priceRepeat),
-      },
-    })),
+      }),
+    }));
+    const st = get();
+    scheduleTransparentOverlayWorkspaceSave(
+      st.saveCurrentScriptWorkspace,
+      st.activeSymbol,
+      st.timePerUnit,
+      isOpacitySliderOnly
+    );
+  },
 
   toggleTransparentOverlay: () => {
     const activeSym = (get().activeSymbol || "NIFTY 50").trim().toUpperCase();
@@ -1863,16 +1868,7 @@ export const useGridState = create<GridState>((set, get) => ({
       hoveredLineId: null,
       measurementScaleMode: sanitizeMeasurementScaleMode(snap.measurementScaleMode),
       transparentOverlay: sanitizeTransparentOverlayConfig(snap.transparentOverlay),
-      master360Circle: snap.master360Circle
-        ? {
-            ...DEFAULT_MASTER_360_CIRCLE_CONFIG,
-            enabled: Boolean(snap.master360Circle.enabled),
-            opacity: clampMaster360Opacity(snap.master360Circle.opacity),
-            scaleFactor: clampMaster360ScaleFactor(snap.master360Circle.scaleFactor),
-            timeRepeat: clampMaster360Repeat(snap.master360Circle.timeRepeat),
-            priceRepeat: clampMaster360Repeat(snap.master360Circle.priceRepeat),
-          }
-        : { ...DEFAULT_MASTER_360_CIRCLE_CONFIG, enabled: false },
+      master360Circle: sanitizeMaster360CircleConfig(snap.master360Circle),
       importantDateToggles: sanitizeImportantDateToggles(snap.importantDateToggles),
       circleDegreeAnchorDate: sanitizeIsoAnchorDate(snap.circleDegreeAnchorDate),
       showMonthlyImportantDays: Object.values(cleanMonthlyZones).some(Boolean),
@@ -2445,15 +2441,8 @@ onWorkspacesHydrated(() => {
     if (snap.customAngles && snap.customAngles.length > 0 && s.customAngles.length === 0) {
       updates.customAngles = snap.customAngles;
     }
-    if (snap.master360Circle?.enabled && !s.master360Circle.enabled) {
-      updates.master360Circle = {
-        ...DEFAULT_MASTER_360_CIRCLE_CONFIG,
-        enabled: true,
-        opacity: clampMaster360Opacity(snap.master360Circle.opacity),
-        scaleFactor: clampMaster360ScaleFactor(snap.master360Circle.scaleFactor),
-        timeRepeat: clampMaster360Repeat(snap.master360Circle.timeRepeat),
-        priceRepeat: clampMaster360Repeat(snap.master360Circle.priceRepeat),
-      };
+    if (snap.master360Circle?.enabled && !s.master360Circle.enabled && !userTouchedMaster360Symbols.has(sym)) {
+      updates.master360Circle = sanitizeMaster360CircleConfig(snap.master360Circle);
     }
     if ((snap.customScaleLocked || snap.scaleLockMode === "CUSTOM") && !s.customScaleLocked) {
       if (Number.isFinite(snap.pricePerUnit) && snap.pricePerUnit > 0) {

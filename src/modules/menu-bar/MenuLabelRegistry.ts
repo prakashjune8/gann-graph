@@ -111,6 +111,9 @@ export const MENU_LABEL_DEFINITIONS: readonly MenuLabelDefinition[] = [
   { key: "sheets.PERM_19", group: "SHEETS", defaultLabel: "19", description: "Permanent Chart 19×19 toggle" },
   { key: "sheets.sec.MASTER360", group: "SHEETS", defaultLabel: "MASTER 360° CIRCLE CHART", description: "Master 360 Circle section header" },
   { key: "sheets.MASTER360", group: "SHEETS", defaultLabel: "Master Chart 360 Circle", description: "Master Chart 360 Circle toggle" },
+  { key: "sheets.DELETE_OVERLAY", group: "SHEETS", defaultLabel: "Delete Overlay Sheet", description: "Delete active General/Permanent overlay sheet button" },
+  { key: "sheets.DELETE_MASTER360", group: "SHEETS", defaultLabel: "Delete Master 360 Circle", description: "Delete active Master 360 Circle button" },
+  { key: "sheets.DELETE_ALL", group: "SHEETS", defaultLabel: "Delete All Overlay Sheets", description: "Delete all active overlay sheets button" },
 
   // Time Cycles Components
   { key: "cycles.sec.XAXIS_MODE", group: "TIME_CYCLES", defaultLabel: "X-AXIS TIME DISPLAY", description: "X-Axis Time Display section header" },

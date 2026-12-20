@@ -35,8 +35,9 @@ export const BaseUnitCornerReadout: React.FC = () => {
   const isTransparent = useGridState((s) => s.isBaseUnitCardTransparent);
   const toggleTransparent = useGridState((s) => s.toggleBaseUnitCardTransparent);
 
-  // Active Transparent Sheet Overlay state for the stacked overlay scale readout (gated when overlay is OFF — P2-5)
+  // Active Transparent Sheet & Master 360° Circle states for the stacked overlay scale readout (gated when OFF — P2-5)
   const transparentOverlay = useGridState((s) => (s.transparentOverlay.enabled ? s.transparentOverlay : null));
+  const master360Circle = useGridState((s) => (s.master360Circle.enabled ? s.master360Circle : null));
   const lowestSeed = useGridState((s) => (s.transparentOverlay.enabled ? s.lowestSeed : null));
   const highestSeed = useGridState((s) => (s.transparentOverlay.enabled ? s.highestSeed : null));
   const tieredSeeds = useGridState((s) => (s.transparentOverlay.enabled ? s.tieredSeeds : EMPTY_CANDLES));
@@ -390,6 +391,40 @@ export const BaseUnitCornerReadout: React.FC = () => {
           </span>
           <span style={{ color: "#546E7A", fontSize: "8.5px", flexShrink: 0 }}>
             {overlaySummary.opacityPct}%
+          </span>
+        </div>
+      )}
+      {/* 3. MASTER 360° CIRCLE SCALE CARD — Matching Single-Row 34px Capsule Stacked Below (P2-5) */}
+      {master360Circle && (
+        <div
+          style={{
+            ...sharedCardBase,
+            backgroundColor: isTransparent ? "rgba(247, 246, 240, 0.26)" : "#FAF9F5",
+            border: isTransparent
+              ? "1px solid rgba(4, 120, 87, 0.55)"
+              : "1px solid #047857",
+            display: "flex",
+            alignItems: "center",
+            justifyContent: "space-between",
+            gap: "5px",
+            fontSize: "9.5px",
+            fontWeight: "bold",
+            whiteSpace: "nowrap",
+            overflow: "hidden",
+          }}
+          title={`Master 360° Circle ${master360Circle.scaleFactor ?? 1}× | ${Math.round((master360Circle.opacity ?? 0.4) * 100)}% | Repeats ${master360Circle.timeRepeat ?? 1}×${master360Circle.priceRepeat ?? 1} | 360° Span ₹${Math.round(72 * (master360Circle.scaleFactor ?? 1) * safePpu).toLocaleString("en-IN")}`}
+        >
+          <span style={{ color: "#047857", overflow: "hidden", textOverflow: "ellipsis", minWidth: 0 }}>
+            🧭 Master 360° {master360Circle.scaleFactor ?? 1}×{master360Circle.direction === "DOWN" ? "↓" : "↑"}
+          </span>
+          <span style={{ color: "#1E2A24", flexShrink: 0 }}>
+            {72 * (master360Circle.scaleFactor ?? 1)}×{72 * (master360Circle.scaleFactor ?? 1)}
+          </span>
+          <span style={{ color: "#047857", flexShrink: 0 }}>
+            ₹{Math.round(72 * (master360Circle.scaleFactor ?? 1) * safePpu).toLocaleString("en-IN")}/360°
+          </span>
+          <span style={{ color: "#546E7A", fontSize: "8.5px", flexShrink: 0 }}>
+            {Math.round((master360Circle.opacity ?? 0.4) * 100)}%
           </span>
         </div>
       )}

@@ -493,6 +493,38 @@ class VaultJsApi:
             "customRays": clean_rays,
         }
 
+    def _sanitize_master_360_circle(self, raw_cfg):
+        cfg = raw_cfg if isinstance(raw_cfg, dict) else {}
+        def _clamp_f(val, lo, hi, default):
+            try:
+                f = float(val)
+                return max(lo, min(hi, f)) if math.isfinite(f) else default
+            except (TypeError, ValueError):
+                return default
+        def _clamp_i(val, lo, hi, default):
+            try:
+                f = float(val)
+                return max(lo, min(hi, int(round(f)))) if math.isfinite(f) else default
+            except (TypeError, ValueError):
+                return default
+        raw_sf = cfg.get("scaleFactor")
+        try:
+            sf_val = int(round(float(raw_sf))) if raw_sf is not None and not isinstance(raw_sf, bool) else 1
+        except (TypeError, ValueError):
+            sf_val = 1
+        scale_factor = sf_val if sf_val in (1, 2, 4, 5) else 1
+        anchor_src = cfg.get("anchorSource") if cfg.get("anchorSource") in ("AUTO_SWING", "LOWEST_SEED", "HIGHEST_SEED") else "AUTO_SWING"
+        direction = "DOWN" if cfg.get("direction") == "DOWN" else "UP"
+        return {
+            "enabled": cfg.get("enabled") is True,
+            "opacity": round(_clamp_f(cfg.get("opacity"), 0.15, 0.60, 0.40), 2),
+            "scaleFactor": scale_factor,
+            "timeRepeat": _clamp_i(cfg.get("timeRepeat"), 1, 12, 1),
+            "priceRepeat": _clamp_i(cfg.get("priceRepeat"), 1, 12, 1),
+            "anchorSource": anchor_src,
+            "direction": direction,
+        }
+
     def _sanitize_workspaces_map(self, raw_map):
         clean_map = {}
         if not isinstance(raw_map, dict):
@@ -561,6 +593,7 @@ class VaultJsApi:
             entry["monthlyZoneToggles"] = mz
             entry["showMonthlyImportantDays"] = any(mz.values())
             entry["transparentOverlay"] = self._sanitize_transparent_overlay(entry.get("transparentOverlay"))
+            entry["master360Circle"] = self._sanitize_master_360_circle(entry.get("master360Circle"))
             clean_map[sym_key] = entry
         return clean_map
 

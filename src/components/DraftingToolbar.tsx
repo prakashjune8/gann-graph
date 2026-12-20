@@ -2221,7 +2221,13 @@ export const DraftingToolbar: React.FC<DraftingToolbarProps> = ({
             <span>🪟</span>
             {!barLayout.isCompactViewport && <span>{getLabel("frontline.SHEETS", "Sheet")}</span>}
             {(isTransparentOverlayEnabled || isMaster360Enabled) && (
-              <span style={MenuBarUISupport.getBadgeStyle("#0F766E", "#FFFFFF")}>ON</span>
+              <span style={MenuBarUISupport.getBadgeStyle("#0F766E", "#FFFFFF")}>
+                {isTransparentOverlayEnabled && isMaster360Enabled
+                  ? "2"
+                  : isMaster360Enabled
+                  ? "360°"
+                  : "ON"}
+              </span>
             )}
           </button>
 
