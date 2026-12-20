@@ -43,7 +43,7 @@ export interface CalloutRect {
  * and MCX base metals & energy futures (strictly >= 0, never NaN/Infinity).
  */
 export function formatInrPrice(price: number): string {
-  const safe = Number.isFinite(price) && price >= 0 ? price : 0;
+  const safe = Number.isFinite(price) && price > 0 ? price : 0;
   const maxFrac = safe > 0 && safe < 1 ? 4 : 2;
   return `₹${safe.toLocaleString("en-IN", {
     minimumFractionDigits: 0,
@@ -181,13 +181,13 @@ export function formatElapsedTimeSpan(
   const canonical = spec?.canonical || "1D";
   const tfMin = spec?.minutes ?? 1440;
 
-  if (rawSpan < 1e-4) {
+  if (rounded === 0) {
     return tfMin < 1440 ? "0 bars" : canonical === "1M" ? "0 mos" : canonical === "1W" ? "0 wks" : "0 cal days";
   }
 
   if (tfMin < 1440) {
     const unitLabel = rounded === 1 ? "bar" : "bars";
-    const totalMin = Math.round(rawSpan * tfMin);
+    const totalMin = rounded * tfMin;
     if (totalMin >= 60) {
       const hrs = Math.floor(totalMin / 60);
       const rem = totalMin % 60;
@@ -267,7 +267,7 @@ export function formatTrendlineSpan(
   const rateUnit =
     tfMin < 1440 ? "bar" : canonical === "1M" ? "mo" : canonical === "1W" ? "wk" : "day";
 
-  if (rawSpan >= 1e-4) {
+  if (rawSpan >= 0.5) {
     const signedRate = formatSignedInrDelta(dPrice / rawSpan);
     return `${formatSignedInrDelta(dPrice)} · ${timePart} (${signedRate}/${rateUnit})`;
   }
@@ -376,18 +376,38 @@ export function drawClampedCalloutPill(params: {
     if (occupiedRects.length > 0) {
       const candidate: CalloutRect = { x, y, w, h };
       const step = h + 4;
-      for (let attempt = 0; attempt < 4; attempt++) {
-        const collides = occupiedRects.some((r) => rectsOverlap(candidate, r));
-        if (!collides) break;
-        // Alternate nudging down then up to stay near the anchor while staying in bounds
+      const hStep = w + 6;
+      const collidesAt = (c: CalloutRect) => occupiedRects.some((r) => rectsOverlap(c, r));
+      const minY = x + w > rightHudLeft ? rightHudBottom + 4 : toolbarClearBottom;
+      const maxY = bounds.bottom - h - margin;
+      let placed = !collidesAt(candidate);
+      for (let attempt = 0; attempt < 10 && !placed; attempt++) {
         const dir = attempt % 2 === 0 ? 1 : -1;
         const mult = Math.floor(attempt / 2) + 1;
         const nextY = y + dir * mult * step;
-        const minY = x + w > rightHudLeft ? rightHudBottom + 4 : toolbarClearBottom;
-        if (nextY >= minY && nextY <= bounds.bottom - h - margin) {
-          candidate.y = nextY;
+        if (nextY >= minY && nextY <= maxY) {
+          const trial: CalloutRect = { x, y: nextY, w, h };
+          if (!collidesAt(trial)) {
+            candidate.y = nextY;
+            placed = true;
+          }
         }
       }
+      // Horizontal fallback when all vertical slots are exhausted or out of bounds
+      if (!placed) {
+        for (const sx of [hStep, -hStep, hStep * 2, -hStep * 2]) {
+          const nx = x + sx;
+          if (nx < bounds.left + margin || nx + w > bounds.right - margin) continue;
+          if (nx + w > rightHudLeft && y < rightHudBottom) continue;
+          const trial: CalloutRect = { x: nx, y, w, h };
+          if (!collidesAt(trial)) {
+            candidate.x = nx;
+            placed = true;
+            break;
+          }
+        }
+      }
+      x = candidate.x;
       y = candidate.y;
     }
     occupiedRects.push({ x, y, w, h });

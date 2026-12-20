@@ -135,6 +135,15 @@ const LineDrawingsPopoverList: React.FC<{
         return (
           <div
             key={ln.id}
+            role="button"
+            tabIndex={0}
+            aria-pressed={isSel}
+            onKeyDown={(e) => {
+              if (e.key === "Enter" || e.key === " ") {
+                e.preventDefault();
+                useGridState.getState().setSelectedLineId(isSel ? null : ln.id);
+              }
+            }}
             onClick={() => useGridState.getState().setSelectedLineId(isSel ? null : ln.id)}
             style={{
               display: "flex",
@@ -154,6 +163,26 @@ const LineDrawingsPopoverList: React.FC<{
               <span style={{ color: "#1E2A24", fontWeight: isSel ? "bold" : "normal" }}>
                 <span style={{ color: ln.color, fontWeight: "bold", marginRight: "4px" }}>{icon}</span>
                 {name} #{idx + 1}
+                {ln.type !== "HORIZONTAL" && ln.type !== "VERTICAL" && (
+                  <span
+                    title="Measurement scale captured for this line"
+                    style={{
+                      marginLeft: "5px",
+                      fontSize: "7.5px",
+                      fontWeight: "bold",
+                      color: "#0F766E",
+                      padding: "0 3px",
+                      borderRadius: "3px",
+                      backgroundColor: "rgba(15, 118, 110, 0.12)",
+                    }}
+                  >
+                    {(ln.measurementMode ?? measurementScaleMode) === "PRICE"
+                      ? "₹"
+                      : (ln.measurementMode ?? measurementScaleMode) === "TIME"
+                      ? "⏱"
+                      : "₹+⏱"}
+                  </span>
+                )}
               </span>
               <span
                 style={{
@@ -1753,6 +1782,19 @@ export const DraftingToolbar: React.FC<DraftingToolbarProps> = ({
                 <div
                   role="radiogroup"
                   aria-label="Measurement Scale Mode"
+                  onKeyDown={(e) => {
+                    const order: MeasurementScaleMode[] = ["PRICE", "TIME", "PRICE_TIME"];
+                    const idx = order.indexOf(measurementScaleMode);
+                    let nextIdx = idx;
+                    if (e.key === "ArrowRight" || e.key === "ArrowDown") nextIdx = (idx + 1) % order.length;
+                    else if (e.key === "ArrowLeft" || e.key === "ArrowUp") nextIdx = (idx - 1 + order.length) % order.length;
+                    else return;
+                    e.preventDefault();
+                    const nextMode = order[nextIdx];
+                    useGridState.getState().setMeasurementScaleMode(nextMode);
+                    const el = e.currentTarget.querySelector<HTMLButtonElement>(`[data-scale-mode="${nextMode}"]`);
+                    el?.focus();
+                  }}
                   style={{ display: "grid", gridTemplateColumns: "repeat(3, 1fr)", gap: "3px" }}
                 >
                   {(
@@ -1784,6 +1826,8 @@ export const DraftingToolbar: React.FC<DraftingToolbarProps> = ({
                         type="button"
                         role="radio"
                         aria-checked={isSelectedMode}
+                        data-scale-mode={opt.id}
+                        tabIndex={isSelectedMode ? 0 : -1}
                         onClick={() => MenuBarController.selectMeasurementScale(opt.id)}
                         onContextMenu={onRenameContext(opt.labelKey, opt.defaultLabel, `Measurement Mode: ${opt.defaultLabel}`)}
                         title={`${opt.title} — Click to arm measurement line`}

@@ -194,6 +194,7 @@ const wsDeletedAngleIdsBySymbol = new Map<string, Set<string>>();
 const wsClearedAnglesSymbols = new Set<string>();
 const wsTouchedSeedsSymbols = new Set<string>();
 const wsTouchedLineDrawingsSymbols = new Set<string>();
+const wsTouchedMeasurementScaleSymbols = new Set<string>();
 const wsSessionResetSymbols = new Set<string>();
 
 export function markScaleTouchedForSymbol(symbol: string): void {
@@ -214,6 +215,13 @@ export function markSeedsTouchedForSymbol(symbol: string): void {
   const key = normalizeSymbol(symbol);
   if (key && !isExcludedSymbol(key) && !wsHydratedFromDesktop) {
     wsTouchedSeedsSymbols.add(key);
+  }
+}
+
+export function markMeasurementScaleTouchedForSymbol(symbol: string): void {
+  const key = normalizeSymbol(symbol);
+  if (key && !isExcludedSymbol(key) && !wsHydratedFromDesktop) {
+    wsTouchedMeasurementScaleSymbols.add(key);
   }
 }
 
@@ -324,6 +332,7 @@ async function hydrateWorkspacesFromDesktopDisk(): Promise<void> {
             importantDateToggles: sanitizeImportantDateToggles((snap as ScriptWorkspaceSnapshot).importantDateToggles),
             transparentOverlay: sanitizeTransparentOverlayConfig((snap as ScriptWorkspaceSnapshot).transparentOverlay),
             master360Circle: sanitizeMaster360CircleConfig((snap as ScriptWorkspaceSnapshot).master360Circle),
+            measurementScaleMode: sanitizeMeasurementScaleMode((snap as ScriptWorkspaceSnapshot).measurementScaleMode),
           };
         }
       }
@@ -361,6 +370,11 @@ async function hydrateWorkspacesFromDesktopDisk(): Promise<void> {
                 ? clampPersistedScale(loc.pricePerUnit)
                 : clampPersistedScale(diskBase.pricePerUnit),
               autoFitY: useLocalScale ? loc.autoFitY : diskBase.autoFitY,
+              measurementScaleMode:
+                wsTouchedMeasurementScaleSymbols.has(dirtySym) ||
+                sanitizeMeasurementScaleMode(loc.measurementScaleMode) !== "PRICE_TIME"
+                  ? sanitizeMeasurementScaleMode(loc.measurementScaleMode)
+                  : sanitizeMeasurementScaleMode(diskBase.measurementScaleMode),
               customScaleLocked: useLocalScale ? loc.customScaleLocked : diskBase.customScaleLocked,
               scaleLockMode: useLocalScale ? loc.scaleLockMode : diskBase.scaleLockMode,
               customAngles: (() => {
@@ -451,6 +465,7 @@ async function hydrateWorkspacesFromDesktopDisk(): Promise<void> {
       wsClearedAnglesSymbols.clear();
       wsTouchedSeedsSymbols.clear();
       wsTouchedLineDrawingsSymbols.clear();
+      wsTouchedMeasurementScaleSymbols.clear();
       wsHydratedFromDesktop = true;
       if (hadDirty) {
         flushWorkspacesToDesktopDisk();

@@ -141,7 +141,13 @@ class LineDiskBridgeClass {
     try {
       const res = await loader();
       if (res && res.success) {
-        if (res.bySymbol && typeof res.bySymbol === "object") {
+        // Both primary and .bak corrupt: keep the localStorage mirror authoritative and re-seed disk from it (P2-6)
+        const diskUnrecoverable = res.corruptRecoveryFailed === true;
+        if (diskUnrecoverable) {
+          for (const k of Object.keys(this.bySymbol)) this.dirtySymbols.add(k);
+          for (const k of Object.keys(this.measurementScaleBySymbol)) this.dirtyScaleSymbols.add(k);
+        }
+        if (!diskUnrecoverable && res.bySymbol && typeof res.bySymbol === "object") {
           const merged: Record<string, IndependentLineDrawing[]> = {};
           for (const [sym, list] of Object.entries(res.bySymbol)) {
             if (!isPermittedIndianInstrument(sym)) continue;
@@ -170,7 +176,7 @@ class LineDiskBridgeClass {
           this.deletedIdsBySymbol.clear();
           this.bySymbol = merged;
         }
-        if (res.measurementScaleBySymbol && typeof res.measurementScaleBySymbol === "object") {
+        if (!diskUnrecoverable && res.measurementScaleBySymbol && typeof res.measurementScaleBySymbol === "object") {
           const mergedScale: Record<string, MeasurementScaleMode> = {};
           for (const [sym, mode] of Object.entries(res.measurementScaleBySymbol)) {
             if (!isPermittedIndianInstrument(sym)) continue;

@@ -14,6 +14,7 @@
  */
 
 import { useGridState } from "../../store/useGridState";
+import { sanitizeMeasurementScaleMode } from "../line-tools";
 import {
   loadScriptWorkspace,
   hasWorkspacesHydratedFromDisk,
@@ -631,6 +632,7 @@ class DataDisplayCoordinatorEngine {
       selectedLineId: null,
       hoveredLineId: null,
       activeLineTool: "NONE",
+      measurementScaleMode: sanitizeMeasurementScaleMode(savedWorkspace?.measurementScaleMode),
     });
     gridStore.setActiveSymbol(symbol);
     if (typeof localStorage !== "undefined") {

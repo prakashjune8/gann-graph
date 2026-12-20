@@ -1,6 +1,7 @@
 import { CandleData, ManualSeedPoint } from "../../types/gann";
 import { getTimeframeMinutes, isBullionOrExcluded, parseTimeframeSpec } from "../../utils/indianInstrumentFilter";
 import { TieredSeed, isSeedVisibleOnTimeframe, isHTFTimeframe } from "../manual-seeds";
+export { countIntradaySessionBarsBetween } from "../../utils/intradaySessionMath";
 
 export type XAxisTimeMode = "T_PLUS_ONLY" | "CALENDAR_DATES";
 
@@ -517,8 +518,8 @@ function parseWallClockMs(ts: string | undefined): number | null {
  * Detects whether an intraday series belongs to MCX (09:00–23:30 IST) vs NSE/BSE (09:15–15:30 IST)
  * by inspecting recent candle wall-clock times (cached per candles array reference via WeakMap).
  */
-const mcxSessionCache = new WeakMap<CandleData[], boolean>();
-function detectMcxIntradaySession(candles: CandleData[]): boolean {
+const mcxSessionCache = new WeakMap<readonly CandleData[], boolean>();
+export function detectMcxIntradaySession(candles: readonly CandleData[]): boolean {
   const cached = mcxSessionCache.get(candles);
   if (cached !== undefined) return cached;
   const start = Math.max(0, candles.length - 80);

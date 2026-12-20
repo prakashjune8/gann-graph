@@ -310,11 +310,28 @@ class MenuBarControllerClass {
         ? "Pure Time"
         : "Price + Time";
     if (store.activeLineTool === "NONE") {
+      const competingToolActive =
+        store.isAngleDrawMode ||
+        Boolean(store.activeTieredSeedPick) ||
+        store.activeSeedTool !== "NONE" ||
+        Boolean(store.activeCustomSeedPick);
+      if (competingToolActive) {
+        // Scale applies to Line Tools only; never hijack an armed Angle/Seed tool
+        this.showActionToast(`📏 ${modeLabel} saved for Line Tools`);
+        return;
+      }
       store.setActiveLineTool("TRENDLINE");
       this.showActionToast(`📏 ${modeLabel} — Click 2 points on chart to draw`);
     } else {
       store.closeAllToolbarPanels();
-      this.showActionToast(`📏 ${modeLabel} active for ${getLineToolLabel(store.activeLineTool)}`);
+      const armed = store.activeLineTool;
+      if (armed === "HORIZONTAL") {
+        this.showActionToast(`📏 ${modeLabel} saved (Horizontal Line always shows its ₹ axis)`);
+      } else if (armed === "VERTICAL") {
+        this.showActionToast(`📏 ${modeLabel} saved (Vertical Line always shows its Time axis)`);
+      } else {
+        this.showActionToast(`📏 ${modeLabel} active for ${getLineToolLabel(armed)}`);
+      }
     }
   }
 

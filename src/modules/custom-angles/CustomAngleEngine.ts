@@ -1,5 +1,6 @@
 import { CandleData } from "../../types/gann";
 import { getTimeframeLane, getTimeframeMinutes, TimeframeLane } from "../../utils/indianInstrumentFilter";
+import { countIntradaySessionBarsBetween } from "../../utils/intradaySessionMath";
 
 export type SteepAngleKey = "8*1" | "7*1" | "6*1" | "5*1" | "4*1" | "3*1" | "2*1";
 export type BalanceAngleKey = "1*1";
@@ -232,6 +233,26 @@ function parseAngleWallClockMs(raw: string): number {
 
 const angleCandleMsCache = new WeakMap<readonly CandleData[], number[]>();
 const angleDisplayColCache = new WeakMap<readonly CandleData[], Map<string, number>>();
+const angleMcxSessionCache = new WeakMap<readonly CandleData[], boolean>();
+
+/** Mirrors TimeCycleEngine.detectMcxIntradaySession (MCX 09:00-23:30 IST vs NSE/BSE 09:15-15:30 IST). */
+function detectAngleMcxSession(candles: readonly CandleData[], msArr: number[]): boolean {
+  const cached = angleMcxSessionCache.get(candles);
+  if (cached !== undefined) return cached;
+  let isMcx = false;
+  for (let i = Math.max(0, candles.length - 80); i < candles.length; i++) {
+    const ms = msArr[i];
+    if (!Number.isFinite(ms)) continue;
+    const dt = new Date(ms);
+    const mins = dt.getUTCHours() * 60 + dt.getUTCMinutes();
+    if (mins >= 16 * 60 || (mins >= 9 * 60 && mins < 9 * 60 + 15)) {
+      isMcx = true;
+      break;
+    }
+  }
+  angleMcxSessionCache.set(candles, isMcx);
+  return isMcx;
+}
 
 function getAngleCandleMsIndex(candles: readonly CandleData[]): number[] {
   let cached = angleCandleMsCache.get(candles);
@@ -330,12 +351,9 @@ export function resolveAngleDisplayCol(
       if (isFutureBeyondLast) {
         // Extrapolate cleanly into future projection space beyond the latest candle (P0-5, P1-2)
         if (isIntraday) {
-          const diffMs = targetMs - msArr[bestIdx];
-          // Cap multi-day intraday extrapolation using 375 trading min/day rather than 1440 wall-clock min/day
-          const wholeDays = Math.floor(diffMs / 86400000);
-          const remMs = diffMs - wholeDays * 86400000;
-          const tradingMins = wholeDays * 375 + Math.min(375, remMs / 60_000);
-          const diffCols = tradingMins / Math.max(1, tfMinutes);
+          // Exact inverse of resolveDateForGridCol/stepIntradaySessionMs: session-aware (NSE 375 / MCX 870 min/day), Mon-Fri only (P0-1)
+          const isMcx = detectAngleMcxSession(candles, msArr);
+          const diffCols = countIntradaySessionBarsBetween(msArr[bestIdx], targetMs, tfMinutes, isMcx);
           resolved = Math.max(0, candles[bestIdx].gridCol + diffCols);
         } else {
           const daysPerCol = isMonthly ? 30.4375 : isWeekly ? 7 : 1.0;

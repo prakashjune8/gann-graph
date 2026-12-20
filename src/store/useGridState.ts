@@ -16,6 +16,7 @@ import {
   markCustomAnglesTouchedForSymbol,
   markSeedsTouchedForSymbol,
   markLinesTouchedForSymbol,
+  markMeasurementScaleTouchedForSymbol,
 } from "../utils/scriptWorkspacePersistence";
 import {
   CustomGannAngle,
@@ -734,6 +735,7 @@ export const useGridState = create<GridState>((set, get) => ({
       const clean = sanitizeMeasurementScaleMode(mode);
       const sym = (s.activeSymbol || "NIFTY 50").trim().toUpperCase();
       userTouchedMeasurementScaleSymbols.add(sym);
+      markMeasurementScaleTouchedForSymbol(sym);
       LineDiskBridge.saveMeasurementScaleForSymbol(sym, clean);
       changed = true;
       return { measurementScaleMode: clean };
@@ -996,6 +998,12 @@ export const useGridState = create<GridState>((set, get) => ({
       SeedDiskBridge.saveSeedsForSymbol(state.activeSymbol, restoredSeeds);
     }
     if (linesChanged) {
+      userTouchedLineDrawingsSymbols.add(symKey);
+      markLinesTouchedForSymbol(symKey);
+      const restoredIds = new Set(restoredLines.map((l) => l.id));
+      for (const l of state.lineDrawings) {
+        if (!restoredIds.has(l.id)) LineDiskBridge.markLineDeleted(symKey, l.id);
+      }
       LineDiskBridge.saveLinesForSymbol(state.activeSymbol, restoredLines);
     }
     if (reconciledTbd !== state.timeByDegrees) {
@@ -1004,6 +1012,8 @@ export const useGridState = create<GridState>((set, get) => ({
     if (anglesChanged) {
       userTouchedCustomAnglesSymbols.add(symKey);
       markCustomAnglesTouchedForSymbol(symKey);
+    }
+    if (linesChanged || anglesChanged) {
       const after = get();
       after.saveCurrentScriptWorkspace(after.activeSymbol, after.timePerUnit);
     }
@@ -1057,6 +1067,12 @@ export const useGridState = create<GridState>((set, get) => ({
       SeedDiskBridge.saveSeedsForSymbol(state.activeSymbol, restoredSeeds);
     }
     if (linesChanged) {
+      userTouchedLineDrawingsSymbols.add(symKey);
+      markLinesTouchedForSymbol(symKey);
+      const restoredIds = new Set(restoredLines.map((l) => l.id));
+      for (const l of state.lineDrawings) {
+        if (!restoredIds.has(l.id)) LineDiskBridge.markLineDeleted(symKey, l.id);
+      }
       LineDiskBridge.saveLinesForSymbol(state.activeSymbol, restoredLines);
     }
     if (reconciledTbd !== state.timeByDegrees) {
@@ -1065,6 +1081,8 @@ export const useGridState = create<GridState>((set, get) => ({
     if (anglesChanged) {
       userTouchedCustomAnglesSymbols.add(symKey);
       markCustomAnglesTouchedForSymbol(symKey);
+    }
+    if (linesChanged || anglesChanged) {
       const after = get();
       after.saveCurrentScriptWorkspace(after.activeSymbol, after.timePerUnit);
     }
@@ -2101,7 +2119,16 @@ export const useGridState = create<GridState>((set, get) => ({
       seedPlacementBanner: null,
       customAngles: sanitizeCustomAnglesList(snap.customAngles),
       lineDrawings: sanitizeLineDrawingsList(snap.lineDrawings).map((l) => {
-        const activeTf = snap.timeframe || get().timePerUnit || "1D";
+        const chartTf = get().timePerUnit || "1D";
+        // Lane-safe resync: never overwrite columns of lines belonging to the other timeframe lane
+        if (!isLineVisibleOnTimeframe(l, chartTf)) {
+          return {
+            ...l,
+            startPrice: safeNonNeg(l.startPrice, 0),
+            endPrice: safeNonNeg(l.endPrice, 0),
+          };
+        }
+        const activeTf = chartTf;
         const resyncCol = (dateStr: string | undefined, fallbackCol: number): number => {
           if (dateStr && candles.length > 0) {
             return safeNonNeg(resolveAngleDisplayCol(dateStr, fallbackCol, candles, activeTf));
@@ -2668,19 +2695,34 @@ LineDiskBridge.onHydrated(() => {
     const diskLines = LineDiskBridge.getLinesForSymbol(sym);
     const activeTf = s.timePerUnit || "1D";
     const candles = s.candles;
-    const resolvedLines = diskLines.map((l) => ({
-      ...l,
-      startCol:
-        l.startDate && candles.length > 0
-          ? safeNonNeg(resolveAngleDisplayCol(l.startDate, l.startCol, candles, activeTf))
-          : safeNonNeg(l.startCol, 0),
-      endCol:
-        l.endDate && candles.length > 0
-          ? safeNonNeg(resolveAngleDisplayCol(l.endDate, l.endCol, candles, activeTf))
-          : safeNonNeg(l.endCol, 0),
-    }));
-    const currentSig = JSON.stringify(s.lineDrawings.map((l) => [l.id, l.startCol, l.startPrice, l.endCol, l.endPrice]));
-    const nextSig = JSON.stringify(resolvedLines.map((l) => [l.id, l.startCol, l.startPrice, l.endCol, l.endPrice]));
+    const resolvedLines = diskLines.map((l) => {
+      if (!isLineVisibleOnTimeframe(l, activeTf)) return l;
+      return {
+        ...l,
+        startCol:
+          l.startDate && candles.length > 0
+            ? safeNonNeg(resolveAngleDisplayCol(l.startDate, l.startCol, candles, activeTf))
+            : safeNonNeg(l.startCol, 0),
+        endCol:
+          l.endDate && candles.length > 0
+            ? safeNonNeg(resolveAngleDisplayCol(l.endDate, l.endCol, candles, activeTf))
+            : safeNonNeg(l.endCol, 0),
+      };
+    });
+    const lineSig = (l: IndependentLineDrawing) => [
+      l.id,
+      l.type,
+      l.startCol,
+      l.startPrice,
+      l.endCol,
+      l.endPrice,
+      l.startDate ?? "",
+      l.endDate ?? "",
+      l.measurementMode ?? "",
+      l.lane ?? "",
+    ];
+    const currentSig = JSON.stringify(s.lineDrawings.map(lineSig));
+    const nextSig = JSON.stringify(resolvedLines.map(lineSig));
     if (currentSig !== nextSig) {
       updates.lineDrawings = resolvedLines;
       if (s.selectedLineId && !resolvedLines.some((l) => l.id === s.selectedLineId)) {
@@ -2727,6 +2769,10 @@ onWorkspacesHydrated(() => {
     if (snap.isAxisTransparent === true && !s.isAxisTransparent) updates.isAxisTransparent = true;
     if (snap.transparentOverlay?.enabled && !s.transparentOverlay.enabled && !userTouchedTransparentOverlaySymbols.has(sym)) {
       updates.transparentOverlay = sanitizeTransparentOverlayConfig(snap.transparentOverlay);
+    }
+    if (s.measurementScaleMode === "PRICE_TIME" && !userTouchedMeasurementScaleSymbols.has(sym)) {
+      const snapScale = sanitizeMeasurementScaleMode(snap.measurementScaleMode);
+      if (snapScale !== "PRICE_TIME") updates.measurementScaleMode = snapScale;
     }
     if (snap.customAngles && snap.customAngles.length > 0 && !userTouchedCustomAnglesSymbols.has(sym)) {
       updates.customAngles = sanitizeCustomAnglesList(snap.customAngles);

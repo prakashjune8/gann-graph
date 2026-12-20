@@ -5,7 +5,7 @@ import { verifyKeEAspectRatio, auditCanvasBackingStore } from "../utils/ratioSen
 import { normalizeWheelEvent } from "../utils/wheelNormalizer";
 import { GridBridge } from "../core-bridge/GridBridge";
 import { DataDisplayCoordinator } from "../modules/data-display/DataDisplayCoordinator";
-import { MenuBarController } from "../modules/menu-bar";
+import { MenuBarController, useMenuLabels } from "../modules/menu-bar";
 import { getTimeframeMinutes } from "../utils/indianInstrumentFilter";
 import {
   computeCustomAngleEndpoint,
@@ -41,6 +41,7 @@ import {
 import {
   renderIndependentLineDrawings,
   renderPendingLinePreview,
+  formatInrPrice,
   hitTestIndependentLines,
   getLineToolLabel,
   isTwoPointLineTool,
@@ -187,6 +188,7 @@ export const GannCanvas: React.FC = () => {
   const lineDrawings = useGridState((s) => s.lineDrawings);
   const activeLineTool = useGridState((s) => s.activeLineTool);
   const measurementScaleMode = useGridState((s) => s.measurementScaleMode);
+  const { getLabel: getMenuLabel } = useMenuLabels();
   const selectedLineId = useGridState((s) => s.selectedLineId);
   const hoveredLineId = useGridState((s) => s.hoveredLineId);
   const setActiveLineTool = useGridState((s) => s.setActiveLineTool);
@@ -1702,7 +1704,7 @@ export const GannCanvas: React.FC = () => {
               angle.anchorPrice,
               candles,
               activeTf,
-              measurementScaleMode
+              "PRICE_TIME"
             );
             drawClampedCalloutPill({
               ctx,
@@ -1718,6 +1720,7 @@ export const GannCanvas: React.FC = () => {
               },
               offsetY: angle.trend === "BUY" ? 18 : -18,
               hasOverlayHud: transparentOverlay.enabled || master360Circle.enabled,
+              overlayHudCount: (transparentOverlay.enabled ? 1 : 0) + (master360Circle.enabled ? 1 : 0),
             });
           }
 
@@ -2613,7 +2616,7 @@ export const GannCanvas: React.FC = () => {
         preview.price,
         candles,
         timePerUnit || "1D",
-        measurementScaleMode
+        "PRICE_TIME"
       );
       const previewText = `${angleLabel} | ${anglePreviewCoord} | ${preview.latchType}`;
       ctx.font = "bold 9.5px 'Courier New', Courier, monospace";
@@ -2698,7 +2701,7 @@ export const GannCanvas: React.FC = () => {
         sp.price,
         candles,
         timePerUnit || "1D",
-        measurementScaleMode
+        "PRICE_TIME"
       );
       const snapIcon = sp.isCandleSnap ? "🧲" : "✦";
       const badgeText = `${snapIcon} ${sp.polarity} · ${spCoord}`;
@@ -2834,7 +2837,7 @@ export const GannCanvas: React.FC = () => {
             freePrice,
             candles,
             timePerUnit || "1D",
-            measurementScaleMode
+            "PRICE_TIME"
           );
           const tileTag = mBounds.timeRepeat > 1 || mBounds.priceRepeat > 1 ? ` T(${tileX + 1},${tileY + 1})` : "";
           const mBadge = `[${mBounds.sheetTitle}${tileTag}] ${colDeg}° R${localRow1} #${cellVal} | ${mCoordText}`;
@@ -2847,7 +2850,8 @@ export const GannCanvas: React.FC = () => {
           if (bX + bW > width - rightRulerW - 6) bX = Math.max(leftRulerW + 6, sx - bW - 12);
           if (bY < topRulerH + 6) bY = sy + 12;
           bY = Math.min(bY, height - bottomRulerH - bH - 4);
-          const cornerHudBottom = topRulerH + (transparentOverlay.enabled ? 136 : 96);
+          const cornerHudBottom =
+            topRulerH + 96 + (transparentOverlay.enabled ? 40 : 0) + (width < 1180 ? 40 : 0);
           const cornerHudLeft = width - rightRulerW - 332;
           if (bY < cornerHudBottom && bX + bW > cornerHudLeft) {
             const shiftedLeft = sx - bW - 12;
@@ -2965,7 +2969,7 @@ export const GannCanvas: React.FC = () => {
             freePrice,
             candles,
             timePerUnit || "1D",
-            measurementScaleMode
+            "PRICE_TIME"
           );
           const ovBadge = `[${ovBounds.sheetTitle}] x:${localX} y:${localY} | ${ovCoordText}`;
           ctx.font = "bold 9.5px 'Courier New', Courier, monospace";
@@ -2978,7 +2982,8 @@ export const GannCanvas: React.FC = () => {
           if (bY < topRulerH + 6) bY = sy + 12;
           bY = Math.min(bY, height - bottomRulerH - bH - 4);
           // Avoid top-right BaseUnitCornerReadout HUD zone (P2-6)
-          const cornerHudBottom = topRulerH + 96;
+          const cornerHudBottom =
+            topRulerH + 96 + (master360Circle.enabled ? 40 : 0) + (width < 1180 ? 40 : 0);
           const cornerHudLeft = width - rightRulerW - 332;
           if (bY < cornerHudBottom && bX + bW > cornerHudLeft) {
             const shiftedLeft = sx - bW - 12;
@@ -3067,7 +3072,7 @@ export const GannCanvas: React.FC = () => {
           hoveredSeedAnchor.seed.price,
           candles,
           activeTf,
-          measurementScaleMode
+          "PRICE_TIME"
         );
         const sdColor = getFixedSeedColor(hoveredSeedAnchor.seed.polarity);
         const sdTitle = hoveredSeedAnchor.seed.name ? `${hoveredSeedAnchor.seed.name} · ` : "";
@@ -3085,6 +3090,7 @@ export const GannCanvas: React.FC = () => {
           },
           offsetY: hoveredSeedAnchor.seed.polarity === "HIGH" ? -20 : 20,
           hasOverlayHud,
+          overlayHudCount: (transparentOverlay.enabled ? 1 : 0) + (master360Circle.enabled ? 1 : 0),
         });
         if (pillRect) {
           newDirtyRects.push({
@@ -3204,10 +3210,10 @@ export const GannCanvas: React.FC = () => {
     if (!suppressCrosshairHud) {
       const rawBadgeText =
         measurementScaleMode === "PRICE"
-          ? `₹${snappedPrice.toLocaleString("en-IN")} | (${inchY}")`
+          ? `${formatInrPrice(snappedPrice)} | (${inchY}")`
           : measurementScaleMode === "TIME"
           ? `${cursorTimePrefix} | (${inchX}")${cycleSuffix}`
-          : `${cursorTimePrefix} | (${inchX}", ${inchY}") \u20B9${snappedPrice.toLocaleString("en-IN")}${cycleSuffix}`;
+          : `${cursorTimePrefix} | (${inchX}", ${inchY}") ${formatInrPrice(snappedPrice)}${cycleSuffix}`;
 
       ctx.font = "bold 9px 'Courier New', Courier, monospace";
       const maxBadgeW = Math.max(160, mainRight - mainLeft - 16);
@@ -3236,7 +3242,10 @@ export const GannCanvas: React.FC = () => {
       if (bY < topRulerHeight + 14) bY = cy + 18;
       // Keep crosshair HUD clear of top-right BaseUnitCornerReadout (P2-5, P2-9)
       const activeOverlayCardCount = (transparentOverlay.enabled ? 1 : 0) + (master360Circle.enabled ? 1 : 0);
-      const cornerHudBottom = topRulerHeight + (activeOverlayCardCount >= 2 ? 136 : activeOverlayCardCount === 1 ? 96 : 56);
+      const cornerHudBottom =
+        topRulerHeight +
+        (activeOverlayCardCount >= 2 ? 136 : activeOverlayCardCount === 1 ? 96 : 56) +
+        (width < 1180 ? 40 : 0);
       if (bY - 11 < cornerHudBottom && bX + bW > mainRight - 332) {
         const shiftedLeft = cx - bW - 8;
         if (shiftedLeft >= leftRulerWidth + 4 && shiftedLeft + bW <= mainRight - 332) {
@@ -4829,7 +4838,7 @@ export const GannCanvas: React.FC = () => {
               angleHoverTooltip.angle.anchorPrice,
               candles,
               timePerUnit || "1D",
-              measurementScaleMode
+              "PRICE_TIME"
             )}{" "}
             | Click to select
           </div>
@@ -4864,36 +4873,62 @@ export const GannCanvas: React.FC = () => {
           }}
         >
           <strong>✏️ {getLineToolLabel(activeLineTool).toUpperCase()}:</strong>
-          <button
-            type="button"
-            onClick={() => {
-              const next =
+          {isTwoPointLineTool(activeLineTool) ? (
+            <button
+              type="button"
+              aria-label={`Measurement scale: ${
                 measurementScaleMode === "PRICE"
-                  ? "TIME"
+                  ? getMenuLabel("lines.SCALE_PRICE", "₹ Price")
                   : measurementScaleMode === "TIME"
-                  ? "PRICE_TIME"
-                  : "PRICE";
-              useGridState.getState().setMeasurementScaleMode(next);
-            }}
-            style={{
-              padding: "1px 6px",
-              borderRadius: "4px",
-              fontSize: "9px",
-              fontWeight: "bold",
-              backgroundColor: "rgba(15, 118, 110, 0.14)",
-              border: "1px solid rgba(15, 118, 110, 0.35)",
-              color: "#0F766E",
-              cursor: "pointer",
-              fontFamily: "'Courier New', Courier, monospace",
-            }}
-            title="Active Measurement Scale — click to switch (₹ Price → ⏱ Time → ₹+⏱ Both)"
-          >
-            {measurementScaleMode === "PRICE"
-              ? "₹ Price"
-              : measurementScaleMode === "TIME"
-              ? "⏱ Time"
-              : "₹+⏱ Both"}
-          </button>
+                  ? getMenuLabel("lines.SCALE_TIME", "⏱ Time")
+                  : getMenuLabel("lines.SCALE_PRICE_TIME", "₹+⏱ Both")
+              }. Click to cycle.`}
+              onClick={() => {
+                const next =
+                  measurementScaleMode === "PRICE"
+                    ? "TIME"
+                    : measurementScaleMode === "TIME"
+                    ? "PRICE_TIME"
+                    : "PRICE";
+                MenuBarController.selectMeasurementScale(next);
+              }}
+              style={{
+                padding: "1px 6px",
+                borderRadius: "4px",
+                fontSize: "9px",
+                fontWeight: "bold",
+                backgroundColor: "rgba(15, 118, 110, 0.14)",
+                border: "1px solid rgba(15, 118, 110, 0.35)",
+                color: "#0F766E",
+                cursor: "pointer",
+                fontFamily: "'Courier New', Courier, monospace",
+              }}
+              title="Active Measurement Scale — click to switch (₹ Price → ⏱ Time → ₹+⏱ Both)"
+            >
+              {measurementScaleMode === "PRICE"
+                ? getMenuLabel("lines.SCALE_PRICE", "₹ Price")
+                : measurementScaleMode === "TIME"
+                ? getMenuLabel("lines.SCALE_TIME", "⏱ Time")
+                : getMenuLabel("lines.SCALE_PRICE_TIME", "₹+⏱ Both")}
+            </button>
+          ) : (
+            <span
+              aria-label={activeLineTool === "HORIZONTAL" ? "Axis: Price" : "Axis: Time"}
+              title="Horizontal and Vertical lines always show their own intrinsic axis"
+              style={{
+                padding: "1px 6px",
+                borderRadius: "4px",
+                fontSize: "9px",
+                fontWeight: "bold",
+                backgroundColor: "rgba(100, 116, 139, 0.12)",
+                border: "1px solid rgba(100, 116, 139, 0.30)",
+                color: "#475569",
+                fontFamily: "'Courier New', Courier, monospace",
+              }}
+            >
+              {activeLineTool === "HORIZONTAL" ? "₹ axis" : "⏱ axis"}
+            </span>
+          )}
           <span>
             {activeLineTool === "TRENDLINE"
               ? hasPendingLineStart
@@ -5024,7 +5059,7 @@ export const GannCanvas: React.FC = () => {
                 seedPlacementBanner.price,
                 candles,
                 timePerUnit || "1D",
-                measurementScaleMode
+                "PRICE_TIME"
               )}
             </strong>{" "}
             ({seedPlacementBanner.inspectTimeframe})
@@ -5110,11 +5145,16 @@ export const GannCanvas: React.FC = () => {
           <span style={{ color: "#4A5A52", fontSize: "10px" }}>
             {formatAnchorCoordinate(
               selectedAngleObj.anchorDate,
-              selectedAngleObj.anchorCol,
+              resolveAngleDisplayCol(
+                selectedAngleObj.anchorDate,
+                selectedAngleObj.anchorCol,
+                candles,
+                timePerUnit || "1D"
+              ),
               selectedAngleObj.anchorPrice,
               candles,
               timePerUnit || "1D",
-              measurementScaleMode
+              "PRICE_TIME"
             )}
           </span>
           <button
@@ -5229,7 +5269,7 @@ export const GannCanvas: React.FC = () => {
               angleContextMenu.angle.anchorPrice,
               candles,
               timePerUnit || "1D",
-              measurementScaleMode
+              "PRICE_TIME"
             )}
             )
           </div>
