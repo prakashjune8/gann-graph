@@ -103,6 +103,12 @@ export const MENU_LABEL_DEFINITIONS: readonly MenuLabelDefinition[] = [
   { key: "sheets.SQ144", group: "SHEETS", defaultLabel: "Square of 144", description: "Square of 144 sheet toggle" },
   { key: "sheets.CIRCLE360", group: "SHEETS", defaultLabel: "Circle of 360", description: "Circle of 360 sheet toggle" },
   { key: "sheets.sec.PERMANENT", group: "SHEETS", defaultLabel: "PERMANENT CHART (N×N)", description: "Permanent Chart section header" },
+  { key: "sheets.PERM_8", group: "SHEETS", defaultLabel: "8", description: "Permanent Chart 8×8 toggle" },
+  { key: "sheets.PERM_9", group: "SHEETS", defaultLabel: "9", description: "Permanent Chart 9×9 toggle" },
+  { key: "sheets.PERM_10", group: "SHEETS", defaultLabel: "10", description: "Permanent Chart 10×10 toggle" },
+  { key: "sheets.PERM_12", group: "SHEETS", defaultLabel: "12", description: "Permanent Chart 12×12 toggle" },
+  { key: "sheets.PERM_16", group: "SHEETS", defaultLabel: "16", description: "Permanent Chart 16×16 toggle" },
+  { key: "sheets.PERM_19", group: "SHEETS", defaultLabel: "19", description: "Permanent Chart 19×19 toggle" },
   { key: "sheets.sec.MASTER360", group: "SHEETS", defaultLabel: "MASTER 360° CIRCLE CHART", description: "Master 360 Circle section header" },
   { key: "sheets.MASTER360", group: "SHEETS", defaultLabel: "Master Chart 360 Circle", description: "Master Chart 360 Circle toggle" },
 

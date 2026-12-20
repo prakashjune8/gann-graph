@@ -86,7 +86,15 @@ function sanitizePermanentSizes(raw: unknown): number[] | null {
   const seen = new Set<number>();
   const out: number[] = [];
   for (const item of raw) {
-    const n = typeof item === "number" ? Math.round(item) : parseInt(String(item ?? ""), 10);
+    let n: number;
+    if (typeof item === "number") {
+      if (!Number.isInteger(item)) continue;
+      n = item;
+    } else {
+      const str = String(item ?? "").trim();
+      if (!/^\d+$/.test(str)) continue;
+      n = parseInt(str, 10);
+    }
     if (!Number.isFinite(n) || n < 4 || n > 500 || seen.has(n)) continue;
     seen.add(n);
     out.push(n);
@@ -100,7 +108,13 @@ class OverlaySheetRegistryClass {
   private listeners = new Set<() => void>();
   private hasHydratedFromDesktop = false;
   private isHydrating = false;
-  private isDirty = false;
+  // Per-lane pre-hydration delta tracking (P0-2: never wipe saved disk sheets on pre-hydration mutation)
+  private pendingAddedPerm = new Set<number>();
+  private pendingDeletedPerm = new Set<number>();
+  private pendingResetPerm = false;
+  private pendingAddedGen = new Map<string, GeneralSheetItem>();
+  private pendingDeletedGen = new Set<string>();
+  private pendingResetGen = false;
   private writeInFlight = false;
   private pendingWrite = false;
 
@@ -180,6 +194,10 @@ class OverlaySheetRegistryClass {
         };
 
     this.generalSheets = [...this.generalSheets, nextItem];
+    if (!this.hasHydratedFromDesktop) {
+      this.pendingAddedGen.set(nextItem.id, nextItem);
+      this.pendingDeletedGen.delete(nextItem.id);
+    }
     this.persist();
     this.emit();
     return { ok: true, item: nextItem };
@@ -190,18 +208,39 @@ class OverlaySheetRegistryClass {
     const next = this.generalSheets.filter((g) => g.id !== clean);
     if (next.length === this.generalSheets.length) return;
     this.generalSheets = next;
+    if (!this.hasHydratedFromDesktop) {
+      this.pendingDeletedGen.add(clean);
+      this.pendingAddedGen.delete(clean);
+    }
     this.persist();
     this.emit();
   }
 
   public resetGeneralSheets(): void {
     this.generalSheets = DEFAULT_GENERAL_SHEETS.map((d) => ({ ...d }));
+    if (!this.hasHydratedFromDesktop) {
+      this.pendingResetGen = true;
+      this.pendingAddedGen.clear();
+      this.pendingDeletedGen.clear();
+    }
     this.persist();
     this.emit();
   }
 
   public addPermanentSize(rawInput: string | number): { ok: boolean; size?: number; error?: string } {
-    const n = typeof rawInput === "number" ? Math.round(rawInput) : parseInt(String(rawInput || "").trim(), 10);
+    let n: number;
+    if (typeof rawInput === "number") {
+      if (!Number.isInteger(rawInput)) {
+        return { ok: false, error: "Enter a whole integer N between 4 and 500 (e.g. 24)" };
+      }
+      n = rawInput;
+    } else {
+      const trimmed = String(rawInput ?? "").trim();
+      if (!/^\d+$/.test(trimmed)) {
+        return { ok: false, error: "Enter a whole integer N between 4 and 500 (e.g. 24)" };
+      }
+      n = parseInt(trimmed, 10);
+    }
     if (!Number.isFinite(n) || n < 4 || n > 500) {
       return { ok: false, error: "Enter N between 4 and 500 (e.g. 24)" };
     }
@@ -209,6 +248,10 @@ class OverlaySheetRegistryClass {
       return { ok: true, size: n };
     }
     this.permanentSizes = [...this.permanentSizes, n].sort((a, b) => a - b);
+    if (!this.hasHydratedFromDesktop) {
+      this.pendingAddedPerm.add(n);
+      this.pendingDeletedPerm.delete(n);
+    }
     this.persist();
     this.emit();
     return { ok: true, size: n };
@@ -218,12 +261,21 @@ class OverlaySheetRegistryClass {
     const next = this.permanentSizes.filter((n) => n !== size);
     if (next.length === this.permanentSizes.length) return;
     this.permanentSizes = next;
+    if (!this.hasHydratedFromDesktop) {
+      this.pendingDeletedPerm.add(size);
+      this.pendingAddedPerm.delete(size);
+    }
     this.persist();
     this.emit();
   }
 
   public resetPermanentSizes(): void {
     this.permanentSizes = [...DEFAULT_PERMANENT_SIZES];
+    if (!this.hasHydratedFromDesktop) {
+      this.pendingResetPerm = true;
+      this.pendingAddedPerm.clear();
+      this.pendingDeletedPerm.clear();
+    }
     this.persist();
     this.emit();
   }
@@ -273,11 +325,8 @@ class OverlaySheetRegistryClass {
   }
 
   private persist(): void {
-    if (!this.hasHydratedFromDesktop) {
-      this.isDirty = true;
-      if (!this.isHydrating) {
-        void this.hydrateFromDesktopDisk();
-      }
+    if (!this.hasHydratedFromDesktop && !this.isHydrating) {
+      void this.hydrateFromDesktopDisk();
     }
     this.writeLocalStorage();
     this.flushDesktopDiskSerialized();
@@ -317,30 +366,45 @@ class OverlaySheetRegistryClass {
     try {
       const res = await loader();
       if (res && res.success) {
-        if (!this.isDirty && res.hasSaved) {
-          if (Array.isArray(res.generalSheets)) {
-            const seen = new Set<string>();
-            const cleanGen: GeneralSheetItem[] = [];
+        const hadLocalMutations =
+          this.pendingResetPerm ||
+          this.pendingAddedPerm.size > 0 ||
+          this.pendingDeletedPerm.size > 0 ||
+          this.pendingResetGen ||
+          this.pendingAddedGen.size > 0 ||
+          this.pendingDeletedGen.size > 0;
+
+        if (res.hasSaved) {
+          if (!this.pendingResetGen && Array.isArray(res.generalSheets)) {
+            const byId = new Map<string, GeneralSheetItem>();
             for (const item of res.generalSheets) {
               const c = sanitizeGeneralSheetItem(item);
-              if (c && !seen.has(c.id)) {
-                seen.add(c.id);
-                cleanGen.push(c);
-              }
+              if (c && !byId.has(c.id)) byId.set(c.id, c);
             }
-            this.generalSheets = cleanGen;
+            for (const id of this.pendingDeletedGen) byId.delete(id);
+            for (const [id, item] of this.pendingAddedGen) byId.set(id, item);
+            this.generalSheets = Array.from(byId.values());
           }
-          const cleanPerm = sanitizePermanentSizes(res.permanentSizes);
-          if (cleanPerm !== null) {
-            this.permanentSizes = cleanPerm;
+          if (!this.pendingResetPerm) {
+            const diskPerm = sanitizePermanentSizes(res.permanentSizes);
+            if (diskPerm !== null) {
+              const merged = new Set<number>(diskPerm);
+              for (const n of this.pendingAddedPerm) merged.add(n);
+              for (const n of this.pendingDeletedPerm) merged.delete(n);
+              this.permanentSizes = Array.from(merged).sort((a, b) => a - b);
+            }
           }
           this.writeLocalStorage();
           this.emit();
         }
-        const hadDirty = this.isDirty;
-        this.isDirty = false;
+        this.pendingAddedPerm.clear();
+        this.pendingDeletedPerm.clear();
+        this.pendingResetPerm = false;
+        this.pendingAddedGen.clear();
+        this.pendingDeletedGen.clear();
+        this.pendingResetGen = false;
         this.hasHydratedFromDesktop = true;
-        if (hadDirty) {
+        if (hadLocalMutations) {
           this.flushDesktopDiskSerialized();
         }
       }

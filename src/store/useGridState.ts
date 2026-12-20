@@ -36,10 +36,7 @@ import {
 } from "../modules/time-cycles";
 import {
   TransparentOverlayConfig,
-  CustomOverlayPreset,
   DEFAULT_TRANSPARENT_OVERLAY_CONFIG,
-  loadSavedOverlayPresets,
-  persistOverlayPresets,
   sanitizeTransparentOverlayConfig,
 } from "../modules/transparent-overlay";
 
@@ -383,15 +380,10 @@ export interface GridState {
   undoLastChange: () => string | null;
   redoLastChange: () => string | null;
 
-  // Transparent Overlay Sheet State (General Sq52/90/144/Circle360 + Custom User-Defined)
+  // Transparent Overlay Sheet State (General Sq52/90/144/Circle360 + Permanent N×N)
   transparentOverlay: TransparentOverlayConfig;
-  customOverlayPresets: CustomOverlayPreset[];
   toggleTransparentOverlay: () => void;
   updateTransparentOverlay: (partial: Partial<TransparentOverlayConfig>) => void;
-  toggleCustomOverlayRay: (rayKey: string) => void;
-  saveCustomOverlayPreset: (name: string) => void;
-  applyCustomOverlayPreset: (id: string) => void;
-  deleteCustomOverlayPreset: (id: string) => void;
 
   // Experimental Isolated Test Sheet: Master Chart 360 Circle (OFF by default, never recorded in Undo/Redo)
   master360Circle: Master360CircleConfig;
@@ -647,7 +639,6 @@ export const useGridState = create<GridState>((set, get) => ({
 
   // Transparent Overlay Sheet State & Actions
   transparentOverlay: { ...DEFAULT_TRANSPARENT_OVERLAY_CONFIG },
-  customOverlayPresets: loadSavedOverlayPresets(),
 
   // Experimental Isolated Test Sheet: Master Chart 360 Circle
   master360Circle: { ...DEFAULT_MASTER_360_CIRCLE_CONFIG },
@@ -713,77 +704,6 @@ export const useGridState = create<GridState>((set, get) => ({
       isOpacitySliderOnly
     );
   },
-  toggleCustomOverlayRay: (rayKey) => {
-    const activeSym = (get().activeSymbol || "NIFTY 50").trim().toUpperCase();
-    userTouchedTransparentOverlaySymbols.add(activeSym);
-    set((s) => {
-      const curr = s.transparentOverlay.customRays || [];
-      const next = curr.includes(rayKey)
-        ? curr.filter((r) => r !== rayKey)
-        : [...curr, rayKey];
-      return {
-        transparentOverlay: {
-          ...s.transparentOverlay,
-          customRays: next,
-        },
-      };
-    });
-    const st = get();
-    scheduleTransparentOverlayWorkspaceSave(st.saveCurrentScriptWorkspace, st.activeSymbol, st.timePerUnit, false);
-  },
-  saveCustomOverlayPreset: (name) =>
-    set((s) => {
-      const cleanName = name.trim();
-      if (!cleanName) return s;
-      const cfg = s.transparentOverlay;
-      const newPreset: CustomOverlayPreset = {
-        id: `ovp-${Date.now()}-${Math.random().toString(36).slice(2, 5)}`,
-        name: cleanName,
-        priceSpan: Math.max(1, Number(cfg.customPriceSpan) || 1800),
-        timeSpan: Math.max(4, Math.round(cfg.customTimeSpan || 90)),
-        subdivisions: cfg.customSubdivisions || 8,
-        rays: [...(cfg.customRays || ["1*1"])],
-        direction: cfg.direction,
-        priceMultiplier: cfg.priceMultiplier,
-        showSixteenths: cfg.showSixteenths,
-      };
-      const updated = [...s.customOverlayPresets, newPreset];
-      persistOverlayPresets(updated);
-      return { customOverlayPresets: updated };
-    }),
-  applyCustomOverlayPreset: (id) => {
-    let applied = false;
-    set((s) => {
-      const preset = s.customOverlayPresets.find((p) => p.id === id);
-      if (!preset) return s;
-      applied = true;
-      userTouchedTransparentOverlaySymbols.add((s.activeSymbol || "NIFTY 50").trim().toUpperCase());
-      return {
-        transparentOverlay: sanitizeTransparentOverlayConfig({
-          ...s.transparentOverlay,
-          enabled: true,
-          mode: "CUSTOM",
-          customPriceSpan: preset.priceSpan,
-          customTimeSpan: preset.timeSpan,
-          customSubdivisions: preset.subdivisions,
-          customRays: [...preset.rays],
-          direction: preset.direction,
-          priceMultiplier: preset.priceMultiplier ?? 1,
-          showSixteenths: preset.showSixteenths ?? false,
-        }),
-      };
-    });
-    if (applied) {
-      const st = get();
-      scheduleTransparentOverlayWorkspaceSave(st.saveCurrentScriptWorkspace, st.activeSymbol, st.timePerUnit, false);
-    }
-  },
-  deleteCustomOverlayPreset: (id) =>
-    set((s) => {
-      const updated = s.customOverlayPresets.filter((p) => p.id !== id);
-      persistOverlayPresets(updated);
-      return { customOverlayPresets: updated };
-    }),
 
   // Independent Line Tools State & Actions (never records arm/disarm/select in Undo/Redo; records add/delete/clear)
   lineDrawings: [],

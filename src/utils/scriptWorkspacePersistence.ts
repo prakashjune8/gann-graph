@@ -182,6 +182,7 @@ let wsPendingWrite = false;
 const wsDirtySymbols = new Set<string>();
 const wsClearedSymbols = new Set<string>();
 const wsDirtyChartModeSymbols = new Set<string>();
+const wsTouchedOverlaySymbols = new Set<string>();
 
 export function hasWorkspacesHydratedFromDisk(): boolean {
   return wsHydratedFromDesktop;
@@ -306,9 +307,10 @@ async function hydrateWorkspacesFromDesktopDisk(): Promise<void> {
               customAngles: loc.customAngles?.length ? loc.customAngles : diskBase.customAngles || [],
               tieredSeeds: loc.tieredSeeds?.length ? loc.tieredSeeds : diskBase.tieredSeeds || [],
               lineDrawings: loc.lineDrawings?.length ? loc.lineDrawings : diskBase.lineDrawings || [],
-              transparentOverlay: loc.transparentOverlay?.enabled
-                ? loc.transparentOverlay
-                : diskBase.transparentOverlay,
+              transparentOverlay:
+                loc.transparentOverlay?.enabled || wsTouchedOverlaySymbols.has(dirtySym)
+                  ? sanitizeTransparentOverlayConfig(loc.transparentOverlay)
+                  : sanitizeTransparentOverlayConfig(diskBase.transparentOverlay),
               circleDegreeAnchorDate:
                 sanitizeIsoAnchorDate(loc.circleDegreeAnchorDate) ??
                 sanitizeIsoAnchorDate(diskBase.circleDegreeAnchorDate),
@@ -357,6 +359,7 @@ async function hydrateWorkspacesFromDesktopDisk(): Promise<void> {
       wsDirtySymbols.clear();
       wsClearedSymbols.clear();
       wsDirtyChartModeSymbols.clear();
+      wsTouchedOverlaySymbols.clear();
       wsHydratedFromDesktop = true;
       if (hadDirty) {
         flushWorkspacesToDesktopDisk();
@@ -481,6 +484,9 @@ export function saveScriptWorkspace(symbol: string, snap: ScriptWorkspaceSnapsho
   };
   const meaningful = hasMeaningfulScriptWork(sanitizedSnap);
   if (meaningful) {
+    if (!wsHydratedFromDesktop && all[key]?.transparentOverlay?.enabled !== sanitizedSnap.transparentOverlay.enabled) {
+      wsTouchedOverlaySymbols.add(key);
+    }
     all[key] = sanitizedSnap;
     wsClearedSymbols.delete(key);
     if (!wsHydratedFromDesktop) {
@@ -493,6 +499,13 @@ export function saveScriptWorkspace(symbol: string, snap: ScriptWorkspaceSnapsho
     delete all[key];
     writeAllWorkspaces(all);
     flushWorkspacesToDesktopDisk();
+  } else if (all[key]) {
+    // User explicitly disabled the last active feature (e.g. Permanent overlay) before hydration settled (P1-2)
+    delete all[key];
+    wsClearedSymbols.add(key);
+    wsDirtySymbols.delete(key);
+    wsTouchedOverlaySymbols.add(key);
+    writeAllWorkspaces(all);
   }
 }
 

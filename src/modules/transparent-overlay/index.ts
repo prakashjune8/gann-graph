@@ -24,6 +24,8 @@ export {
   DEFAULT_PERMANENT_SIZES,
 } from "./OverlaySheetRegistry";
 
+export { TransparentSheetPopover } from "./TransparentSheetPopover";
+
 export type {
   GeneralSheetItem,
   OverlaySheetRegistryState,

@@ -244,10 +244,15 @@ export function sanitizeTransparentOverlayConfig(raw: unknown): TransparentOverl
     ? r.generalType.trim().toUpperCase()
     : DEFAULT_TRANSPARENT_OVERLAY_CONFIG.generalType;
   const resolvedGen = resolveGeneralSheetSpec(rawGen).id;
-  const permNum = Number(r.permanentSize);
-  const permanentSize = Number.isFinite(permNum)
-    ? Math.max(4, Math.min(500, Math.round(permNum)))
-    : DEFAULT_TRANSPARENT_OVERLAY_CONFIG.permanentSize;
+  const permNum =
+    typeof r.permanentSize === "number" ||
+    (typeof r.permanentSize === "string" && r.permanentSize.trim().length > 0)
+      ? Number(r.permanentSize)
+      : NaN;
+  const permanentSize =
+    Number.isFinite(permNum) && permNum >= 4
+      ? Math.max(4, Math.min(500, Math.round(permNum)))
+      : DEFAULT_TRANSPARENT_OVERLAY_CONFIG.permanentSize;
   const rawAnchor = r.anchorSource ?? r.anchorMode;
   const anchorSource: OverlayAnchorSource =
     rawAnchor === "LOWEST_SEED" || rawAnchor === "HIGHEST_SEED" || rawAnchor === "AUTO_SEED"
@@ -361,46 +366,57 @@ export function resolveOverlayAnchor(params: {
 }): { anchorCol: number; anchorPrice: number; direction: OverlayDirection; anchorLabel: string } | null {
   const { config, lowestSeed, highestSeed, tieredSeeds, candles, timePerUnit = "1D" } = params;
 
+  const safeQ1 = (v: number): number => (Number.isFinite(v) ? Math.max(0, v) : 0);
+  const targetLane = isHTFTimeframe(timePerUnit) ? "HTF" : "INTRADAY";
+  const hasTieredRegistry = Array.isArray(tieredSeeds);
+
   const resolveSeedCol = (seed: ManualSeedPoint): number =>
     seed.date
-      ? Math.max(0, resolveAngleDisplayCol(seed.date, seed.gridCol, candles, timePerUnit))
-      : Math.max(0, seed.gridCol);
+      ? safeQ1(resolveAngleDisplayCol(seed.date, safeQ1(seed.gridCol), candles, timePerUnit))
+      : safeQ1(seed.gridCol);
 
-  // Lane-aware 3-Tier Seed resolution (P1-7): prefer timeframe-visible INTRADAY seeds on intraday charts
-  // and HTF seeds on HTF charts before falling back to legacy lowestSeed/highestSeed.
+  // Strict HTF vs INTRADAY lane isolation — zero cross-lane seed bleed (P0-1)
   let tierLowest: TieredSeed | null = null;
   let tierHighest: TieredSeed | null = null;
   if (tieredSeeds && tieredSeeds.length > 0) {
-    const activeVisible = tieredSeeds.filter(
-      (s) => s.active && Number.isFinite(s.price) && s.price >= 0 && isSeedVisibleOnTimeframe(s, timePerUnit)
+    const laneMatched = tieredSeeds.filter(
+      (s) =>
+        s.active &&
+        s.lane === targetLane &&
+        Number.isFinite(s.price) &&
+        s.price >= 0 &&
+        isSeedVisibleOnTimeframe(s, timePerUnit)
     );
-    if (activeVisible.length > 0) {
-      const targetLane = isHTFTimeframe(timePerUnit) ? "HTF" : "INTRADAY";
-      const laneMatched = activeVisible.filter((s) => s.lane === targetLane);
-      const pool = laneMatched.length > 0 ? laneMatched : activeVisible;
-      for (const s of pool) {
-        if (s.polarity === "LOW") {
-          if (!tierLowest || s.price < tierLowest.price) tierLowest = s;
-        } else if (s.polarity === "HIGH") {
-          if (!tierHighest || s.price > tierHighest.price) tierHighest = s;
-        }
+    for (const s of laneMatched) {
+      if (s.polarity === "LOW") {
+        if (!tierLowest || s.price < tierLowest.price) tierLowest = s;
+      } else if (s.polarity === "HIGH") {
+        if (!tierHighest || s.price > tierHighest.price) tierHighest = s;
       }
     }
   }
 
   const fromTierSeed = (seed: TieredSeed, prefix: string) => ({
-    anchorCol: Math.max(0, resolveSeedDisplayCol(seed, candles, timePerUnit)),
-    anchorPrice: Math.max(0, seed.price),
+    anchorCol: safeQ1(resolveSeedDisplayCol(seed, candles, timePerUnit)),
+    anchorPrice: safeQ1(seed.price),
     direction: config.direction,
     anchorLabel: `${prefix} (${seed.date})`,
   });
 
+  // Restrict legacy lowestSeed/highestSeed fallback to callers without tieredSeeds AND matching lane
+  const legacyMatchesLane = (seed: ManualSeedPoint | null): seed is ManualSeedPoint => {
+    if (!seed || !Number.isFinite(seed.price) || seed.price < 0) return false;
+    if (hasTieredRegistry) return false;
+    const seedIsHtf = !seed.exactTimeframe || isHTFTimeframe(seed.exactTimeframe);
+    return targetLane === "HTF" ? seedIsHtf : !seedIsHtf;
+  };
+
   if (config.anchorSource === "LOWEST_SEED") {
     if (tierLowest) return fromTierSeed(tierLowest, "Low Seed");
-    if (lowestSeed) {
+    if (legacyMatchesLane(lowestSeed)) {
       return {
         anchorCol: resolveSeedCol(lowestSeed),
-        anchorPrice: Math.max(0, lowestSeed.price),
+        anchorPrice: safeQ1(lowestSeed.price),
         direction: config.direction,
         anchorLabel: `Low Seed (${lowestSeed.date})`,
       };
@@ -409,33 +425,33 @@ export function resolveOverlayAnchor(params: {
 
   if (config.anchorSource === "HIGHEST_SEED") {
     if (tierHighest) return fromTierSeed(tierHighest, "High Seed");
-    if (highestSeed) {
+    if (legacyMatchesLane(highestSeed)) {
       return {
         anchorCol: resolveSeedCol(highestSeed),
-        anchorPrice: Math.max(0, highestSeed.price),
+        anchorPrice: safeQ1(highestSeed.price),
         direction: config.direction,
         anchorLabel: `High Seed (${highestSeed.date})`,
       };
     }
   }
 
-  // AUTO_SEED: prefer lane-matched 3-tier seed, then legacy seed, then read-only visible low fallback
+  // AUTO_SEED: prefer lane-matched 3-tier seed, then legacy seed (when no tiered registry), then read-only visible swing fallback
   if (tierLowest) return fromTierSeed(tierLowest, "Low Seed");
   if (tierHighest) return fromTierSeed(tierHighest, "High Seed");
 
-  if (lowestSeed) {
+  if (legacyMatchesLane(lowestSeed)) {
     return {
       anchorCol: resolveSeedCol(lowestSeed),
-      anchorPrice: Math.max(0, lowestSeed.price),
+      anchorPrice: safeQ1(lowestSeed.price),
       direction: config.direction,
       anchorLabel: `Low Seed (${lowestSeed.date})`,
     };
   }
 
-  if (highestSeed) {
+  if (legacyMatchesLane(highestSeed)) {
     return {
       anchorCol: resolveSeedCol(highestSeed),
-      anchorPrice: Math.max(0, highestSeed.price),
+      anchorPrice: safeQ1(highestSeed.price),
       direction: config.direction,
       anchorLabel: `High Seed (${highestSeed.date})`,
     };
@@ -443,19 +459,24 @@ export function resolveOverlayAnchor(params: {
 
   if (!candles || candles.length === 0) return null;
 
-  // Read-only fallback to lowest candle in recent 180-bar window (never writes to manual seeds)
+  // Read-only fallback to recent 180-bar swing high (HIGHEST_SEED) or low (LOWEST_SEED/AUTO_SEED) with finite guards
   const startIdx = Math.max(0, candles.length - 180);
-  let best = candles[startIdx];
-  for (let i = startIdx + 1; i < candles.length; i++) {
-    if (candles[i].low > 0 && (best.low <= 0 || candles[i].low < best.low)) {
-      best = candles[i];
+  const wantHigh = config.anchorSource === "HIGHEST_SEED";
+  let best: CandleData | null = null;
+  for (let i = startIdx; i < candles.length; i++) {
+    const c = candles[i];
+    const v = wantHigh ? c.high : c.low;
+    if (!Number.isFinite(v) || v <= 0) continue;
+    if (!best || (wantHigh ? v > best.high : v < best.low)) {
+      best = c;
     }
   }
+  if (!best) return null;
   return {
-    anchorCol: Math.max(0, best.gridCol),
-    anchorPrice: Math.max(0, best.low),
+    anchorCol: safeQ1(best.gridCol),
+    anchorPrice: safeQ1(wantHigh ? best.high : best.low),
     direction: config.direction,
-    anchorLabel: `Swing Low (${best.timestamp.slice(0, 10)})`,
+    anchorLabel: `${wantHigh ? "Swing High" : "Swing Low"} (${best.timestamp.slice(0, 10)})`,
   };
 }
 
@@ -474,10 +495,11 @@ function drawEdgeLabel(
   ctx.save();
   ctx.setLineDash([]);
   ctx.font = "bold 8.5px 'Courier New', Courier, monospace";
-  const tw = ctx.measureText(text).width + 6;
+  const tw = Math.ceil(ctx.measureText(text).width) + 6;
   const th = 12;
-  const bx = align === "right" ? x - tw : align === "center" ? x - tw / 2 : x;
-  const by = y - th / 2;
+  const rawBx = align === "right" ? x - tw : align === "center" ? x - tw / 2 : x;
+  const bx = Math.round(rawBx) + 0.5;
+  const by = Math.round(y - th / 2) + 0.5;
 
   ctx.globalAlpha = Math.min(0.95, alpha + 0.30);
   ctx.fillStyle = "rgba(250, 249, 245, 0.90)";
@@ -489,7 +511,7 @@ function drawEdgeLabel(
   ctx.fillStyle = color;
   ctx.textAlign = "center";
   ctx.textBaseline = "middle";
-  ctx.fillText(text, bx + tw / 2, y + 0.5);
+  ctx.fillText(text, bx + tw / 2, by + th / 2);
   ctx.restore();
 }
 
@@ -588,16 +610,16 @@ export function computeOverlayScreenBounds(params: {
   if (config.mode === "GENERAL") {
     const spec = resolveGeneralSheetSpec(config.generalType);
     timeCols = spec.units;
-    priceSpan = Math.max(safePpu * 2, spec.units * safePpu * mult);
+    priceSpan = Math.max(1e-6, spec.units * safePpu * mult);
     sheetTitle = spec.shortLabel.toUpperCase();
   } else if (config.mode === "PERMANENT") {
     const permN = Math.max(4, Math.min(500, Math.round(config.permanentSize || 19)));
     timeCols = permN;
-    priceSpan = Math.max(safePpu * 2, permN * safePpu * mult);
+    priceSpan = Math.max(1e-6, permN * safePpu * mult);
     sheetTitle = `PERM ${permN}×${permN}`;
   } else {
     timeCols = Math.max(4, Math.round(config.customTimeSpan || 90));
-    priceSpan = Math.max(safePpu * 2, (Number(config.customPriceSpan) || 90 * safePpu) * mult);
+    priceSpan = Math.max(1e-6, (Number(config.customPriceSpan) || 90 * safePpu) * mult);
     sheetTitle = `CUSTOM ${config.customSubdivisions || 8}ths`;
   }
 
@@ -613,13 +635,13 @@ export function computeOverlayScreenBounds(params: {
   let effectivePRep = 0;
   if (anchor.direction === "UP") {
     priceLow = Math.max(0, anchor.anchorPrice);
-    priceHigh = Math.max(priceLow + safePpu * 2, priceLow + priceSpan * pRep);
+    priceHigh = priceLow + priceSpan * pRep;
     effectivePRep = pRep;
   } else {
-    priceHigh = Math.max(safePpu * 2, anchor.anchorPrice);
+    priceHigh = Math.max(1e-6, anchor.anchorPrice);
     priceLow = Math.max(0, priceHigh - priceSpan * pRep);
-    if (priceHigh - priceLow < safePpu * 2) {
-      priceHigh = priceLow + safePpu * 2;
+    if (priceHigh - priceLow < 1e-6) {
+      priceHigh = priceLow + priceSpan;
     }
     effectivePRep = Math.max(1, Math.min(pRep, Math.ceil((priceHigh - priceLow) / Math.max(1e-6, priceSpan))));
   }
@@ -633,7 +655,13 @@ export function computeOverlayScreenBounds(params: {
   const rectBottom = pBL.y;
   if (rectRight - rectLeft < 4 || rectBottom - rectTop < 4) return null;
 
-  const primaryStroke = "#047857"; // Unified Deep Forest Emerald outer square box color
+  // Royal Blue (#1D4ED8) identity for Permanent N×N vs Cyan-Teal Circle360 vs Emerald General (P1-13)
+  const primaryStroke =
+    config.mode === "PERMANENT"
+      ? "#1D4ED8"
+      : config.mode === "GENERAL" && resolveGeneralSheetSpec(config.generalType).id === "CIRCLE360"
+      ? "#0E7490"
+      : "#047857";
 
   const repTag = tRep > 1 || pRep > 1 ? ` ${tRep}×${effectivePRep}` : "";
 
@@ -713,17 +741,17 @@ export function renderTransparentOverlaySheet(params: {
   if (config.mode === "GENERAL") {
     const spec = resolveGeneralSheetSpec(config.generalType);
     timeCols = spec.units;
-    priceSpan = Math.max(safePpu * 2, spec.units * safePpu * mult);
+    priceSpan = Math.max(1e-6, spec.units * safePpu * mult);
     subdivisions = 8;
     isCircle = spec.id === "CIRCLE360";
   } else if (config.mode === "PERMANENT") {
     const permN = Math.max(4, Math.min(500, Math.round(config.permanentSize || 19)));
     timeCols = permN;
-    priceSpan = Math.max(safePpu * 2, permN * safePpu * mult);
+    priceSpan = Math.max(1e-6, permN * safePpu * mult);
     subdivisions = permN <= 24 ? permN : 8;
   } else {
     timeCols = Math.max(4, Math.round(config.customTimeSpan || 90));
-    priceSpan = Math.max(safePpu * 2, (Number(config.customPriceSpan) || 90 * safePpu) * mult);
+    priceSpan = Math.max(1e-6, (Number(config.customPriceSpan) || 90 * safePpu) * mult);
     subdivisions = config.customSubdivisions || 8;
   }
 
@@ -744,11 +772,11 @@ export function renderTransparentOverlaySheet(params: {
     const baseLow = Math.max(0, anchor.anchorPrice);
     for (let ty = 0; ty < pRep; ty++) {
       const pLo = baseLow + ty * priceSpan;
-      const pHi = Math.max(pLo + safePpu * 2, pLo + priceSpan);
+      const pHi = pLo + priceSpan;
       priceBands.push({ tyIdx: ty, priceLow: pLo, geomPriceLow: pLo, priceHigh: pHi });
     }
   } else {
-    const baseHigh = Math.max(safePpu * 2, anchor.anchorPrice);
+    const baseHigh = Math.max(1e-6, anchor.anchorPrice);
     for (let ty = 0; ty < pRep; ty++) {
       const pHi = baseHigh - ty * priceSpan;
       if (pHi <= 0) break;
@@ -758,7 +786,7 @@ export function renderTransparentOverlaySheet(params: {
       priceBands.push({ tyIdx: ty, priceLow: pLo, geomPriceLow: geomLo, priceHigh: pHi });
     }
     if (priceBands.length === 0) {
-      priceBands.push({ tyIdx: 0, priceLow: 0, geomPriceLow: 0, priceHigh: Math.max(safePpu * 2, priceSpan) });
+      priceBands.push({ tyIdx: 0, priceLow: 0, geomPriceLow: 0, priceHigh: priceSpan });
     }
   }
 
@@ -786,6 +814,11 @@ export function renderTransparentOverlaySheet(params: {
     return;
   }
 
+  // Top-right BaseUnitCornerReadout reserve zone check (P2-7)
+  const inCornerHudZone = (x: number, y: number): boolean =>
+    x >= q1ClipRight - 328 && y <= q1ClipTop + 84;
+  const snapPx = (v: number): number => Math.round(v) + 0.5;
+
   // Proportional alpha tiers scaled cleanly with Opacity slider (15%-60%)
   // Tuned for ON-TOP cellophane rendering so candles & wicks remain crisp underneath
   const fillAlpha = opacity * 0.14;
@@ -796,8 +829,13 @@ export function renderTransparentOverlaySheet(params: {
   const eighthAlpha = Math.min(0.70, opacity * 1.08);
   const sixteenthAlpha = Math.min(0.50, opacity * 0.78);
 
-  // Unified 6-Color Architectural Drafting Palette (matching Master Chart 360 Circle, zero purple):
-  const outerBoxColor = "#047857";  // Deep Forest Emerald — Outer Square Box Frame
+  // Unified Architectural Drafting Palette — Royal Blue (#1D4ED8) for Permanent N×N, Cyan-Teal for Circle360, Emerald for General (P1-13)
+  const outerBoxColor =
+    config.mode === "PERMANENT"
+      ? "#1D4ED8"
+      : config.mode === "GENERAL" && isCircle
+      ? "#0E7490"
+      : "#047857";
   const horizColor = "#78350F";     // Deep Espresso Brown — Horizontal Price Divisions
   const horizFineColor = "#A16207"; // Warm Ochre-Brown — Fine 1/16th Horizontal Subdivisions
   const vertColor = "#1D4ED8";      // Vibrant Royal Blue — Vertical Time Divisions
@@ -848,7 +886,9 @@ export function renderTransparentOverlaySheet(params: {
         continue;
       }
 
-      // Tile-size LOD thresholds prevent draw-call inflation & visual mud at zoom-out / 12×12 tiling (P1-4)
+      // Tile-size LOD thresholds scaled with active subdivisions so Permanent 19×19–24×24 never smears (P1-10)
+      const minSubCellPx = Math.min(rectW, rectH) / Math.max(1, subdivisions);
+      const lodShowFineGrid = minSubCellPx >= 5;
       const lodShowSixteenths = rectW >= 80 && rectH >= 80;
       const lodShowEighthsAnd4x1 = rectW >= 40 && rectH >= 40;
       const lodShowThirdsAnd2x1 = rectW >= 24 && rectH >= 24;
@@ -858,8 +898,8 @@ export function renderTransparentOverlaySheet(params: {
       ctx.fillStyle = primaryStroke;
       ctx.fillRect(rectLeft, rectTop, rectW, rectH);
 
-      // 2. Optional 1/16th Fine Subdivisions (color-coded Brown Horizontal / Blue Vertical)
-      if (config.showSixteenths && subdivisions !== 16 && lodShowSixteenths) {
+      // 2. Optional 1/16th Fine Subdivisions — restricted to 8-division grids to prevent moiré on 9×9/10×10/12×12/19×19 (P2-8)
+      if (config.showSixteenths && subdivisions === 8 && lodShowSixteenths) {
         ctx.globalAlpha = sixteenthAlpha;
         ctx.lineWidth = 0.7;
         ctx.setLineDash([1.5, 3]);
@@ -883,18 +923,24 @@ export function renderTransparentOverlaySheet(params: {
         ctx.stroke();
       }
 
-      // 3. Batched Internal Horizontal Price Divisions (Deep Espresso Brown) + 50% (4/8) Grand Center (Crimson Red)
+      // 3. Batched Internal Horizontal Price Divisions (Deep Espresso Brown) + Explicit 1/4 & 3/4 + 50% Grand Center (Crimson Red)
       const visLeftEdge = Math.max(q1ClipLeft + 4, rectLeft + 4);
       const visTopEdge = Math.max(q1ClipTop + 22, rectTop + 6);
 
-      if (lodShowEighthsAnd4x1) {
+      if (lodShowFineGrid) {
         ctx.globalAlpha = eighthAlpha;
         ctx.strokeStyle = horizColor;
         ctx.lineWidth = 0.95;
         ctx.setLineDash([2, 3]);
         ctx.beginPath();
         for (let i = 1; i < subdivisions; i++) {
-          if (i * 2 === subdivisions || (i * 4) % subdivisions === 0) continue;
+          if (
+            i * 2 === subdivisions ||
+            (i * 4) % subdivisions === 0 ||
+            (i * 3) % subdivisions === 0
+          ) {
+            continue;
+          }
           const py = Math.round(rectBottom - (i / subdivisions) * rectH) + 0.5;
           ctx.moveTo(rectLeft, py);
           ctx.lineTo(rectRight, py);
@@ -902,15 +948,15 @@ export function renderTransparentOverlaySheet(params: {
         ctx.stroke();
       }
 
+      // Explicit 1/4 (25%) & 3/4 (75%) Horizontal Gann Quarter Lines unconditionally for all N (9×9, 10×10, 19×19 — P1-10)
       if (lodShowThirdsAnd2x1) {
         ctx.globalAlpha = quarterAlpha;
         ctx.strokeStyle = horizColor;
         ctx.lineWidth = 1.35;
         ctx.setLineDash([4, 3]);
         ctx.beginPath();
-        for (let i = 1; i < subdivisions; i++) {
-          if (i * 2 === subdivisions || (i * 4) % subdivisions !== 0) continue;
-          const py = Math.round(rectBottom - (i / subdivisions) * rectH) + 0.5;
+        for (const qFrac of [0.25, 0.75]) {
+          const py = Math.round(rectBottom - qFrac * rectH) + 0.5;
           ctx.moveTo(rectLeft, py);
           ctx.lineTo(rectRight, py);
         }
@@ -930,15 +976,21 @@ export function renderTransparentOverlaySheet(params: {
         ctx.stroke();
       }
 
-      // 4. Batched Internal Vertical Time-Cycle Divisions (Vibrant Royal Blue) + 50% (4/8) Vertical Center (Crimson Red)
-      if (lodShowEighthsAnd4x1) {
+      // 4. Batched Internal Vertical Time-Cycle Divisions (Vibrant Royal Blue) + Explicit 1/4 & 3/4 + 50% Vertical Center (Crimson Red)
+      if (lodShowFineGrid) {
         ctx.globalAlpha = eighthAlpha;
         ctx.strokeStyle = vertColor;
         ctx.lineWidth = 0.95;
         ctx.setLineDash([2, 3]);
         ctx.beginPath();
         for (let i = 1; i < subdivisions; i++) {
-          if (i * 2 === subdivisions || (i * 4) % subdivisions === 0) continue;
+          if (
+            i * 2 === subdivisions ||
+            (i * 4) % subdivisions === 0 ||
+            (i * 3) % subdivisions === 0
+          ) {
+            continue;
+          }
           const px = Math.round(rectLeft + (i / subdivisions) * rectW) + 0.5;
           ctx.moveTo(px, rectTop);
           ctx.lineTo(px, rectBottom);
@@ -946,15 +998,15 @@ export function renderTransparentOverlaySheet(params: {
         ctx.stroke();
       }
 
+      // Explicit 1/4 (25%) & 3/4 (75%) Vertical Gann Quarter Lines unconditionally for all N (P1-10)
       if (lodShowThirdsAnd2x1) {
         ctx.globalAlpha = quarterAlpha;
         ctx.strokeStyle = vertColor;
         ctx.lineWidth = 1.3;
         ctx.setLineDash([4, 3]);
         ctx.beginPath();
-        for (let i = 1; i < subdivisions; i++) {
-          if (i * 2 === subdivisions || (i * 4) % subdivisions !== 0) continue;
-          const px = Math.round(rectLeft + (i / subdivisions) * rectW) + 0.5;
+        for (const qFrac of [0.25, 0.75]) {
+          const px = Math.round(rectLeft + qFrac * rectW) + 0.5;
           ctx.moveTo(px, rectTop);
           ctx.lineTo(px, rectBottom);
         }
@@ -1000,17 +1052,21 @@ export function renderTransparentOverlaySheet(params: {
             drawEdgeLabel(ctx, `${lbl} ₹${thirdPrice.toLocaleString("en-IN")}`, visLeftEdge, py, thirdColor, opacity, "left");
           }
           const px = Math.round(rectLeft + thirdFrac * rectW) + 0.5;
-          if (px >= q1ClipLeft + 24 && px <= q1ClipRight - 24 && rectW >= 120) {
+          if (px >= q1ClipLeft + 24 && px <= q1ClipRight - 24 && rectW >= 120 && !inCornerHudZone(px, visTopEdge + 12)) {
             drawEdgeLabel(ctx, `${lbl} T`, px, visTopEdge + 12, thirdColor, opacity, "center");
           }
         }
       }
 
       // 6. Internal Geometric Diagonals (1x1, 2x1, 1x2, 4x1, 1x4) / Circle of 360 / Custom Selectable Rays
-      ctx.save();
-      ctx.beginPath();
-      ctx.rect(rectLeft, rectTop, rectW, rectH);
-      ctx.clip();
+      // Only push per-tile GPU clip in CUSTOM mode where arbitrary angle rays can overshoot the tile (P1-12)
+      const needsTileClip = config.mode === "CUSTOM";
+      if (needsTileClip) {
+        ctx.save();
+        ctx.beginPath();
+        ctx.rect(rectLeft, rectTop, rectW, rectH);
+        ctx.clip();
+      }
 
       if (config.mode === "GENERAL" && isCircle) {
         // Inscribed Circle of 360° + 50% Inner Ring + Diamond + Batched 30°/45° Radial Spokes
@@ -1165,13 +1221,15 @@ export function renderTransparentOverlaySheet(params: {
       ctx.stroke();
     }
   }
-  ctx.restore();
+  if (needsTileClip) {
+    ctx.restore();
+  }
 
-      // 7. Unique Deep Forest Emerald Outer Square Box Frame + Subtle Tile Index Tag (when extended > 1x)
+      // 7. Outer Square Box Frame + Subtle Tile Index Tag (scaled proportionally with Opacity slider — P2-8)
       ctx.save();
       ctx.setLineDash([]);
       ctx.strokeStyle = outerBoxColor;
-      ctx.globalAlpha = Math.min(1.0, Math.max(0.84, opacity * 2.25));
+      ctx.globalAlpha = Math.min(0.96, Math.max(0.32, opacity * 2.1));
       ctx.lineWidth = 2.5;
       const fx = Math.round(rectLeft) + 0.5;
       const fy = Math.round(rectTop) + 0.5;
@@ -1183,8 +1241,8 @@ export function renderTransparentOverlaySheet(params: {
         const tileTag = `T${tBand.txIdx + 1}·P${pBand.tyIdx + 1}`;
         const tagX = Math.max(q1ClipLeft + 4, rectLeft + 5);
         const tagY = Math.max(q1ClipTop + 10, rectTop + 10);
-        if (tagX + 36 <= rectRight && tagY + 8 <= rectBottom) {
-          drawEdgeLabel(ctx, tileTag, tagX, tagY, outerBoxColor, Math.max(0.45, opacity), "left");
+        if (tagX + 36 <= rectRight && tagY + 8 <= rectBottom && !inCornerHudZone(tagX + 36, tagY)) {
+          drawEdgeLabel(ctx, tileTag, tagX, tagY, outerBoxColor, Math.max(0.35, opacity), "left");
         }
       }
       ctx.restore();
@@ -1232,141 +1290,185 @@ export function renderTransparentOverlaySheet(params: {
   ctx.globalAlpha = Math.min(0.92, opacity + 0.36);
   ctx.font = "bold 8px 'Courier New', Courier, monospace";
 
-  const eighthSteps = 8;
-  const eighthDivLabel = (idx: number): string =>
-    idx === 0 ? "0" : idx === eighthSteps ? "1" : `${idx}/8`;
+  const rulerSteps =
+    config.mode === "PERMANENT" && subdivisions <= 24 ? subdivisions : 8;
+  const divLabel = (idx: number): string =>
+    idx === 0 ? "0" : idx === rulerSteps ? "1" : `${idx}/${rulerSteps}`;
 
-  // 8a. Outer Left (West) & Right (East) Price (₹) + 1/8..1 Rulers across every Price tile
-  // Sort ascending by priceLow so DOWN-mode multi-tile rulers never skip bottom 0 or double-draw seams (P1-6)
+  const snappedOuterLeft = snapPx(outerLeft);
+  const snappedOuterRight = snapPx(outerRight);
+  const snappedOuterTop = snapPx(outerTop);
+  const snappedOuterBottom = snapPx(outerBottom);
+
+  // 8a. Outer Left (West) & Right (East) Price (₹) + Unit/8th Rulers across every Price tile (batched ticks — P1-8, P1-11, P1-12, P2-9)
   const sortedPriceBands = [...priceBands].sort((a, b) => a.priceLow - b.priceLow);
   const showLeftEdge = outerLeft >= q1ClipLeft + 2 && outerLeft <= q1ClipRight - 4;
   const showRightEdge = outerRight >= q1ClipLeft + 4 && outerRight <= q1ClipRight - 2;
   if (showLeftEdge || showRightEdge) {
     ctx.lineWidth = 1.05;
+    const normalYTicks: { y: number; len: number }[] = [];
+    const halfYTicks: { y: number; len: number }[] = [];
+    const pendingYLabels: { text: string; y: number; len: number; color: string }[] = [];
     let lastYLabel = Infinity;
+
     for (let bIdx = 0; bIdx < sortedPriceBands.length; bIdx++) {
       const pBand = sortedPriceBands[bIdx];
-      const bBL = worldToScreen(overallColStart * baseUnit, priceToWorldY(pBand.priceLow));
+      // Use unclipped geomPriceLow so DOWN-mode tiles crossing ₹0 keep exact 50% & unit alignment (P1-8)
+      const geomLow = pBand.geomPriceLow;
+      const bBL = worldToScreen(overallColStart * baseUnit, priceToWorldY(geomLow));
       const bTR = worldToScreen(overallColStart * baseUnit, priceToWorldY(pBand.priceHigh));
       const bandBottom = bBL.y;
       const bandTop = bTR.y;
       const bandH = bandBottom - bandTop;
-      const bandSpan = Math.max(0, pBand.priceHigh - pBand.priceLow);
-      const startI = bIdx === 0 ? 0 : 1; // avoid duplicate seam label between stacked Price tiles
+      const bandSpan = Math.max(0, pBand.priceHigh - geomLow);
+      const startI = bIdx === 0 ? 0 : 1;
 
-      for (let i = startI; i <= eighthSteps; i++) {
-        const frac = i / eighthSteps;
-        const ty = bandBottom - frac * bandH;
+      for (let i = startI; i <= rulerSteps; i++) {
+        const frac = i / rulerSteps;
+        const rawRungPrice = geomLow + frac * bandSpan;
+        if (rawRungPrice < -1e-6) continue; // Strictly Quadrant I (price >= ₹0)
+        const ty = snapPx(bandBottom - frac * bandH);
         if (ty < q1ClipTop + 8 || ty > q1ClipBottom - 8) continue;
 
-        const isHalf = i === 4;
-        const isMajorTick = i === 0 || i === eighthSteps || isHalf || i === 2 || i === 6;
+        const isHalf = i * 2 === rulerSteps;
+        const isMajorTick = i === 0 || i === rulerSteps || isHalf || (i * 4) % rulerSteps === 0;
         const tickLen = isMajorTick ? 6 : 4;
-        const rungPrice = Math.max(0, Math.round(pBand.priceLow + frac * bandSpan));
-        const divTag = eighthDivLabel(i);
-        const priceLabel = `${divTag} ₹${rungPrice.toLocaleString("en-IN")}`;
-        const lblColor = isHalf ? "#B91C1C" : primaryStroke;
-
-        ctx.strokeStyle = lblColor;
-        if (showLeftEdge) {
-          ctx.beginPath();
-          ctx.moveTo(outerLeft, ty);
-          ctx.lineTo(outerLeft - tickLen, ty);
-          ctx.stroke();
-        }
-        if (showRightEdge) {
-          ctx.beginPath();
-          ctx.moveTo(outerRight, ty);
-          ctx.lineTo(outerRight + tickLen, ty);
-          ctx.stroke();
-        }
+        if (isHalf) halfYTicks.push({ y: ty, len: tickLen });
+        else normalYTicks.push({ y: ty, len: tickLen });
 
         const allowForceHalf = isHalf && bandH >= 32;
-        const allowForceEnd = (i === 0 && bIdx === 0) || (i === eighthSteps && bIdx === sortedPriceBands.length - 1);
+        const allowForceEnd = (i === 0 && bIdx === 0) || (i === rulerSteps && bIdx === sortedPriceBands.length - 1);
         if (Math.abs(lastYLabel - ty) >= 14 && (Math.abs(lastYLabel - ty) >= 15 || allowForceHalf || allowForceEnd || bandH >= 64)) {
-          const lblW = Math.ceil(ctx.measureText(priceLabel).width) + 10;
-          if (showLeftEdge) {
-            if (outerLeft - tickLen - lblW >= q1ClipLeft) {
-              drawEdgeLabel(ctx, priceLabel, outerLeft - tickLen - 2, ty, lblColor, opacity, "right");
-            } else {
-              drawEdgeLabel(ctx, priceLabel, outerLeft + 4, ty, lblColor, opacity, "left");
-            }
-          }
-          if (showRightEdge) {
-            if (outerRight + tickLen + lblW <= q1ClipRight) {
-              drawEdgeLabel(ctx, priceLabel, outerRight + tickLen + 2, ty, lblColor, opacity, "left");
-            } else {
-              drawEdgeLabel(ctx, priceLabel, outerRight - 4, ty, lblColor, opacity, "right");
-            }
-          }
+          const rungPrice = Math.max(0, Math.round(rawRungPrice));
+          const priceLabel = `${divLabel(i)} ₹${rungPrice.toLocaleString("en-IN")}`;
+          pendingYLabels.push({
+            text: priceLabel,
+            y: ty,
+            len: tickLen,
+            color: isHalf ? "#B91C1C" : primaryStroke,
+          });
           lastYLabel = ty;
+        }
+      }
+    }
+
+    const strokeBatchedYTicks = (ticks: { y: number; len: number }[], strokeColor: string) => {
+      if (ticks.length === 0) return;
+      ctx.strokeStyle = strokeColor;
+      ctx.beginPath();
+      for (const tk of ticks) {
+        if (showLeftEdge) {
+          ctx.moveTo(snappedOuterLeft, tk.y);
+          ctx.lineTo(snappedOuterLeft - tk.len, tk.y);
+        }
+        if (showRightEdge) {
+          ctx.moveTo(snappedOuterRight, tk.y);
+          ctx.lineTo(snappedOuterRight + tk.len, tk.y);
+        }
+      }
+      ctx.stroke();
+    };
+    strokeBatchedYTicks(normalYTicks, primaryStroke);
+    strokeBatchedYTicks(halfYTicks, "#B91C1C");
+
+    for (const lbl of pendingYLabels) {
+      const lblW = Math.ceil(ctx.measureText(lbl.text).width) + 10;
+      if (showLeftEdge) {
+        if (outerLeft - lbl.len - lblW >= q1ClipLeft) {
+          drawEdgeLabel(ctx, lbl.text, outerLeft - lbl.len - 2, lbl.y, lbl.color, opacity, "right");
+        } else {
+          drawEdgeLabel(ctx, lbl.text, outerLeft + 4, lbl.y, lbl.color, opacity, "left");
+        }
+      }
+      if (showRightEdge) {
+        const rightLblX = outerRight + lbl.len + lblW <= q1ClipRight ? outerRight + lbl.len + 2 : outerRight - 4;
+        const rightAlign: CanvasTextAlign = outerRight + lbl.len + lblW <= q1ClipRight ? "left" : "right";
+        if (!inCornerHudZone(rightAlign === "left" ? rightLblX + lblW : rightLblX, lbl.y)) {
+          drawEdgeLabel(ctx, lbl.text, rightLblX, lbl.y, lbl.color, opacity, rightAlign);
         }
       }
     }
   }
 
-  // 8b. Outer Bottom (South) & Top (North) Vertical Calendar Date + 1/8..1 Rulers across every Time tile
+  // 8b. Outer Bottom (South) & Top (North) Vertical Calendar Date + Unit/8th Rulers (batched ticks & deferred date resolution — P1-11, P1-12, P2-9)
   const showBottomEdge = outerBottom >= q1ClipTop + 18 && outerBottom <= q1ClipBottom - 14;
   const showTopEdge = outerTop >= q1ClipTop + 16 && outerTop <= q1ClipBottom - 18;
   if (showBottomEdge || showTopEdge) {
     ctx.lineWidth = 1.05;
+    const normalXTicks: { x: number; len: number }[] = [];
+    const halfXTicks: { x: number; len: number }[] = [];
+    const pendingXLabels: { text: string; x: number; len: number; color: string }[] = [];
     let lastXLabel = -Infinity;
+
     for (let tIdx = 0; tIdx < timeBands.length; tIdx++) {
       const tBand = timeBands[tIdx];
       const tBL = worldToScreen(tBand.colStart * baseUnit, priceToWorldY(overallPriceLow));
       const tBR = worldToScreen(tBand.colEnd * baseUnit, priceToWorldY(overallPriceLow));
       const bandLeft = tBL.x;
       const bandW = tBR.x - tBL.x;
-      const startI = tIdx === 0 ? 0 : 1; // avoid duplicate seam date between East Time tiles
+      const startI = tIdx === 0 ? 0 : 1;
 
-      for (let i = startI; i <= eighthSteps; i++) {
-        const frac = i / eighthSteps;
-        const tx = bandLeft + frac * bandW;
+      for (let i = startI; i <= rulerSteps; i++) {
+        const frac = i / rulerSteps;
+        const tx = snapPx(bandLeft + frac * bandW);
         if (tx < q1ClipLeft + 18 || tx > q1ClipRight - 18) continue;
 
-        const isHalf = i === 4;
-        const isMajorTick = i === 0 || i === eighthSteps || isHalf || i === 2 || i === 6;
+        const isHalf = i * 2 === rulerSteps;
+        const isMajorTick = i === 0 || i === rulerSteps || isHalf || (i * 4) % rulerSteps === 0;
         const tickLen = isMajorTick ? 6 : 4;
-        const colAtTick = Math.round(tBand.colStart + frac * timeCols);
-        const isoDate = resolveDateForGridCol(candles, colAtTick, timePerUnit);
-        const dayMonth = formatCompactDayMonth(isoDate);
-        const divTag = eighthDivLabel(i);
-        const calLabel = `${divTag} ${dayMonth}`;
-        const lblColor = isHalf ? "#B91C1C" : primaryStroke;
+        if (isHalf) halfXTicks.push({ x: tx, len: tickLen });
+        else normalXTicks.push({ x: tx, len: tickLen });
 
-        ctx.strokeStyle = lblColor;
+        // Resolve calendar date ONLY when the label spacing gate passes (P1-12)
+        const allowForceHalfX = isHalf && bandW >= 32;
+        const allowForceEndX = (i === 0 && tIdx === 0) || (i === rulerSteps && tIdx === timeBands.length - 1);
+        if (tx - lastXLabel >= 14 && (tx - lastXLabel >= 15 || allowForceHalfX || allowForceEndX || bandW >= 64)) {
+          const colAtTick = Math.round(tBand.colStart + frac * timeCols);
+          const isoDate = resolveDateForGridCol(candles, colAtTick, timePerUnit);
+          const dayMonth = formatCompactDayMonth(isoDate);
+          pendingXLabels.push({
+            text: `${divLabel(i)} ${dayMonth}`,
+            x: tx,
+            len: tickLen,
+            color: isHalf ? "#B91C1C" : primaryStroke,
+          });
+          lastXLabel = tx;
+        }
+      }
+    }
+
+    const strokeBatchedXTicks = (ticks: { x: number; len: number }[], strokeColor: string) => {
+      if (ticks.length === 0) return;
+      ctx.strokeStyle = strokeColor;
+      ctx.beginPath();
+      for (const tk of ticks) {
         if (showBottomEdge) {
-          ctx.beginPath();
-          ctx.moveTo(tx, outerBottom);
-          ctx.lineTo(tx, outerBottom + tickLen);
-          ctx.stroke();
+          ctx.moveTo(tk.x, snappedOuterBottom);
+          ctx.lineTo(tk.x, snappedOuterBottom + tk.len);
         }
         if (showTopEdge) {
-          ctx.beginPath();
-          ctx.moveTo(tx, outerTop);
-          ctx.lineTo(tx, outerTop - tickLen);
-          ctx.stroke();
+          ctx.moveTo(tk.x, snappedOuterTop);
+          ctx.lineTo(tk.x, snappedOuterTop - tk.len);
         }
+      }
+      ctx.stroke();
+    };
+    strokeBatchedXTicks(normalXTicks, primaryStroke);
+    strokeBatchedXTicks(halfXTicks, "#B91C1C");
 
-        // Vertical (90° CCW) calendar labels are only 12px wide; enforce >= 14px spacing when zoomed out (P2-1)
-        const allowForceHalfX = isHalf && bandW >= 32;
-        const allowForceEndX = (i === 0 && tIdx === 0) || (i === eighthSteps && tIdx === timeBands.length - 1);
-        if (tx - lastXLabel >= 14 && (tx - lastXLabel >= 15 || allowForceHalfX || allowForceEndX || bandW >= 64)) {
-          if (showBottomEdge) {
-            if (outerBottom + tickLen + 54 <= q1ClipBottom) {
-              drawVerticalEdgeLabel(ctx, calLabel, tx, outerBottom + tickLen + 2, lblColor, opacity, "below");
-            } else {
-              drawVerticalEdgeLabel(ctx, calLabel, tx, outerBottom - 4, lblColor, opacity, "above");
-            }
-          }
-          if (showTopEdge) {
-            if (outerTop - tickLen - 54 >= q1ClipTop) {
-              drawVerticalEdgeLabel(ctx, calLabel, tx, outerTop - tickLen - 2, lblColor, opacity, "above");
-            } else {
-              drawVerticalEdgeLabel(ctx, calLabel, tx, outerTop + 4, lblColor, opacity, "below");
-            }
-          }
-          lastXLabel = tx;
+    for (const lbl of pendingXLabels) {
+      if (showBottomEdge) {
+        if (outerBottom + lbl.len + 54 <= q1ClipBottom) {
+          drawVerticalEdgeLabel(ctx, lbl.text, lbl.x, outerBottom + lbl.len + 2, lbl.color, opacity, "below");
+        } else {
+          drawVerticalEdgeLabel(ctx, lbl.text, lbl.x, outerBottom - 4, lbl.color, opacity, "above");
+        }
+      }
+      if (showTopEdge) {
+        const topAnchorY = outerTop - lbl.len - 54 >= q1ClipTop ? outerTop - lbl.len - 2 : outerTop + 4;
+        const topPos: "above" | "below" = outerTop - lbl.len - 54 >= q1ClipTop ? "above" : "below";
+        if (!inCornerHudZone(lbl.x, topAnchorY)) {
+          drawVerticalEdgeLabel(ctx, lbl.text, lbl.x, topAnchorY, lbl.color, opacity, topPos);
         }
       }
     }
@@ -1402,14 +1504,14 @@ export function renderTransparentOverlaySheet(params: {
     y >= q1ClipTop + padY &&
     y <= q1ClipBottom - padY;
 
-  const compassAlpha = Math.max(0.55, opacity);
+  const compassAlpha = Math.min(0.85, Math.max(0.25, opacity * 1.15));
 
   const northY = outerTop - 56 - gapEighth;
   const southY = outerBottom + 56 + gapEighth;
   const westX = outerLeft - 68 - gapEighth;
   const eastX = outerRight + 68 + gapEighth;
 
-  if (inClip(ovMidX, northY, 32, 8)) {
+  if (inClip(ovMidX, northY, 32, 8) && !inCornerHudZone(ovMidX, northY)) {
     drawEdgeLabel(ctx, "▲ NORTH", ovMidX, northY, primaryStroke, compassAlpha, "center");
   }
   if (inClip(ovMidX, southY, 32, 8)) {
@@ -1418,15 +1520,15 @@ export function renderTransparentOverlaySheet(params: {
   if (inClip(westX, ovMidY, 44, 8)) {
     drawEdgeLabel(ctx, "◄ WEST", westX, ovMidY, primaryStroke, compassAlpha, "right");
   }
-  if (inClip(eastX, ovMidY, 44, 8)) {
+  if (inClip(eastX, ovMidY, 44, 8) && !inCornerHudZone(eastX, ovMidY)) {
     drawEdgeLabel(ctx, "EAST ►", eastX, ovMidY, primaryStroke, compassAlpha, "left");
   }
 
   const cornerYOffset = gapEighth + 6;
-  if (inClip(outerLeft - gapEighth, outerTop - cornerYOffset, 28, 8)) {
+  if (inClip(outerLeft - gapEighth, outerTop - cornerYOffset, 28, 8) && !inCornerHudZone(outerLeft - gapEighth, outerTop - cornerYOffset)) {
     drawEdgeLabel(ctx, "NW", outerLeft - gapEighth, outerTop - cornerYOffset, "#4338CA", compassAlpha, "right");
   }
-  if (inClip(outerRight + gapEighth, outerTop - cornerYOffset, 28, 8)) {
+  if (inClip(outerRight + gapEighth, outerTop - cornerYOffset, 28, 8) && !inCornerHudZone(outerRight + gapEighth, outerTop - cornerYOffset)) {
     drawEdgeLabel(ctx, "NE", outerRight + gapEighth, outerTop - cornerYOffset, "#4338CA", compassAlpha, "left");
   }
   if (inClip(outerLeft - gapEighth, outerBottom + cornerYOffset, 28, 8)) {

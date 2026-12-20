@@ -444,6 +444,55 @@ class VaultJsApi:
                 clean_map[sym.strip().upper()] = m
         return clean_map
 
+    def _sanitize_transparent_overlay(self, raw_cfg):
+        cfg = raw_cfg if isinstance(raw_cfg, dict) else {}
+        mode = cfg.get("mode") if cfg.get("mode") in ("GENERAL", "PERMANENT", "CUSTOM") else "GENERAL"
+        gen_raw = str(cfg.get("generalType") or "SQ90").strip().upper()
+        if not re.match(r"^(?:SQ\d{1,4}|CIRCLE360)$", gen_raw):
+            gen_raw = "SQ90"
+        anchor_src = cfg.get("anchorSource") if cfg.get("anchorSource") in ("LOWEST_SEED", "HIGHEST_SEED", "AUTO_SWING") else "LOWEST_SEED"
+        direction = "DOWN" if cfg.get("direction") == "DOWN" else "UP"
+        try:
+            p_raw = cfg.get("permanentSize")
+            p_num = float(p_raw) if isinstance(p_raw, (int, float)) or (isinstance(p_raw, str) and p_raw.strip()) else float("nan")
+            perm_size = max(4, min(500, int(round(p_num)))) if math.isfinite(p_num) and p_num >= 4 else 19
+        except (TypeError, ValueError):
+            perm_size = 19
+        def _clamp_f(val, lo, hi, default):
+            try:
+                f = float(val)
+                return max(lo, min(hi, f)) if math.isfinite(f) else default
+            except (TypeError, ValueError):
+                return default
+        def _clamp_i(val, lo, hi, default):
+            try:
+                f = float(val)
+                return max(lo, min(hi, int(round(f)))) if math.isfinite(f) else default
+            except (TypeError, ValueError):
+                return default
+        c_sub = _clamp_i(cfg.get("customSubdivisions"), 8, 16, 8)
+        if c_sub not in (8, 12, 16):
+            c_sub = 8
+        raw_rays = cfg.get("customRays")
+        clean_rays = [str(r)[:16] for r in raw_rays if isinstance(r, str)][:24] if isinstance(raw_rays, list) else ["1x1", "2x1", "1x2", "4x1", "1x4", "8x1", "1x8"]
+        return {
+            "enabled": bool(cfg.get("enabled", False)),
+            "mode": mode,
+            "generalType": gen_raw,
+            "permanentSize": perm_size,
+            "anchorSource": anchor_src,
+            "direction": direction,
+            "opacity": round(_clamp_f(cfg.get("opacity"), 0.15, 0.60, 0.28), 3),
+            "priceMultiplier": round(_clamp_f(cfg.get("priceMultiplier"), 0.01, 100.0, 1.0), 4),
+            "timeRepeat": _clamp_i(cfg.get("timeRepeat"), 1, 12, 1),
+            "priceRepeat": _clamp_i(cfg.get("priceRepeat"), 1, 12, 1),
+            "showSixteenths": bool(cfg.get("showSixteenths", False)),
+            "customPriceSpan": round(_clamp_f(cfg.get("customPriceSpan"), 1.0, 1000000.0, 144.0), 4),
+            "customTimeSpan": _clamp_i(cfg.get("customTimeSpan"), 1, 5000, 144),
+            "customSubdivisions": c_sub,
+            "customRays": clean_rays,
+        }
+
     def _sanitize_workspaces_map(self, raw_map):
         clean_map = {}
         if not isinstance(raw_map, dict):
@@ -511,38 +560,44 @@ class VaultJsApi:
                 mz = {"CORE_10": False, "FIXED_MONTHLY": False, "FULL_12_MONTH": False}
             entry["monthlyZoneToggles"] = mz
             entry["showMonthlyImportantDays"] = any(mz.values())
+            entry["transparentOverlay"] = self._sanitize_transparent_overlay(entry.get("transparentOverlay"))
             clean_map[sym_key] = entry
         return clean_map
 
     def load_script_workspaces(self):
         path = self._get_script_workspaces_path()
+        bak_path = f"{path}.bak"
         with self._workspaces_lock:
-            try:
-                if not os.path.exists(path):
-                    return {"success": True, "bySymbol": {}, "chartModeBySymbol": {}, "path": path}
-                with open(path, "r", encoding="utf-8") as f:
-                    data = json.load(f)
-                if isinstance(data, dict):
+            for candidate in (path, bak_path):
+                if not os.path.isfile(candidate):
+                    continue
+                try:
+                    with open(candidate, "r", encoding="utf-8") as f:
+                        data = json.load(f)
+                    if not isinstance(data, dict) or ("bySymbol" not in data and "chartModeBySymbol" not in data):
+                        raise ValueError("Invalid script_workspaces schema")
                     by_sym = self._sanitize_workspaces_map(data.get("bySymbol"))
                     cm_by_sym = self._sanitize_chart_mode_map(data.get("chartModeBySymbol"))
                     return {
                         "success": True,
                         "bySymbol": by_sym,
                         "chartModeBySymbol": cm_by_sym,
-                        "path": path,
+                        "path": candidate,
+                        "recoveredFromBackup": candidate == bak_path,
                     }
-                return {"success": True, "bySymbol": {}, "chartModeBySymbol": {}, "path": path}
-            except json.JSONDecodeError as e:
-                quarantine = f"{path}.corrupt.{int(time.time())}"
-                try:
-                    os.replace(path, quarantine)
-                    print(f"[DESKTOP-APP] Quarantined corrupt script_workspaces.json -> {quarantine}: {e}", flush=True)
-                except Exception:
-                    pass
-                return {"success": True, "bySymbol": {}, "chartModeBySymbol": {}, "path": path, "recovered": True}
-            except Exception as e:
-                print(f"[DESKTOP-APP] Failed to load script workspaces from {path}: {e}", flush=True)
-                return {"success": False, "bySymbol": {}, "chartModeBySymbol": {}, "path": path, "message": str(e)}
+                except (json.JSONDecodeError, ValueError) as e:
+                    if candidate == path:
+                        quarantine = f"{path}.corrupt.{int(time.time())}"
+                        try:
+                            os.replace(path, quarantine)
+                            print(f"[DESKTOP-APP] Quarantined corrupt script_workspaces.json -> {quarantine}: {e}", flush=True)
+                        except Exception:
+                            pass
+                except Exception as e:
+                    print(f"[DESKTOP-APP] Failed to load script workspaces from {candidate}: {e}", flush=True)
+                    if candidate == bak_path or not os.path.isfile(bak_path):
+                        return {"success": False, "bySymbol": {}, "chartModeBySymbol": {}, "path": path, "message": str(e)}
+            return {"success": True, "bySymbol": {}, "chartModeBySymbol": {}, "path": path}
 
     def save_script_workspaces(self, payload=None):
         path = self._get_script_workspaces_path()
@@ -553,17 +608,11 @@ class VaultJsApi:
                 if isinstance(payload, dict):
                     by_sym = self._sanitize_workspaces_map(payload.get("bySymbol"))
                     cm_by_sym = self._sanitize_chart_mode_map(payload.get("chartModeBySymbol"))
-                tmp_path = f"{path}.{threading.get_ident()}.tmp"
-                with open(tmp_path, "w", encoding="utf-8") as f:
-                    json.dump(
-                        {"bySymbol": by_sym, "chartModeBySymbol": cm_by_sym},
-                        f,
-                        indent=2,
-                        ensure_ascii=False,
-                        allow_nan=False,
-                    )
-                os.replace(tmp_path, path)
-                return {"success": True, "symbols": len(by_sym), "chartModeSymbols": len(cm_by_sym), "path": path}
+                digest = self._atomic_write_verified_json(
+                    path,
+                    {"bySymbol": by_sym, "chartModeBySymbol": cm_by_sym},
+                )
+                return {"success": True, "symbols": len(by_sym), "chartModeSymbols": len(cm_by_sym), "sha256": digest, "path": path}
             except Exception as e:
                 print(f"[DESKTOP-APP] Failed to save script workspaces to {path}: {e}", flush=True)
                 return {"success": False, "path": path, "message": str(e)}
@@ -1188,48 +1237,55 @@ class VaultJsApi:
 
     def load_custom_overlay_sheets(self):
         path = self._get_custom_overlay_sheets_path()
+        bak_path = f"{path}.bak"
         with self._sheets_lock:
-            try:
-                if not os.path.exists(path):
-                    return {"success": True, "hasSaved": False, "generalSheets": [], "permanentSizes": [], "path": path}
-                with open(path, "r", encoding="utf-8") as f:
-                    data = json.load(f)
-                clean_gen, clean_perm = self._sanitize_overlay_sheets_payload(data)
-                return {
-                    "success": True,
-                    "hasSaved": True,
-                    "generalSheets": clean_gen,
-                    "permanentSizes": clean_perm,
-                    "path": path,
-                }
-            except json.JSONDecodeError as e:
-                quarantine = f"{path}.corrupt.{int(time.time())}"
+            for candidate in (path, bak_path):
+                if not os.path.isfile(candidate):
+                    continue
                 try:
-                    os.replace(path, quarantine)
-                    print(f"[DESKTOP-APP] Quarantined corrupt custom_overlay_sheets.json -> {quarantine}: {e}", flush=True)
-                except Exception:
-                    pass
-                return {"success": True, "hasSaved": False, "generalSheets": [], "permanentSizes": [], "path": path, "recovered": True}
-            except Exception as e:
-                print(f"[DESKTOP-APP] Failed to load custom overlay sheets from {path}: {e}", flush=True)
-                return {"success": False, "hasSaved": False, "generalSheets": [], "permanentSizes": [], "path": path, "message": str(e)}
+                    with open(candidate, "r", encoding="utf-8") as f:
+                        data = json.load(f)
+                    if not isinstance(data, dict) or ("generalSheets" not in data and "permanentSizes" not in data):
+                        raise ValueError("Invalid custom_overlay_sheets schema")
+                    clean_gen, clean_perm = self._sanitize_overlay_sheets_payload(data)
+                    return {
+                        "success": True,
+                        "hasSaved": True,
+                        "generalSheets": clean_gen,
+                        "permanentSizes": clean_perm,
+                        "path": candidate,
+                        "recoveredFromBackup": candidate == bak_path,
+                    }
+                except (json.JSONDecodeError, ValueError) as e:
+                    if candidate == path:
+                        quarantine = f"{path}.corrupt.{int(time.time())}"
+                        try:
+                            os.replace(path, quarantine)
+                            print(f"[DESKTOP-APP] Quarantined corrupt custom_overlay_sheets.json -> {quarantine}: {e}", flush=True)
+                        except Exception:
+                            pass
+                except Exception as e:
+                    print(f"[DESKTOP-APP] Failed to load custom overlay sheets from {candidate}: {e}", flush=True)
+                    if candidate == bak_path or not os.path.isfile(bak_path):
+                        return {"success": False, "hasSaved": False, "generalSheets": [], "permanentSizes": [], "path": path, "message": str(e)}
+            return {"success": True, "hasSaved": False, "generalSheets": [], "permanentSizes": [], "path": path}
 
     def save_custom_overlay_sheets(self, payload=None):
         path = self._get_custom_overlay_sheets_path()
         with self._sheets_lock:
             try:
                 clean_gen, clean_perm = self._sanitize_overlay_sheets_payload(payload)
-                tmp_path = f"{path}.{threading.get_ident()}.tmp"
-                with open(tmp_path, "w", encoding="utf-8") as f:
-                    json.dump(
-                        {"generalSheets": clean_gen, "permanentSizes": clean_perm},
-                        f,
-                        indent=2,
-                        ensure_ascii=False,
-                        allow_nan=False,
-                    )
-                os.replace(tmp_path, path)
-                return {"success": True, "generalCount": len(clean_gen), "permanentCount": len(clean_perm), "path": path}
+                digest = self._atomic_write_verified_json(
+                    path,
+                    {"generalSheets": clean_gen, "permanentSizes": clean_perm},
+                )
+                return {
+                    "success": True,
+                    "generalCount": len(clean_gen),
+                    "permanentCount": len(clean_perm),
+                    "sha256": digest,
+                    "path": path,
+                }
             except Exception as e:
                 print(f"[DESKTOP-APP] Failed to save custom overlay sheets to {path}: {e}", flush=True)
                 return {"success": False, "path": path, "message": str(e)}

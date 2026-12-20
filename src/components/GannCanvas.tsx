@@ -2695,10 +2695,12 @@ export const GannCanvas: React.FC = () => {
           const ovW = Math.max(1, ovBounds.rectRight - ovBounds.rectLeft);
           const ovH = Math.max(1, ovBounds.rectBottom - ovBounds.rectTop);
           const fracX = Math.max(0, Math.min(1, (sx - ovBounds.rectLeft) / ovW));
-          const fracY = Math.max(0, Math.min(1, (ovBounds.rectBottom - sy) / ovH));
+          const rawFracY = Math.max(0, Math.min(1, (ovBounds.rectBottom - sy) / ovH));
           const localX = (fracX * ovBounds.xUnitsTotal).toFixed(2);
-          const localY = (fracY * ovBounds.yUnitsTotal).toFixed(2);
-          const freePrice = Math.max(0, ovBounds.priceLow + fracY * (ovBounds.priceHigh - ovBounds.priceLow));
+          const localY = (
+            (transparentOverlay.direction === "DOWN" ? 1 - rawFracY : rawFracY) * ovBounds.yUnitsTotal
+          ).toFixed(2);
+          const freePrice = Math.max(0, ovBounds.priceLow + rawFracY * (ovBounds.priceHigh - ovBounds.priceLow));
           const freeCol = Math.max(0, Math.round(ovBounds.colStart + fracX * ovBounds.xUnitsTotal));
           const freeDate = resolveDateForGridCol(candles, freeCol, timePerUnit);
 
@@ -2708,16 +2710,18 @@ export const GannCanvas: React.FC = () => {
           ctx.rect(visLeft, visTop, Math.max(0, visRight - visLeft), Math.max(0, visBottom - visTop));
           ctx.clip();
 
-          // Smooth free-moving horizontal & vertical precision hairlines inside overlay only
+          // Smooth free-moving horizontal & vertical precision hairlines inside overlay only (HiDPI snapped — P2-9)
+          const snappedSx = Math.round(sx) + 0.5;
+          const snappedSy = Math.round(sy) + 0.5;
           ctx.strokeStyle = ovBounds.primaryStroke;
           ctx.globalAlpha = 0.85;
           ctx.lineWidth = 1.1;
           ctx.setLineDash([3, 3]);
           ctx.beginPath();
-          ctx.moveTo(sx, visTop);
-          ctx.lineTo(sx, visBottom);
-          ctx.moveTo(visLeft, sy);
-          ctx.lineTo(visRight, sy);
+          ctx.moveTo(snappedSx, visTop);
+          ctx.lineTo(snappedSx, visBottom);
+          ctx.moveTo(visLeft, snappedSy);
+          ctx.lineTo(visRight, snappedSy);
           ctx.stroke();
 
           // Precision free-moving marker reticle (ring + pinpoint dot)
@@ -2755,6 +2759,17 @@ export const GannCanvas: React.FC = () => {
           if (bX + bW > width - rightRulerW - 6) bX = Math.max(leftRulerW + 6, sx - bW - 12);
           if (bY < topRulerH + 6) bY = sy + 12;
           bY = Math.min(bY, height - bottomRulerH - bH - 4);
+          // Avoid top-right BaseUnitCornerReadout HUD zone (P2-6)
+          const cornerHudBottom = topRulerH + 96;
+          const cornerHudLeft = width - rightRulerW - 332;
+          if (bY < cornerHudBottom && bX + bW > cornerHudLeft) {
+            const shiftedLeft = sx - bW - 12;
+            if (shiftedLeft >= leftRulerW + 6 && shiftedLeft + bW <= cornerHudLeft) {
+              bX = shiftedLeft;
+            } else {
+              bY = Math.min(height - bottomRulerH - bH - 4, Math.max(bY, cornerHudBottom + 4));
+            }
+          }
 
           ctx.fillStyle = "rgba(250, 249, 245, 0.96)";
           ctx.strokeStyle = ovBounds.primaryStroke;
