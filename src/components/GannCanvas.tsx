@@ -11,6 +11,7 @@ import {
   computeCustomAngleEndpoint,
   resolveAngleAnchorPreview,
   resolveAngleDisplayCol,
+  isAngleVisibleOnTimeframe,
   hitTestCustomAngles,
   formatAngleLabel,
   getAngleColor,
@@ -139,7 +140,6 @@ export const GannCanvas: React.FC = () => {
   const highestSeed = useGridState((s) => s.highestSeed);
   const timePerUnit = useGridState((s) => s.timePerUnit);
   const setActiveSeedTool = useGridState((s) => s.setActiveSeedTool);
-  const setVaultSyncBadge = useGridState((s) => s.setVaultSyncBadge);
   const customAngles = useGridState((s) => s.customAngles);
   const selectedAngleId = useGridState((s) => s.selectedAngleId);
   const hoveredAngleId = useGridState((s) => s.hoveredAngleId);
@@ -1599,7 +1599,7 @@ export const GannCanvas: React.FC = () => {
         const maxAngleCols = Math.max(60000, candles.length + 4000);
 
         for (const angle of customAngles) {
-          if (!angle.visible) continue;
+          if (!angle.visible || !isAngleVisibleOnTimeframe(angle, activeTf)) continue;
 
           const resolvedCol = resolveAngleDisplayCol(
             angle.anchorDate,
@@ -1729,8 +1729,14 @@ export const GannCanvas: React.FC = () => {
             const txtW = ctx.measureText(angle.label).width;
             const boxW = txtW + 8;
             const boxH = 14;
-            const bx = lx - boxW / 2;
-            const by = ly - boxH / 2;
+            let bx = lx - boxW / 2;
+            let by = ly - boxH / 2;
+            // Dodge top-right BaseUnitCornerReadout HUD (P2-1)
+            if (bx + boxW > mainRight - 332 && by < topRulerClip + 136) {
+              by = Math.min(q1ClipBottom - boxH - 4, topRulerClip + 140);
+            }
+            const labelCenterX = bx + boxW / 2;
+            const labelCenterY = by + boxH / 2;
 
             ctx.fillStyle = "rgba(247, 246, 240, 0.94)";
             ctx.strokeStyle = angle.color;
@@ -1744,7 +1750,7 @@ export const GannCanvas: React.FC = () => {
             ctx.fillStyle = angle.color;
             ctx.textAlign = "center";
             ctx.textBaseline = "middle";
-            ctx.fillText(angle.label, lx, ly + 0.5);
+            ctx.fillText(angle.label, labelCenterX, labelCenterY + 0.5);
           }
         }
       }
@@ -2567,8 +2573,21 @@ export const GannCanvas: React.FC = () => {
         ctx.restore();
       }
 
-      // Compact Coordinate & Latch Preview Badge (respects active Measurement Scale mode)
+      // Compact Coordinate & Latch Preview Badge (clipped to Q1, respects Measurement Scale & HUD — P1-1, P2-1)
       ctx.save();
+      const apLeftRuler = showLeftAxis ? 84 : 0;
+      const apRightRuler = showRightAxis ? 88 : 0;
+      const apTopRuler = showTopAxis ? 30 : 0;
+      const apBottomRuler = showBottomAxis ? 32 : 0;
+      const apQ1Left = Math.max(apLeftRuler, Math.round(pan.x));
+      const apQ1Right = Math.round(width - apRightRuler);
+      const apQ1Top = Math.round(apTopRuler);
+      const apQ1Bottom = Math.min(Math.round(height - apBottomRuler), Math.round(pan.y));
+      if (apQ1Right > apQ1Left && apQ1Bottom > apQ1Top) {
+        ctx.beginPath();
+        ctx.rect(apQ1Left, apQ1Top, apQ1Right - apQ1Left, apQ1Bottom - apQ1Top);
+        ctx.clip();
+      }
       const anglePreviewCoord = formatAnchorCoordinate(
         preview.dateLabel,
         preview.gridCol,
@@ -2584,8 +2603,13 @@ export const GannCanvas: React.FC = () => {
       const bH = 18;
       let bX = preview.screenX + 14;
       let bY = preview.screenY - 24;
-      if (bX + bW > width - 95) bX = preview.screenX - bW - 14;
-      if (bY < 38) bY = preview.screenY + 14;
+      if (bX + bW > apQ1Right - 6) bX = preview.screenX - bW - 14;
+      if (bX < apQ1Left + 4) bX = apQ1Left + 4;
+      if (bY < apQ1Top + 44) bY = preview.screenY + 14;
+      if (bY + bH > apQ1Bottom - 4) bY = Math.max(apQ1Top + 4, apQ1Bottom - bH - 4);
+      if (bX + bW > apQ1Right - 332 && bY < apQ1Top + 136) {
+        bY = Math.min(apQ1Bottom - bH - 4, apQ1Top + 140);
+      }
 
       ctx.fillStyle = "rgba(247, 246, 240, 0.96)";
       ctx.strokeStyle = angleColor;
@@ -3851,6 +3875,21 @@ export const GannCanvas: React.FC = () => {
       const rect = container.getBoundingClientRect();
       const screenX = e.clientX - rect.left;
       const screenY = e.clientY - rect.top;
+      // Reject clicks landing on axis rulers or outside Quadrant I (P1-1)
+      const leftMargin = showLeftAxis ? 84 : 0;
+      const rightMargin = showRightAxis ? 88 : 0;
+      const topMargin = showTopAxis ? 30 : 0;
+      const bottomMargin = showBottomAxis ? 32 : 0;
+      if (
+        screenX < leftMargin ||
+        screenX > rect.width - rightMargin ||
+        screenY < topMargin ||
+        screenY > rect.height - bottomMargin ||
+        screenX < pan.x ||
+        screenY > pan.y
+      ) {
+        return;
+      }
       const q1L = Math.max(showLeftAxis ? 84 : 0, Math.round(pan.x));
       const q1R = Math.round(rect.width - (showRightAxis ? 88 : 0));
       const q1T = showTopAxis ? 30 : 0;
@@ -3950,6 +3989,21 @@ export const GannCanvas: React.FC = () => {
       const rect = container.getBoundingClientRect();
       const screenX = e.clientX - rect.left;
       const screenY = e.clientY - rect.top;
+      // Reject clicks landing on axis rulers or outside Quadrant I (P1-1)
+      const leftMargin = showLeftAxis ? 84 : 0;
+      const rightMargin = showRightAxis ? 88 : 0;
+      const topMargin = showTopAxis ? 30 : 0;
+      const bottomMargin = showBottomAxis ? 32 : 0;
+      if (
+        screenX < leftMargin ||
+        screenX > rect.width - rightMargin ||
+        screenY < topMargin ||
+        screenY > rect.height - bottomMargin ||
+        screenX < pan.x ||
+        screenY > pan.y
+      ) {
+        return;
+      }
 
       const preview = resolveAngleAnchorPreview({
         screenX,
@@ -3977,11 +4031,9 @@ export const GannCanvas: React.FC = () => {
       setAngleDrawMode(false);
       anglePreviewRef.current = null;
 
-      setVaultSyncBadge({
-        visible: true,
-        text: `📐 Placed ${formatAngleLabel(selectedAngleTrend, selectedAngleKey)} @ ${preview.dateLabel} (₹${preview.price.toLocaleString("en-IN")} · ${preview.latchType})`,
-        timestamp: Date.now(),
-      });
+      MenuBarController.showToast(
+        `📐 Placed ${formatAngleLabel(selectedAngleTrend, selectedAngleKey)} @ ${preview.dateLabel} (₹${preview.price.toLocaleString("en-IN")} · ${preview.latchType})`
+      );
       return;
     }
 
@@ -4334,22 +4386,35 @@ export const GannCanvas: React.FC = () => {
       setLineHoverCursor(null);
     }
 
-    // Live Weak Magnet / Free Anchor Preview when Angle Draw Mode is active
+    // Live Weak Magnet / Free Anchor Preview when Angle Draw Mode is active (only inside Q1 plot area — P1-1)
     if (isAngleDrawMode) {
-      anglePreviewRef.current = resolveAngleAnchorPreview({
-        screenX,
-        screenY,
-        ctrlKey: e.ctrlKey,
-        snapMode: angleSnapMode,
-        candles,
-        baseUnit,
-        scaledBase: baseUnit * zoom,
-        pricePerUnit: safePricePerUnit,
-        screenToWorld,
-        worldToScreen,
-        priceToWorldY,
-        worldToPrice,
-      });
+      const leftMargin = showLeftAxis ? 84 : 0;
+      const rightMargin = showRightAxis ? 88 : 0;
+      const topMargin = showTopAxis ? 30 : 0;
+      const bottomMargin = showBottomAxis ? 32 : 0;
+      const inQ1Plot =
+        screenX >= leftMargin &&
+        screenX <= rect.width - rightMargin &&
+        screenY >= topMargin &&
+        screenY <= rect.height - bottomMargin &&
+        screenX >= pan.x &&
+        screenY <= pan.y;
+      anglePreviewRef.current = inQ1Plot
+        ? resolveAngleAnchorPreview({
+            screenX,
+            screenY,
+            ctrlKey: e.ctrlKey,
+            snapMode: angleSnapMode,
+            candles,
+            baseUnit,
+            scaledBase: baseUnit * zoom,
+            pricePerUnit: safePricePerUnit,
+            screenToWorld,
+            worldToScreen,
+            priceToWorldY,
+            worldToPrice,
+          })
+        : null;
     } else if (anglePreviewRef.current !== null) {
       anglePreviewRef.current = null;
     }
@@ -4419,8 +4484,9 @@ export const GannCanvas: React.FC = () => {
           setAngleHoverTooltip(null);
         }
       }
-    } else if (angleHoverTooltip !== null) {
-      setAngleHoverTooltip(null);
+    } else {
+      if (hoveredAngleId !== null) setHoveredAngleId(null);
+      if (angleHoverTooltip !== null) setAngleHoverTooltip(null);
     }
 
     // Live inspect nearest candle during manual seed selection (O(log N) binary search)
@@ -4481,6 +4547,21 @@ export const GannCanvas: React.FC = () => {
       const rect = container.getBoundingClientRect();
       const screenX = e.clientX - rect.left;
       const screenY = e.clientY - rect.top;
+      // Reject clicks landing on axis rulers or outside Quadrant I (P1-1)
+      const leftMargin = showLeftAxis ? 84 : 0;
+      const rightMargin = showRightAxis ? 88 : 0;
+      const topMargin = showTopAxis ? 30 : 0;
+      const bottomMargin = showBottomAxis ? 32 : 0;
+      if (
+        screenX < leftMargin ||
+        screenX > rect.width - rightMargin ||
+        screenY < topMargin ||
+        screenY > rect.height - bottomMargin ||
+        screenX < pan.x ||
+        screenY > pan.y
+      ) {
+        return;
+      }
       const worldX = (screenX - pan.x) / zoom;
       const worldY = (pan.y - screenY) / zoom;
       const clickedCol = Math.round(worldX / baseUnit);
@@ -4678,38 +4759,56 @@ export const GannCanvas: React.FC = () => {
       />
 
       {/* Compact On-Graph Hover Badge for Drawn Custom Gann Angles */}
-      {angleHoverTooltip && !angleContextMenu && (
-        <div
-          style={{
-            position: "absolute",
-            left: `${Math.min(Math.max(92, angleHoverTooltip.x + 14), viewportSize.width - 310)}px`,
-            top: `${Math.max(38, angleHoverTooltip.y - 28)}px`,
-            zIndex: 75,
-            pointerEvents: "none",
-            backgroundColor: "rgba(247, 246, 240, 0.96)",
-            border: `1.5px solid ${angleHoverTooltip.angle.color}`,
-            borderRadius: "4px",
-            padding: "3px 8px",
-            boxShadow: "0 2px 8px rgba(30, 42, 36, 0.14)",
-            fontFamily: "'Courier New', Courier, monospace",
-            fontSize: "10px",
-            fontWeight: "bold",
-            color: angleHoverTooltip.angle.color,
-            whiteSpace: "nowrap",
-          }}
-        >
-          {angleHoverTooltip.angle.label} |{" "}
-          {formatAnchorCoordinate(
-            angleHoverTooltip.angle.anchorDate,
-            angleHoverTooltip.angle.anchorCol,
-            angleHoverTooltip.angle.anchorPrice,
-            candles,
-            timePerUnit || "1D",
-            measurementScaleMode
-          )}{" "}
-          | Click to select
-        </div>
-      )}
+      {angleHoverTooltip && !angleContextMenu && (() => {
+        const minL = showLeftAxis ? 90 : 12;
+        const maxL = Math.max(minL, viewportSize.width - (showRightAxis ? 96 : 16) - 320);
+        const clampedX = Math.min(Math.max(minL, angleHoverTooltip.x + 14), maxL);
+        let clampedY = Math.min(
+          Math.max(showTopAxis ? 38 : 12, angleHoverTooltip.y - 28),
+          Math.max(40, viewportSize.height - (showBottomAxis ? 60 : 32))
+        );
+        if (clampedX + 260 > viewportSize.width - (showRightAxis ? 96 : 16) - 332 && clampedY < (showTopAxis ? 170 : 144)) {
+          clampedY = showTopAxis ? 174 : 148;
+        }
+        const resolvedHoverCol = resolveAngleDisplayCol(
+          angleHoverTooltip.angle.anchorDate,
+          angleHoverTooltip.angle.anchorCol,
+          candles,
+          timePerUnit || "1D"
+        );
+        return (
+          <div
+            style={{
+              position: "absolute",
+              left: `${clampedX}px`,
+              top: `${clampedY}px`,
+              zIndex: 75,
+              pointerEvents: "none",
+              backgroundColor: "rgba(247, 246, 240, 0.96)",
+              border: `1.5px solid ${angleHoverTooltip.angle.color}`,
+              borderRadius: "4px",
+              padding: "3px 8px",
+              boxShadow: "0 2px 8px rgba(30, 42, 36, 0.14)",
+              fontFamily: "'Courier New', Courier, monospace",
+              fontSize: "10px",
+              fontWeight: "bold",
+              color: angleHoverTooltip.angle.color,
+              whiteSpace: "nowrap",
+            }}
+          >
+            {angleHoverTooltip.angle.label} |{" "}
+            {formatAnchorCoordinate(
+              angleHoverTooltip.angle.anchorDate,
+              resolvedHoverCol,
+              angleHoverTooltip.angle.anchorPrice,
+              candles,
+              timePerUnit || "1D",
+              measurementScaleMode
+            )}{" "}
+            | Click to select
+          </div>
+        );
+      })()}
 
       {/* Floating Independent Line Tool Status Pill (Standard Trendline, Ray, Extended, Horizontal, Vertical) */}
       {activeLineTool !== "NONE" && (
@@ -5087,7 +5186,12 @@ export const GannCanvas: React.FC = () => {
             {angleContextMenu.angle.label} (
             {formatAnchorCoordinate(
               angleContextMenu.angle.anchorDate,
-              angleContextMenu.angle.anchorCol,
+              resolveAngleDisplayCol(
+                angleContextMenu.angle.anchorDate,
+                angleContextMenu.angle.anchorCol,
+                candles,
+                timePerUnit || "1D"
+              ),
               angleContextMenu.angle.anchorPrice,
               candles,
               timePerUnit || "1D",

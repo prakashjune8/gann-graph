@@ -169,8 +169,8 @@ export const App: React.FC = () => {
       {/* Top-Right Live 1/8-Inch Square Base-Unit (x, y) Corner Readout */}
       <BaseUnitCornerReadout />
 
-      {/* Individual Custom Gann Angle Drawing Drawer (1*1 to 1*8) */}
-      <CustomAnglePanel />
+      {/* Individual Custom Gann Angle Drawing Drawer (1*1 to 1*8) — hidden in Zen Focus Mode (P1-6) */}
+      {!isZenMode && <CustomAnglePanel />}
 
       {/* Vault Backup, Export & Recovery Modal */}
       <VaultBackupModal

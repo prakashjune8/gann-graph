@@ -1,5 +1,5 @@
 import { ChartDisplayMode, ManualSeedPoint, CustomSeedPoint } from "../types/gann";
-import { CustomGannAngle } from "../modules/custom-angles";
+import { CustomGannAngle, sanitizeCustomAnglesList } from "../modules/custom-angles";
 import {
   XAxisTimeMode,
   ImportantDateCategory,
@@ -190,6 +190,8 @@ const wsTouchedOverlaySymbols = new Set<string>();
 const wsTouchedMaster360Symbols = new Set<string>();
 const wsTouchedScaleSymbols = new Set<string>();
 const wsTouchedCustomAnglesSymbols = new Set<string>();
+const wsDeletedAngleIdsBySymbol = new Map<string, Set<string>>();
+const wsClearedAnglesSymbols = new Set<string>();
 const wsTouchedSeedsSymbols = new Set<string>();
 const wsSessionResetSymbols = new Set<string>();
 
@@ -353,11 +355,20 @@ async function hydrateWorkspacesFromDesktopDisk(): Promise<void> {
               autoFitY: useLocalScale ? loc.autoFitY : diskBase.autoFitY,
               customScaleLocked: useLocalScale ? loc.customScaleLocked : diskBase.customScaleLocked,
               scaleLockMode: useLocalScale ? loc.scaleLockMode : diskBase.scaleLockMode,
-              customAngles: wsTouchedCustomAnglesSymbols.has(dirtySym)
-                ? loc.customAngles || []
-                : loc.customAngles?.length
-                ? loc.customAngles
-                : diskBase.customAngles || [],
+              customAngles: (() => {
+                const diskAngles = sanitizeCustomAnglesList(diskBase.customAngles);
+                const locAngles = sanitizeCustomAnglesList(loc.customAngles);
+                if (wsClearedAnglesSymbols.has(dirtySym)) return [];
+                if (wsTouchedCustomAnglesSymbols.has(dirtySym)) {
+                  const localIds = new Set(locAngles.map((a) => a.id));
+                  const deletedIds = wsDeletedAngleIdsBySymbol.get(dirtySym);
+                  const diskRemainder = diskAngles.filter(
+                    (a) => !localIds.has(a.id) && (!deletedIds || !deletedIds.has(a.id))
+                  );
+                  return [...diskRemainder, ...locAngles];
+                }
+                return locAngles.length ? locAngles : diskAngles;
+              })(),
               tieredSeeds: wsTouchedSeedsSymbols.has(dirtySym)
                 ? loc.tieredSeeds || []
                 : loc.tieredSeeds?.length
@@ -424,6 +435,8 @@ async function hydrateWorkspacesFromDesktopDisk(): Promise<void> {
       wsTouchedMaster360Symbols.clear();
       wsTouchedScaleSymbols.clear();
       wsTouchedCustomAnglesSymbols.clear();
+      wsDeletedAngleIdsBySymbol.clear();
+      wsClearedAnglesSymbols.clear();
       wsTouchedSeedsSymbols.clear();
       wsHydratedFromDesktop = true;
       if (hadDirty) {
@@ -534,6 +547,7 @@ export function saveScriptWorkspace(symbol: string, snap: ScriptWorkspaceSnapsho
     customScaleLocked: isLocked,
     scaleLockMode: isLocked ? "CUSTOM" : "AUTO_FIT",
     tieredSeeds: cleanTiered,
+    customAngles: sanitizeCustomAnglesList(snap.customAngles),
     lineDrawings: cleanLines,
     measurementScaleMode: sanitizeMeasurementScaleMode(snap.measurementScaleMode),
     transparentOverlay: sanitizeTransparentOverlayConfig(snap.transparentOverlay),
@@ -548,6 +562,30 @@ export function saveScriptWorkspace(symbol: string, snap: ScriptWorkspaceSnapsho
     highestSeed: snap.highestSeed,
     customSeeds: snap.customSeeds || [],
   };
+  const prevLocalAngles = sanitizeCustomAnglesList(all[key]?.customAngles);
+  if (!wsHydratedFromDesktop && wsTouchedCustomAnglesSymbols.has(key)) {
+    const nextAngleIds = new Set(sanitizedSnap.customAngles.map((a) => a.id));
+    if (prevLocalAngles.length > 0) {
+      let delSet = wsDeletedAngleIdsBySymbol.get(key);
+      for (const prev of prevLocalAngles) {
+        if (!nextAngleIds.has(prev.id)) {
+          if (!delSet) {
+            delSet = new Set<string>();
+            wsDeletedAngleIdsBySymbol.set(key, delSet);
+          }
+          delSet.add(prev.id);
+        }
+      }
+      if (delSet) {
+        for (const id of nextAngleIds) delSet.delete(id);
+      }
+    }
+    if (sanitizedSnap.customAngles.length > 0) {
+      wsClearedAnglesSymbols.delete(key);
+    } else if (prevLocalAngles.length > 0) {
+      wsClearedAnglesSymbols.add(key);
+    }
+  }
   const meaningful = hasMeaningfulScriptWork(sanitizedSnap);
   if (meaningful) {
     wsSessionResetSymbols.delete(key);
@@ -569,11 +607,16 @@ export function saveScriptWorkspace(symbol: string, snap: ScriptWorkspaceSnapsho
     delete all[key];
     writeAllWorkspaces(all);
     flushWorkspacesToDesktopDisk();
-  } else if (all[key] || wsTouchedScaleSymbols.has(key)) {
-    // User explicitly disabled the last active feature (e.g. Custom scale or overlay) before hydration settled (P1-1)
-    delete all[key];
-    wsClearedSymbols.add(key);
-    wsDirtySymbols.delete(key);
+  } else if (all[key] || wsTouchedScaleSymbols.has(key) || wsTouchedCustomAnglesSymbols.has(key)) {
+    // Only wipe disk workspace if localStorage already held it; otherwise mark dirty so unseen disk angles aren't nuked (P0-4, P1-8)
+    if (all[key] && !wsTouchedCustomAnglesSymbols.has(key)) {
+      delete all[key];
+      wsClearedSymbols.add(key);
+      wsDirtySymbols.delete(key);
+    } else {
+      all[key] = sanitizedSnap;
+      wsDirtySymbols.add(key);
+    }
     wsTouchedOverlaySymbols.add(key);
     wsTouchedMaster360Symbols.add(key);
     wsTouchedScaleSymbols.add(key);
@@ -667,6 +710,7 @@ export function loadScriptWorkspace(symbol: string): ScriptWorkspaceSnapshot | n
     customScaleLocked: migratedCustomScaleLocked,
     scaleLockMode: migratedScaleLockMode,
     tieredSeeds: cleanTiered,
+    customAngles: sanitizeCustomAnglesList(snap.customAngles),
     lineDrawings: cleanLines,
     measurementScaleMode: cleanScaleMode,
     transparentOverlay: sanitizeTransparentOverlayConfig(snap?.transparentOverlay),

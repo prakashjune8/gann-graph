@@ -1,6 +1,6 @@
 import { create } from "zustand";
 import { Point2D, GridCoord, SwingPoint, CandleData, ChartDisplayMode, ManualSeedPoint, CustomSeedPoint, ActiveCustomSeedPick } from "../types/gann";
-import { isBullionOrExcluded } from "../utils/indianInstrumentFilter";
+import { isBullionOrExcluded, getTimeframeLane } from "../utils/indianInstrumentFilter";
 import { verifyKeEAspectRatio, SentinelAuditResult } from "../utils/ratioSentinel";
 import {
   ScriptWorkspaceSnapshot,
@@ -1123,6 +1123,7 @@ export const useGridState = create<GridState>((set, get) => ({
       isAnglePanelOpen: false,
       isAngleDrawMode: false,
       hoveredAngleId: null,
+      editingAngleId: null,
     }),
   isAngleDrawMode: false,
   selectedAngleKey: "1*1",
@@ -1138,6 +1139,7 @@ export const useGridState = create<GridState>((set, get) => ({
       activeToolbarPanel: open ? "ANGLES" : s.activeToolbarPanel === "ANGLES" ? "NONE" : s.activeToolbarPanel,
       isAngleDrawMode: open ? s.isAngleDrawMode : false,
       hoveredAngleId: open ? s.hoveredAngleId : null,
+      editingAngleId: open ? s.editingAngleId : null,
     })),
   setAngleDrawMode: (active) =>
     set((s) => ({
@@ -1157,6 +1159,7 @@ export const useGridState = create<GridState>((set, get) => ({
 
   addCustomAngle: (anchor) => {
     const state = get();
+    if (isBullionOrExcluded(state.activeSymbol)) return;
     const spec = parseRatioSpec(anchor.ratioKey ?? state.selectedAngleKey);
     const trend = anchor.trend ?? state.selectedAngleTrend;
     const safeCol =
@@ -1167,6 +1170,7 @@ export const useGridState = create<GridState>((set, get) => ({
       Number.isFinite(anchor.anchorPrice) && anchor.anchorPrice >= 0
         ? Math.round(anchor.anchorPrice * 10000) / 10000
         : 0;
+    const sourceTf = state.timePerUnit || "1D";
     const newAngle: CustomGannAngle = {
       id: `angle-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
       ratioKey: spec.key,
@@ -1180,6 +1184,8 @@ export const useGridState = create<GridState>((set, get) => ({
       anchorDate: anchor.anchorDate || `T+${safeCol.toFixed(1)}`,
       latchType: anchor.latchType,
       visible: true,
+      lane: getTimeframeLane(sourceTf),
+      sourceTimeframe: sourceTf,
     };
     set((s) => ({
       undoStack: captureUndoSnapshot(s, `Draw Angle (${newAngle.label})`),
@@ -1271,6 +1277,7 @@ export const useGridState = create<GridState>((set, get) => ({
       undoStack: captureUndoSnapshot(s, "Clear All Angles"),
       redoStack: [],
       customAngles: [],
+      isAngleDrawMode: false,
       selectedAngleId: null,
       hoveredAngleId: null,
       editingAngleId: null,
@@ -1458,8 +1465,9 @@ export const useGridState = create<GridState>((set, get) => ({
     cancelPendingOverlayWorkspaceSave();
     const prevSym = (get().activeSymbol || "NIFTY 50").trim().toUpperCase();
     if (norm !== prevSym) {
-      // Clear stale touch guard on symbol switch so returning later can hydrate from SeedDiskBridge (P1-7)
+      // Clear stale touch guards on symbol switch so returning later can hydrate cleanly (P1-4, P1-7)
       userTouchedSeedSymbols.delete(norm);
+      userTouchedCustomAnglesSymbols.delete(norm);
     }
     const savedTbd = TimeByDegreesDiskBridge.getConfigForSymbol(norm);
     set({
@@ -2643,7 +2651,7 @@ onWorkspacesHydrated(() => {
     if (snap.transparentOverlay?.enabled && !s.transparentOverlay.enabled && !userTouchedTransparentOverlaySymbols.has(sym)) {
       updates.transparentOverlay = sanitizeTransparentOverlayConfig(snap.transparentOverlay);
     }
-    if (snap.customAngles && snap.customAngles.length > 0 && s.customAngles.length === 0 && !userTouchedCustomAnglesSymbols.has(sym)) {
+    if (snap.customAngles && snap.customAngles.length > 0 && !userTouchedCustomAnglesSymbols.has(sym)) {
       updates.customAngles = sanitizeCustomAnglesList(snap.customAngles);
     }
     if (snap.master360Circle?.enabled && !s.master360Circle.enabled && !userTouchedMaster360Symbols.has(sym)) {

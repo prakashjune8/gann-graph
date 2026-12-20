@@ -1497,8 +1497,8 @@ export const DraftingToolbar: React.FC<DraftingToolbarProps> = ({
         <div style={{ position: "relative" }}>
           <button
             onClick={() => {
-              setIsSeedModalOpen(false);
-              setOpenMenu((prev) => (prev === "TOOLS" ? "NONE" : "TOOLS"));
+              setIsMoreMenuOpen(false);
+              MenuBarController.toggleFrontline("TOOLS");
             }}
             onContextMenu={onRenameContext("frontline.TOOLS", "Tools", "Frontline Tools Menu")}
             style={MenuBarUISupport.getFrontlinePillStyle({

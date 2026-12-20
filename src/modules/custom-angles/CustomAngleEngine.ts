@@ -1,5 +1,5 @@
 import { CandleData } from "../../types/gann";
-import { getTimeframeMinutes } from "../../utils/indianInstrumentFilter";
+import { getTimeframeLane, getTimeframeMinutes, TimeframeLane } from "../../utils/indianInstrumentFilter";
 
 export type SteepAngleKey = "8*1" | "7*1" | "6*1" | "5*1" | "4*1" | "3*1" | "2*1";
 export type BalanceAngleKey = "1*1";
@@ -29,6 +29,8 @@ export interface CustomGannAngle {
   anchorDate: string;     // Date string or column reference
   latchType: AngleLatchType;
   visible: boolean;
+  lane?: TimeframeLane;   // Strict HTF (1M/1W/1D) vs INTRADAY (1m-60m/1H/custom) isolation (P0-1)
+  sourceTimeframe?: string;
 }
 
 export interface AngleAnchorPreview {
@@ -97,9 +99,36 @@ const VALID_ANGLE_LATCH_TYPES = new Set<AngleLatchType>([
   "SEED_HIGH",
 ]);
 
+export const MIN_RATIO_MULT = 0.01;
+export const MAX_RATIO_MULT = 1000;
+
+export function clampRatioMult(v: number): number {
+  if (!Number.isFinite(v) || v <= 0) return 1;
+  return Math.round(Math.min(MAX_RATIO_MULT, Math.max(MIN_RATIO_MULT, v)) * 100) / 100;
+}
+
+export function inferAngleLane(angle: Pick<CustomGannAngle, "lane" | "sourceTimeframe" | "anchorDate">): TimeframeLane {
+  if (angle.lane === "HTF" || angle.lane === "INTRADAY") return angle.lane;
+  if (typeof angle.sourceTimeframe === "string" && angle.sourceTimeframe.trim()) {
+    return getTimeframeLane(angle.sourceTimeframe.trim());
+  }
+  const dt = (angle.anchorDate || "").trim();
+  if (/^\d{4}-\d{2}-\d{2}[T\s]\d{2}:\d{2}/.test(dt)) return "INTRADAY";
+  return "HTF";
+}
+
+/**
+ * Enforces strict HTF (1M/1W/1D) vs INTRADAY (1m-60m/1H/custom) lane isolation for Custom Gann Angles (P0-1).
+ */
+export function isAngleVisibleOnTimeframe(angle: CustomGannAngle, currentTf: string): boolean {
+  const angleLane = inferAngleLane(angle);
+  const chartLane = getTimeframeLane(currentTf || "1D");
+  return angleLane === chartLane;
+}
+
 /**
  * Sanitizes a raw CustomGannAngle strictly into Quadrant I (+x >= 0, +y >= 0)
- * with finite coordinates and validated ratio/trend fields (P0-5).
+ * with finite coordinates and validated ratio/trend/lane fields (P0-1, P0-2, P0-5).
  */
 export function sanitizeCustomAngle(raw: unknown): CustomGannAngle | null {
   if (!raw || typeof raw !== "object") return null;
@@ -110,13 +139,14 @@ export function sanitizeCustomAngle(raw: unknown): CustomGannAngle | null {
   const rawRatio = typeof r.ratioKey === "string" && r.ratioKey.trim() ? r.ratioKey.trim() : "1*1";
   const spec = parseRatioSpec(rawRatio);
   const priceMult =
-    typeof r.priceMult === "number" && Number.isFinite(r.priceMult) && r.priceMult > 0
-      ? r.priceMult
+    typeof r.priceMult === "number" && Number.isFinite(r.priceMult) && r.priceMult >= MIN_RATIO_MULT && r.priceMult <= MAX_RATIO_MULT
+      ? clampRatioMult(r.priceMult)
       : spec.priceMult;
   const timeMult =
-    typeof r.timeMult === "number" && Number.isFinite(r.timeMult) && r.timeMult > 0
-      ? r.timeMult
+    typeof r.timeMult === "number" && Number.isFinite(r.timeMult) && r.timeMult >= MIN_RATIO_MULT && r.timeMult <= MAX_RATIO_MULT
+      ? clampRatioMult(r.timeMult)
       : spec.timeMult;
+  const ratioKey = makeRatioKey(priceMult, timeMult);
   const trend: CustomAngleTrend = r.trend === "SELL" ? "SELL" : "BUY";
   const anchorCol =
     typeof r.anchorCol === "number" && Number.isFinite(r.anchorCol) && r.anchorCol >= 0
@@ -136,15 +166,21 @@ export function sanitizeCustomAngle(raw: unknown): CustomGannAngle | null {
   const color =
     typeof r.color === "string" && r.color.trim().length > 0
       ? r.color.trim()
-      : getAngleColor(spec.key);
-  const label =
-    typeof r.label === "string" && r.label.trim().length > 0
-      ? r.label.trim()
-      : formatAngleLabel(trend, spec.key);
+      : getAngleColor(ratioKey);
+  const label = formatAngleLabel(trend, ratioKey);
+  const sourceTimeframe =
+    typeof r.sourceTimeframe === "string" && r.sourceTimeframe.trim().length > 0
+      ? r.sourceTimeframe.trim()
+      : undefined;
+  const lane = inferAngleLane({
+    lane: r.lane === "HTF" || r.lane === "INTRADAY" ? r.lane : undefined,
+    sourceTimeframe,
+    anchorDate,
+  });
 
   return {
     id,
-    ratioKey: spec.key,
+    ratioKey,
     priceMult,
     timeMult,
     trend,
@@ -155,6 +191,8 @@ export function sanitizeCustomAngle(raw: unknown): CustomGannAngle | null {
     anchorDate,
     latchType,
     visible: r.visible !== false,
+    lane,
+    ...(sourceTimeframe ? { sourceTimeframe } : {}),
   };
 }
 
@@ -290,9 +328,14 @@ export function resolveAngleDisplayCol(
         targetMs > msArr[bestIdx];
 
       if (isFutureBeyondLast) {
-        // Extrapolate cleanly into future projection space beyond the latest candle (P0-5)
+        // Extrapolate cleanly into future projection space beyond the latest candle (P0-5, P1-2)
         if (isIntraday) {
-          const diffCols = (targetMs - msArr[bestIdx]) / (Math.max(1, tfMinutes) * 60_000);
+          const diffMs = targetMs - msArr[bestIdx];
+          // Cap multi-day intraday extrapolation using 375 trading min/day rather than 1440 wall-clock min/day
+          const wholeDays = Math.floor(diffMs / 86400000);
+          const remMs = diffMs - wholeDays * 86400000;
+          const tradingMins = wholeDays * 375 + Math.min(375, remMs / 60_000);
+          const diffCols = tradingMins / Math.max(1, tfMinutes);
           resolved = Math.max(0, candles[bestIdx].gridCol + diffCols);
         } else {
           const daysPerCol = isMonthly ? 30.4375 : isWeekly ? 7 : 1.0;
@@ -305,16 +348,16 @@ export function resolveAngleDisplayCol(
         resolved = Math.max(0, candles[bestIdx].gridCol + diffDays);
       } else if (!hasTime || matchedDate === datePart || isMonthly || isWeekly || isDaily) {
         resolved = Math.max(0, candles[bestIdx].gridCol);
+      } else if (isIntraday) {
+        // Missing intraday session inside loaded window: anchor cleanly at matched session boundary rather than stale fallback (P1-2)
+        resolved = Math.max(0, candles[bestIdx].gridCol);
       }
     } else if (candles.length > 0 && Number.isFinite(msArr[0]) && targetMs < msArr[0]) {
-      if (isDaily && !hasTime) {
-        // Preserve pre-first-candle 1D column positions in Quadrant I (P1-4)
+      if (isDaily) {
+        // Preserve pre-first-candle 1D column positions in Quadrant I (P1-4, P1-2)
         const diffDays = (msArr[0] - targetMs) / 86400000;
         resolved = Math.max(0, candles[0].gridCol - diffDays);
-      } else if ((isMonthly || isWeekly) && !hasTime) {
-        resolved = Math.max(0, candles[0].gridCol);
-      } else if (isIntraday) {
-        // Clamp pre-window timestamps on intraday charts to first visible intraday bar instead of drifting to stale HTF col (P1-7)
+      } else if (isMonthly || isWeekly || isIntraday) {
         resolved = Math.max(0, candles[0].gridCol);
       }
     }
@@ -332,8 +375,8 @@ export interface AngleHitResult {
 }
 
 export function makeRatioKey(priceMult: number, timeMult: number): string {
-  const p = Math.round(priceMult * 100) / 100;
-  const t = Math.round(timeMult * 100) / 100;
+  const p = clampRatioMult(priceMult);
+  const t = clampRatioMult(timeMult);
   return `${p}*${t}`;
 }
 
@@ -342,24 +385,38 @@ export function formatAngleLabel(trend: CustomAngleTrend, ratioKey: string): str
 }
 
 export function getAngleColor(ratioKey: string): string {
-  if (ratioKey in GANN_ANGLE_COLOR_MAP) {
+  if (Object.prototype.hasOwnProperty.call(GANN_ANGLE_COLOR_MAP, ratioKey)) {
     return GANN_ANGLE_COLOR_MAP[ratioKey as PresetAngleKey].color;
   }
   return CUSTOM_RATIO_FALLBACK_COLOR;
 }
 
 export function parseRatioSpec(ratioKey: string): AngleRatioSpec {
-  if (ratioKey in GANN_ANGLE_COLOR_MAP) {
-    const preset = GANN_ANGLE_COLOR_MAP[ratioKey as PresetAngleKey];
-    return { key: ratioKey, priceMult: preset.priceMult, timeMult: preset.timeMult };
+  const trimmed = typeof ratioKey === "string" ? ratioKey.trim() : "";
+  if (Object.prototype.hasOwnProperty.call(GANN_ANGLE_COLOR_MAP, trimmed)) {
+    const preset = GANN_ANGLE_COLOR_MAP[trimmed as PresetAngleKey];
+    return { key: trimmed, priceMult: preset.priceMult, timeMult: preset.timeMult };
   }
-  const parts = ratioKey.split(/[x*:/]/i).map((s) => parseFloat(s.trim()));
-  if (parts.length === 2 && Number.isFinite(parts[0]) && parts[0] > 0 && Number.isFinite(parts[1]) && parts[1] > 0) {
-    return {
-      key: makeRatioKey(parts[0], parts[1]),
-      priceMult: parts[0],
-      timeMult: parts[1],
-    };
+  const rawParts = trimmed.split(/[x*:/]/i).map((s) => s.trim());
+  if (rawParts.length === 2 && rawParts[0].length > 0 && rawParts[1].length > 0) {
+    const p = Number(rawParts[0]);
+    const t = Number(rawParts[1]);
+    if (
+      Number.isFinite(p) &&
+      p >= MIN_RATIO_MULT &&
+      p <= MAX_RATIO_MULT &&
+      Number.isFinite(t) &&
+      t >= MIN_RATIO_MULT &&
+      t <= MAX_RATIO_MULT
+    ) {
+      const cp = clampRatioMult(p);
+      const ct = clampRatioMult(t);
+      return {
+        key: makeRatioKey(cp, ct),
+        priceMult: cp,
+        timeMult: ct,
+      };
+    }
   }
   return { key: "1*1", priceMult: 1, timeMult: 1 };
 }
@@ -383,18 +440,22 @@ export function computeCustomAngleEndpoint(
   const safeAnchorCol = Number.isFinite(anchorCol) && anchorCol >= 0 ? anchorCol : 0;
   const safeAnchorPrice = Number.isFinite(anchorPrice) && anchorPrice >= 0 ? anchorPrice : 0;
   const safeScale = clampAngleScale(pricePerUnit);
-  const safeP = Number.isFinite(priceMult) && priceMult > 0 ? priceMult : 1;
-  const safeT = Number.isFinite(timeMult) && timeMult > 0 ? timeMult : 1;
+  const safeP = clampRatioMult(priceMult);
+  const safeT = clampRatioMult(timeMult);
   const slopePerCol = (safeP / safeT) * safeScale;
   const safeMaxCols = Number.isFinite(maxForwardCols) && maxForwardCols > 0 ? maxForwardCols : 60000;
 
   if (trend === "BUY") {
-    // Extend smoothly across long daily/intraday datasets while keeping world Y within safe float bounds
-    const maxPriceDeltaCols = slopePerCol > 0 ? Math.floor(1e8 / slopePerCol) : safeMaxCols;
-    const safeCols = Math.max(200, Math.min(safeMaxCols, maxPriceDeltaCols));
+    // Extend smoothly across long daily/intraday datasets while strictly preventing Infinity/overflow (P0-2)
+    const maxPriceDeltaCols =
+      Number.isFinite(slopePerCol) && slopePerCol > 0
+        ? Math.max(1, Math.floor(1e8 / slopePerCol))
+        : safeMaxCols;
+    const safeCols = Math.min(safeMaxCols, maxPriceDeltaCols);
+    const rawEndPrice = safeAnchorPrice + slopePerCol * safeCols;
     return {
       endCol: safeAnchorCol + safeCols,
-      endPrice: safeAnchorPrice + slopePerCol * safeCols,
+      endPrice: Number.isFinite(rawEndPrice) ? Math.max(0, rawEndPrice) : safeAnchorPrice,
       hitsZeroBaseline: false,
     };
   }
@@ -493,7 +554,10 @@ export function resolveAngleAnchorPreview(params: {
       scaledBase !== undefined && Number.isFinite(scaledBase) && scaledBase > 0
         ? scaledBase
         : Math.abs(worldToScreen(baseUnit, 0).x - worldToScreen(0, 0).x);
-    const searchRadius = Math.max(6, Math.ceil(WEAK_MAGNET_RADIUS_PX / Math.max(0.5, pxPerBar)) + 2);
+    const searchRadius = Math.min(
+      250,
+      Math.max(6, Math.ceil(WEAK_MAGNET_RADIUS_PX / Math.max(0.08, pxPerBar)) + 2)
+    );
     const startIdx = Math.max(0, centerIdx - searchRadius);
     const endIdx = Math.min(candles.length - 1, centerIdx + searchRadius);
 
@@ -625,7 +689,7 @@ export function hitTestCustomAngles(params: {
   const maxCols = Math.max(60000, candles.length + 4000);
 
   for (const angle of customAngles) {
-    if (!angle.visible) continue;
+    if (!angle.visible || !isAngleVisibleOnTimeframe(angle, currentTimeframe)) continue;
 
     const resolvedCol = resolveAngleDisplayCol(
       angle.anchorDate,

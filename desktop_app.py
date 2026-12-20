@@ -619,6 +619,7 @@ class VaultJsApi:
             entry["master360Circle"] = self._sanitize_master_360_circle(entry.get("master360Circle"))
             if isinstance(entry.get("tieredSeeds"), list):
                 entry["tieredSeeds"] = self._sanitize_seed_map({sym_key: entry.get("tieredSeeds")}, historic_only=False).get(sym_key, [])
+            entry["customAngles"] = self._sanitize_custom_angles(entry.get("customAngles"))
             # Sanitize scale fields & canonicalize lock triad so NaN/Inf/legacy VIBRATION_LOCKED never corrupt workspaces (P1-2)
             raw_ppu = entry.get("pricePerUnit")
             try:
@@ -639,9 +640,64 @@ class VaultJsApi:
             clean_map[sym_key] = entry
         return clean_map
 
+    def _sanitize_custom_angles(self, raw_angles):
+        clean = []
+        if not isinstance(raw_angles, list):
+            return clean
+        seen = set()
+        valid_latches = {"HIGH", "LOW", "FREE", "GRID", "SEED_LOW", "SEED_HIGH"}
+        for item in raw_angles:
+            if not isinstance(item, dict):
+                continue
+            aid = item.get("id")
+            if not isinstance(aid, str) or not aid.strip() or aid.strip() in seen:
+                continue
+            aid = aid.strip()
+            raw_col = item.get("anchorCol", 0)
+            raw_price = item.get("anchorPrice", 0)
+            raw_p = item.get("priceMult", 1)
+            raw_t = item.get("timeMult", 1)
+            if any(isinstance(v, bool) for v in (raw_col, raw_price, raw_p, raw_t)):
+                continue
+            try:
+                col = float(raw_col)
+                price = float(raw_price)
+                pm = float(raw_p)
+                tm = float(raw_t)
+            except (TypeError, ValueError):
+                continue
+            if not all(math.isfinite(v) for v in (col, price, pm, tm)):
+                continue
+            if pm <= 0 or tm <= 0:
+                continue
+            pm = round(max(0.01, min(1000.0, pm)), 2)
+            tm = round(max(0.01, min(1000.0, tm)), 2)
+            col = round(max(0.0, col), 2)
+            price = round(max(0.0, price), 4)
+            trend = "SELL" if item.get("trend") == "SELL" else "BUY"
+            latch = item.get("latchType") if item.get("latchType") in valid_latches else "FREE"
+            adate = item.get("anchorDate")
+            adate = adate.strip() if isinstance(adate, str) and adate.strip() else f"T+{col:.1f}"
+            lane = item.get("lane") if item.get("lane") in ("HTF", "INTRADAY") else ("INTRADAY" if len(adate) > 10 and ":" in adate else "HTF")
+            seen.add(aid)
+            sanitized = dict(item)
+            sanitized["id"] = aid
+            sanitized["anchorCol"] = col
+            sanitized["anchorPrice"] = price
+            sanitized["anchorDate"] = adate
+            sanitized["priceMult"] = pm
+            sanitized["timeMult"] = tm
+            sanitized["trend"] = trend
+            sanitized["latchType"] = latch
+            sanitized["visible"] = item.get("visible") is not False
+            sanitized["lane"] = lane
+            clean.append(sanitized)
+        return clean
+
     def load_script_workspaces(self):
         path = self._get_script_workspaces_path()
         bak_path = f"{path}.bak"
+        corrupt_bak = False
         with self._workspaces_lock:
             for candidate in (path, bak_path):
                 if not os.path.isfile(candidate):
@@ -668,11 +724,19 @@ class VaultJsApi:
                             print(f"[DESKTOP-APP] Quarantined corrupt script_workspaces.json -> {quarantine}: {e}", flush=True)
                         except Exception:
                             pass
+                    else:
+                        corrupt_bak = True
                 except Exception as e:
                     print(f"[DESKTOP-APP] Failed to load script workspaces from {candidate}: {e}", flush=True)
                     if candidate == bak_path or not os.path.isfile(bak_path):
                         return {"success": False, "bySymbol": {}, "chartModeBySymbol": {}, "path": path, "message": str(e)}
-            return {"success": True, "bySymbol": {}, "chartModeBySymbol": {}, "path": path}
+            return {
+                "success": True,
+                "bySymbol": {},
+                "chartModeBySymbol": {},
+                "path": path,
+                "corruptRecoveryFailed": corrupt_bak,
+            }
 
     def save_script_workspaces(self, payload=None):
         path = self._get_script_workspaces_path()

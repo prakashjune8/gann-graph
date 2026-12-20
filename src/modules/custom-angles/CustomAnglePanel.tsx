@@ -1,15 +1,19 @@
 import React, { useState, useEffect, useRef } from "react";
 import { useGridState } from "../../store/useGridState";
+import { MenuBarController, useMenuLabels } from "../menu-bar";
 import {
   STEEP_ANGLE_KEYS,
   BALANCE_ANGLE_KEYS,
   SLOW_ANGLE_KEYS,
   GANN_ANGLE_COLOR_MAP,
+  MIN_RATIO_MULT,
+  MAX_RATIO_MULT,
   PresetAngleKey,
   AngleSnapMode,
   CustomGannAngle,
   makeRatioKey,
   resolveAngleDisplayCol,
+  isAngleVisibleOnTimeframe,
 } from "./CustomAngleEngine";
 
 export const CustomAnglePanel: React.FC = () => {
@@ -39,12 +43,17 @@ export const CustomAnglePanel: React.FC = () => {
   const highestSeed = useGridState((s) => s.highestSeed);
   const candles = useGridState((s) => s.candles);
   const timePerUnit = useGridState((s) => s.timePerUnit);
+  const showLeftAxis = useGridState((s) => s.showLeftAxis);
+  const showRightAxis = useGridState((s) => s.showRightAxis);
+  const { getLabel } = useMenuLabels();
 
   const [editCol, setEditCol] = useState<string>("");
   const [editPrice, setEditPrice] = useState<string>("");
+  const [editError, setEditError] = useState<string | null>(null);
 
   const [customP, setCustomP] = useState<string>("");
   const [customT, setCustomT] = useState<string>("");
+  const [ratioError, setRatioError] = useState<string | null>(null);
   const rowRefs = useRef<Record<string, HTMLDivElement | null>>({});
   const panelRef = useRef<HTMLDivElement | null>(null);
   const [dragPos, setDragPos] = useState<{ x: number; y: number } | null>(null);
@@ -59,28 +68,42 @@ export const CustomAnglePanel: React.FC = () => {
     }
   }, [isAnglePanelOpen]);
 
-  // Smooth viewport-clamped dragging from the header bar
+  // Smooth viewport-clamped dragging from the header bar (respects axes & resizes — P1-7)
   useEffect(() => {
-    if (!isDragging) return;
-    const handleMove = (e: MouseEvent) => {
+    const clampDragPos = (x: number, y: number) => {
       const toolbarEl = document.getElementById("gann-drafting-toolbar");
       const minY = toolbarEl ? Math.ceil(toolbarEl.getBoundingClientRect().bottom + 8) : 96;
-      const minX = 90;
+      const minX = showLeftAxis ? 90 : 10;
+      const rightReserve = showRightAxis ? 96 : 12;
       const panelW = panelRef.current?.offsetWidth ?? 286;
-      const maxX = Math.max(minX, window.innerWidth - panelW - 12);
+      const maxX = Math.max(minX, window.innerWidth - panelW - rightReserve);
       const maxY = Math.max(minY, window.innerHeight - 120);
-      const nextX = Math.min(maxX, Math.max(minX, e.clientX - dragOffsetRef.current.dx));
-      const nextY = Math.min(maxY, Math.max(minY, e.clientY - dragOffsetRef.current.dy));
-      setDragPos({ x: Math.round(nextX), y: Math.round(nextY) });
+      return {
+        x: Math.round(Math.min(maxX, Math.max(minX, x))),
+        y: Math.round(Math.min(maxY, Math.max(minY, y))),
+      };
+    };
+
+    const handleResize = () => {
+      setDragPos((prev) => (prev ? clampDragPos(prev.x, prev.y) : null));
+    };
+    window.addEventListener("resize", handleResize);
+
+    if (!isDragging) {
+      return () => window.removeEventListener("resize", handleResize);
+    }
+    const handleMove = (e: MouseEvent) => {
+      setDragPos(clampDragPos(e.clientX - dragOffsetRef.current.dx, e.clientY - dragOffsetRef.current.dy));
     };
     const handleUp = () => setIsDragging(false);
     window.addEventListener("mousemove", handleMove);
     window.addEventListener("mouseup", handleUp);
     return () => {
+      window.removeEventListener("resize", handleResize);
       window.removeEventListener("mousemove", handleMove);
       window.removeEventListener("mouseup", handleUp);
     };
-  }, [isDragging]);
+  }, [isDragging, showLeftAxis, showRightAxis]);
 
   // Scroll matching row into view whenever an angle is selected on the canvas
   useEffect(() => {
@@ -105,41 +128,71 @@ export const CustomAnglePanel: React.FC = () => {
 
   if (!isAnglePanelOpen) return null;
 
+  const activeTf = timePerUnit || "1D";
+  const laneAngles = customAngles.filter((a) => isAngleVisibleOnTimeframe(a, activeTf));
+  const panelTitle = getLabel("tools.GANN_ANGLES", "Gann Angles (8*1 – 1*8)");
+
   const startEditing = (angle: CustomGannAngle) => {
     setSelectedAngleId(angle.id);
     setEditingAngleId(angle.id);
     setEditCol(String(angle.anchorCol));
     setEditPrice(String(angle.anchorPrice));
+    setEditError(null);
   };
 
-  const commitEdit = (id: string) => {
-    const parsedCol = parseFloat(editCol);
-    const parsedPrice = parseFloat(editPrice);
-    if (Number.isFinite(parsedCol) && Number.isFinite(parsedPrice)) {
-      updateCustomAngleAnchor(id, Math.max(0, parsedCol), Math.max(0, parsedPrice));
+  const commitEdit = (angle: CustomGannAngle) => {
+    const colStr = editCol.trim();
+    const priceStr = editPrice.trim();
+    const parsedCol = colStr === "" ? NaN : Number(colStr);
+    const parsedPrice = priceStr === "" ? NaN : Number(priceStr);
+    if (!Number.isFinite(parsedCol) || parsedCol < 0 || !Number.isFinite(parsedPrice) || parsedPrice < 0) {
+      setEditError("Enter valid non-negative Col (≥ 0) and Price (₹ ≥ 0)");
+      return;
     }
+    // Preserve calendar anchorDate when only anchorPrice changed (P1-5)
+    const colChanged = Math.abs(parsedCol - angle.anchorCol) > 1e-4;
+    updateCustomAngleAnchor(
+      angle.id,
+      parsedCol,
+      parsedPrice,
+      colChanged ? undefined : angle.anchorDate
+    );
+    setEditError(null);
     setEditingAngleId(null);
   };
 
   const handleSelectPreset = (key: PresetAngleKey) => {
     setSelectedAngleKey(key);
+    setRatioError(null);
     if (!isAngleDrawMode) {
       setAngleDrawMode(true);
     }
   };
 
   const handleApplyCustomRatio = () => {
-    const p = parseFloat(customP);
-    const t = parseFloat(customT);
-    if (Number.isFinite(p) && p > 0 && Number.isFinite(t) && t > 0) {
-      const key = makeRatioKey(p, t);
-      setSelectedAngleKey(key);
-      if (!isAngleDrawMode) {
-        setAngleDrawMode(true);
-      }
-      setCustomP("");
-      setCustomT("");
+    const pStr = customP.trim();
+    const tStr = customT.trim();
+    const p = pStr === "" ? NaN : Number(pStr);
+    const t = tStr === "" ? NaN : Number(tStr);
+    if (
+      !Number.isFinite(p) ||
+      p < MIN_RATIO_MULT ||
+      p > MAX_RATIO_MULT ||
+      !Number.isFinite(t) ||
+      t < MIN_RATIO_MULT ||
+      t > MAX_RATIO_MULT
+    ) {
+      setRatioError(`Enter P & T between ${MIN_RATIO_MULT} and ${MAX_RATIO_MULT}`);
+      return;
     }
+    const key = makeRatioKey(p, t);
+    setSelectedAngleKey(key);
+    setRatioError(null);
+    if (!isAngleDrawMode) {
+      setAngleDrawMode(true);
+    }
+    setCustomP("");
+    setCustomT("");
   };
 
   const renderPresetButton = (key: PresetAngleKey) => {
@@ -147,6 +200,8 @@ export const CustomAnglePanel: React.FC = () => {
     const isSelected = selectedAngleKey === key;
     return (
       <button
+        type="button"
+        aria-pressed={isSelected}
         key={key}
         onClick={() => handleSelectPreset(key)}
         title={`${key} — ${info.name} (${info.color})`}
@@ -184,6 +239,9 @@ export const CustomAnglePanel: React.FC = () => {
   return (
     <div
       ref={panelRef}
+      role="dialog"
+      aria-label={panelTitle}
+      data-angle-panel="true"
       style={{
         position: "fixed",
         top: dragPos ? `${dragPos.y}px` : "var(--gann-toolbar-bottom, 146px)",
@@ -200,7 +258,7 @@ export const CustomAnglePanel: React.FC = () => {
         boxShadow: "0 4px 16px rgba(30, 42, 36, 0.14)",
         fontFamily: "'Courier New', Courier, monospace",
         color: "#2C2C2C",
-        zIndex: 115,
+        zIndex: dragPos ? 255 : 115,
         overflow: "hidden",
       }}
     >
@@ -227,9 +285,11 @@ export const CustomAnglePanel: React.FC = () => {
         }}
       >
         <span style={{ fontSize: "11px", fontWeight: "bold", color: "#1E2A24" }}>
-          📐 Gann Angles (8*1 – 1*8)
+          📐 {panelTitle}
         </span>
         <button
+          type="button"
+          aria-label="Close Gann Angles Panel"
           onClick={() => setAnglePanelOpen(false)}
           style={{
             background: "none",
@@ -358,13 +418,27 @@ export const CustomAnglePanel: React.FC = () => {
             P*T:
           </span>
           <input
+            aria-label="Custom angle price multiplier P"
             type="number"
             step="any"
-            min={0.01}
+            min={MIN_RATIO_MULT}
+            max={MAX_RATIO_MULT}
             placeholder="P"
             value={customP}
-            onChange={(e) => setCustomP(e.target.value)}
-            onKeyDown={(e) => e.key === "Enter" && handleApplyCustomRatio()}
+            onChange={(e) => {
+              setCustomP(e.target.value);
+              if (ratioError) setRatioError(null);
+            }}
+            onKeyDown={(e) => {
+              if (e.key === "Enter") handleApplyCustomRatio();
+              if (e.key === "Escape") {
+                e.preventDefault();
+                e.stopPropagation();
+                setCustomP("");
+                setRatioError(null);
+                (e.currentTarget as HTMLInputElement).blur();
+              }
+            }}
             style={{
               width: "48px",
               fontSize: "9.5px",
@@ -376,13 +450,27 @@ export const CustomAnglePanel: React.FC = () => {
           />
           <span style={{ fontSize: "10px", fontWeight: "bold", color: "#4A7866" }}>*</span>
           <input
+            aria-label="Custom angle time multiplier T"
             type="number"
             step="any"
-            min={0.01}
+            min={MIN_RATIO_MULT}
+            max={MAX_RATIO_MULT}
             placeholder="T"
             value={customT}
-            onChange={(e) => setCustomT(e.target.value)}
-            onKeyDown={(e) => e.key === "Enter" && handleApplyCustomRatio()}
+            onChange={(e) => {
+              setCustomT(e.target.value);
+              if (ratioError) setRatioError(null);
+            }}
+            onKeyDown={(e) => {
+              if (e.key === "Enter") handleApplyCustomRatio();
+              if (e.key === "Escape") {
+                e.preventDefault();
+                e.stopPropagation();
+                setCustomT("");
+                setRatioError(null);
+                (e.currentTarget as HTMLInputElement).blur();
+              }
+            }}
             style={{
               width: "48px",
               fontSize: "9.5px",
@@ -393,6 +481,7 @@ export const CustomAnglePanel: React.FC = () => {
             }}
           />
           <button
+            type="button"
             onClick={handleApplyCustomRatio}
             style={{
               marginLeft: "auto",
@@ -406,11 +495,16 @@ export const CustomAnglePanel: React.FC = () => {
               color: "#1E2A24",
               cursor: "pointer",
             }}
-            title="Apply custom Price*Time ratio (e.g., 3*2 or 2*3)"
+            title="Apply custom Price*Time ratio (0.01–1000, e.g., 3*2 or 2*3)"
           >
             Set
           </button>
         </div>
+        {ratioError && (
+          <div role="alert" style={{ fontSize: "8.5px", color: "#B91C1C", fontWeight: "bold" }}>
+            {ratioError}
+          </div>
+        )}
 
         {/* Anchor Snap Mode */}
         <div>
@@ -534,11 +628,21 @@ export const CustomAnglePanel: React.FC = () => {
             }}
           >
             <span style={{ fontSize: "9.5px", fontWeight: "bold", color: "#1E2A24" }}>
-              DRAWN ANGLES ({customAngles.length})
+              DRAWN ANGLES ({laneAngles.length})
             </span>
             {customAngles.length > 0 && (
               <button
-                onClick={clearAllCustomAngles}
+                type="button"
+                onClick={() => {
+                  const count = customAngles.length;
+                  clearAllCustomAngles();
+                  if (count > 0) {
+                    MenuBarController.showToast(
+                      `🧹 Cleared ${count} Gann angle${count > 1 ? "s" : ""} (Ctrl+Z to undo)`
+                    );
+                  }
+                }}
+                title="Clear all drawn Gann angles on this script (undoable with Ctrl+Z)"
                 style={{
                   background: "none",
                   border: "none",
@@ -554,13 +658,13 @@ export const CustomAnglePanel: React.FC = () => {
             )}
           </div>
 
-          {customAngles.length === 0 ? (
+          {laneAngles.length === 0 ? (
             <div style={{ fontSize: "9.5px", color: "#6B7C73", fontStyle: "italic", padding: "4px 0" }}>
-              No custom angles drawn yet. Pick any angle (8*1–1*8) and click any candle or open chart point.
+              No custom angles drawn in this lane yet. Pick any angle (8*1–1*8) and click any candle or open chart point.
             </div>
           ) : (
             <div style={{ display: "flex", flexDirection: "column", gap: "5px" }}>
-              {customAngles.map((angle) => {
+              {laneAngles.map((angle) => {
                 const isEditing = editingAngleId === angle.id;
                 const isSelected = selectedAngleId === angle.id;
                 const isHovered = hoveredAngleId === angle.id;
@@ -684,8 +788,19 @@ export const CustomAnglePanel: React.FC = () => {
                               step="any"
                               min={0}
                               value={editCol}
-                              onChange={(e) => setEditCol(e.target.value)}
-                              onKeyDown={(e) => e.key === "Enter" && commitEdit(angle.id)}
+                              onChange={(e) => {
+                                setEditCol(e.target.value);
+                                if (editError) setEditError(null);
+                              }}
+                              onKeyDown={(e) => {
+                                if (e.key === "Enter") commitEdit(angle);
+                                if (e.key === "Escape") {
+                                  e.preventDefault();
+                                  e.stopPropagation();
+                                  setEditError(null);
+                                  setEditingAngleId(null);
+                                }
+                              }}
                               style={{
                                 width: "100%",
                                 fontSize: "9.5px",
@@ -704,8 +819,19 @@ export const CustomAnglePanel: React.FC = () => {
                               step="any"
                               min={0}
                               value={editPrice}
-                              onChange={(e) => setEditPrice(e.target.value)}
-                              onKeyDown={(e) => e.key === "Enter" && commitEdit(angle.id)}
+                              onChange={(e) => {
+                                setEditPrice(e.target.value);
+                                if (editError) setEditError(null);
+                              }}
+                              onKeyDown={(e) => {
+                                if (e.key === "Enter") commitEdit(angle);
+                                if (e.key === "Escape") {
+                                  e.preventDefault();
+                                  e.stopPropagation();
+                                  setEditError(null);
+                                  setEditingAngleId(null);
+                                }
+                              }}
                               style={{
                                 width: "100%",
                                 fontSize: "9.5px",
@@ -718,10 +844,17 @@ export const CustomAnglePanel: React.FC = () => {
                             />
                           </label>
                         </div>
+                        {editError && (
+                          <div role="alert" style={{ fontSize: "8px", color: "#B91C1C", fontWeight: "bold" }}>
+                            {editError}
+                          </div>
+                        )}
                         <div style={{ display: "flex", gap: "4px", justifyContent: "flex-end" }}>
                           <button
+                            type="button"
                             onClick={(e) => {
                               e.stopPropagation();
+                              setEditError(null);
                               setEditingAngleId(null);
                             }}
                             style={{
@@ -736,7 +869,11 @@ export const CustomAnglePanel: React.FC = () => {
                             Cancel
                           </button>
                           <button
-                            onClick={() => commitEdit(angle.id)}
+                            type="button"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              commitEdit(angle);
+                            }}
                             style={{
                               fontSize: "8.5px",
                               padding: "2px 7px",

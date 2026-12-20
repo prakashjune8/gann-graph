@@ -401,21 +401,27 @@ class MenuBarControllerClass {
     };
 
     const handleEsc = (e: KeyboardEvent) => {
-      const active = useGridState.getState().activeToolbarPanel;
+      const store = useGridState.getState();
+      const active = store.activeToolbarPanel;
       if (active === "NONE") return;
       if (document.querySelector('[role="dialog"][aria-modal="true"], [data-rename-dialog]')) return;
-      // Let inline <input>/<textarea> inside an open shelf handle Escape first (e.g. SeedPopover inline rename — P1-9)
+      // Let inline <input>/<textarea> inside an open shelf or CustomAnglePanel handle Escape first (P0-6, P1-9)
       const focused = document.activeElement as HTMLElement | null;
       if (
         focused &&
         (focused.tagName === "INPUT" || focused.tagName === "TEXTAREA") &&
-        containerRef.current?.contains(focused)
+        (containerRef.current?.contains(focused) || Boolean(focused.closest?.("[data-angle-panel]")))
       ) {
         return;
       }
       if (e.key === "Escape") {
         e.preventDefault();
         e.stopPropagation();
+        // 2-step Esc for CustomAnglePanel: disarm Draw Mode first, close panel on second Esc (P0-6)
+        if (active === "ANGLES" && store.isAngleDrawMode) {
+          store.setAngleDrawMode(false);
+          return;
+        }
         this.closeAll();
       }
     };
