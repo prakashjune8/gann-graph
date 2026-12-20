@@ -12,6 +12,7 @@ import {
   saveChartModeForSymbol,
   getChartModeForSymbol,
   onWorkspacesHydrated,
+  markScaleTouchedForSymbol,
 } from "../utils/scriptWorkspacePersistence";
 import {
   CustomGannAngle,
@@ -47,6 +48,7 @@ const userTouchedImportantDateSymbols = new Set<string>();
 const userTouchedCircleAnchorSymbols = new Set<string>();
 const userTouchedMonthlyImportantSymbols = new Set<string>();
 const userTouchedSeedSymbols = new Set<string>();
+const userTouchedScaleSymbols = new Set<string>();
 let overlaySaveDebounceTimer: ReturnType<typeof setTimeout> | null = null;
 function cancelPendingOverlayWorkspaceSave(): void {
   if (overlaySaveDebounceTimer) {
@@ -1283,6 +1285,11 @@ export const useGridState = create<GridState>((set, get) => ({
       visibleHighestPrice: visHigh,
       visibleLowestPrice: visLow,
     });
+    const after = get();
+    const symKey = (after.activeSymbol || "NIFTY 50").trim().toUpperCase();
+    userTouchedScaleSymbols.add(symKey);
+    markScaleTouchedForSymbol(symKey);
+    after.saveCurrentScriptWorkspace(after.activeSymbol, after.timePerUnit);
   },
 
   toggleAutoFitY: () => {
@@ -1295,6 +1302,11 @@ export const useGridState = create<GridState>((set, get) => ({
     if (nextVal) {
       get().fitViewportToActiveCandles();
     }
+    const after = get();
+    const symKey = (after.activeSymbol || "NIFTY 50").trim().toUpperCase();
+    userTouchedScaleSymbols.add(symKey);
+    markScaleTouchedForSymbol(symKey);
+    after.saveCurrentScriptWorkspace(after.activeSymbol, after.timePerUnit);
   },
 
   setAutoFitY: (enabled: boolean) => {
@@ -1306,6 +1318,11 @@ export const useGridState = create<GridState>((set, get) => ({
     if (enabled) {
       get().fitViewportToActiveCandles();
     }
+    const after = get();
+    const symKey = (after.activeSymbol || "NIFTY 50").trim().toUpperCase();
+    userTouchedScaleSymbols.add(symKey);
+    markScaleTouchedForSymbol(symKey);
+    after.saveCurrentScriptWorkspace(after.activeSymbol, after.timePerUnit);
   },
 
   panHorizontal: (deltaX: number) => {
@@ -1732,7 +1749,8 @@ export const useGridState = create<GridState>((set, get) => ({
       viewportWidth,
       viewportHeight,
       showLeftAxis,
-      showBottomAxis
+      showBottomAxis,
+      showTopAxis
     );
 
     set({
@@ -1807,6 +1825,7 @@ export const useGridState = create<GridState>((set, get) => ({
       isAxisTransparent: false,
       xAxisTimeMode: "CALENDAR_DATES",
       chartMode: "CANDLESTICK",
+      pricePerUnit: 25.0,
       autoFitY: true,
       customScaleLocked: false,
       scaleLockMode: "AUTO_FIT",
@@ -1999,7 +2018,8 @@ export const useGridState = create<GridState>((set, get) => ({
             get().screenWidth,
             canvasH,
             showLeftAxis,
-            showBottomAxis
+            showBottomAxis,
+            showTopAxis
           );
         }
 
@@ -2070,7 +2090,14 @@ export const useGridState = create<GridState>((set, get) => ({
       const bottomOffset = showBottomAxis ? 32 : 0;
       const plotCenterY = topOffset + Math.max(150, canvasH - topOffset - bottomOffset) / 2;
       const newPanY = Math.round(plotCenterY + newWorldY * zoomVal);
-      updates.pan = clampPanToQuadrant1({ x: pan.x, y: newPanY }, screenWidth, canvasH, showLeftAxis, showBottomAxis);
+      updates.pan = clampPanToQuadrant1(
+        { x: pan.x, y: newPanY },
+        screenWidth,
+        canvasH,
+        showLeftAxis,
+        showBottomAxis,
+        showTopAxis
+      );
     }
 
     set(updates);
@@ -2316,6 +2343,11 @@ export const useGridState = create<GridState>((set, get) => ({
     } else {
       set({ pricePerUnit: 25.0, basePrice: 0 });
     }
+    const after = get();
+    const symKey = (after.activeSymbol || "NIFTY 50").trim().toUpperCase();
+    userTouchedScaleSymbols.add(symKey);
+    markScaleTouchedForSymbol(symKey);
+    after.saveCurrentScriptWorkspace(after.activeSymbol, after.timePerUnit);
   },
 
   // Conversion: Screen -> World
@@ -2468,7 +2500,7 @@ onWorkspacesHydrated(() => {
     if (snap.master360Circle?.enabled && !s.master360Circle.enabled && !userTouchedMaster360Symbols.has(sym)) {
       updates.master360Circle = sanitizeMaster360CircleConfig(snap.master360Circle);
     }
-    if ((snap.customScaleLocked || snap.scaleLockMode === "CUSTOM") && !s.customScaleLocked) {
+    if ((snap.customScaleLocked || snap.scaleLockMode === "CUSTOM") && !s.customScaleLocked && !userTouchedScaleSymbols.has(sym)) {
       if (Number.isFinite(snap.pricePerUnit) && snap.pricePerUnit > 0) {
         updates.pricePerUnit = Math.min(10000, Math.max(0.01, Math.round(snap.pricePerUnit * 10000) / 10000));
       }

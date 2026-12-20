@@ -3,6 +3,9 @@
  * Extracted as a standalone shared table for the Scaling (⚖) dropdown menu.
  */
 
+export const MIN_PRICE_PER_UNIT = 0.01;
+export const MAX_PRICE_PER_UNIT = 10000;
+
 export interface GannHarmonicEntry {
   value: number;
   label: string;
@@ -10,7 +13,7 @@ export interface GannHarmonicEntry {
 }
 
 export interface GannHarmonicCategory {
-  id: "DIVISIONS_OF_100" | "FINE_FRACTIONS" | "ROUND_STEPS" | "SQUARE_NUMBERS";
+  id: "DIVISIONS_OF_100" | "FINE_FRACTIONS" | "MICRO_SCALES" | "ROUND_STEPS" | "SQUARE_NUMBERS";
   title: string;
   entries: GannHarmonicEntry[];
 }
@@ -43,8 +46,18 @@ export const GANN_HARMONIC_CATEGORIES: GannHarmonicCategory[] = [
     ],
   },
   {
+    id: "MICRO_SCALES",
+    title: "3. Fine Options / MCX Steps",
+    entries: [
+      { value: 0.25, label: "0.25", sublabel: "1/4" },
+      { value: 0.5, label: "0.5", sublabel: "1/2" },
+      { value: 1, label: "1", sublabel: "1pt" },
+      { value: 2, label: "2", sublabel: "2pt" },
+    ],
+  },
+  {
     id: "ROUND_STEPS",
-    title: "3. Round Steps",
+    title: "4. Round Steps",
     entries: [
       { value: 10, label: "10", sublabel: "10pt" },
       { value: 20, label: "20", sublabel: "20pt" },
@@ -52,7 +65,7 @@ export const GANN_HARMONIC_CATEGORIES: GannHarmonicCategory[] = [
   },
   {
     id: "SQUARE_NUMBERS",
-    title: "4. Square Numbers (n²)",
+    title: "5. Square Numbers (n²)",
     entries: [
       { value: 4, label: "4", sublabel: "2²" },
       { value: 9, label: "9", sublabel: "3²" },

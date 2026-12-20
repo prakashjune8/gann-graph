@@ -594,6 +594,23 @@ class VaultJsApi:
             entry["showMonthlyImportantDays"] = any(mz.values())
             entry["transparentOverlay"] = self._sanitize_transparent_overlay(entry.get("transparentOverlay"))
             entry["master360Circle"] = self._sanitize_master_360_circle(entry.get("master360Circle"))
+            # Sanitize scale fields & canonicalize lock triad so NaN/Inf/legacy VIBRATION_LOCKED never corrupt workspaces (P1-2)
+            raw_ppu = entry.get("pricePerUnit")
+            try:
+                ppu_val = float(raw_ppu) if raw_ppu is not None and not isinstance(raw_ppu, bool) else 25.0
+                entry["pricePerUnit"] = round(max(0.01, min(10000.0, ppu_val)), 4) if (math.isfinite(ppu_val) and ppu_val > 0) else 25.0
+            except (TypeError, ValueError):
+                entry["pricePerUnit"] = 25.0
+            raw_smode = entry.get("scaleLockMode")
+            smode_upper = raw_smode.strip().upper() if isinstance(raw_smode, str) else ""
+            is_scale_locked = (
+                (entry.get("customScaleLocked") is True)
+                or (smode_upper in ("CUSTOM", "VIBRATION_LOCKED"))
+                or (entry.get("autoFitY") is False)
+            )
+            entry["customScaleLocked"] = is_scale_locked
+            entry["scaleLockMode"] = "CUSTOM" if is_scale_locked else "AUTO_FIT"
+            entry["autoFitY"] = not is_scale_locked
             clean_map[sym_key] = entry
         return clean_map
 

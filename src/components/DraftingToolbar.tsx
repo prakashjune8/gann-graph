@@ -2418,8 +2418,12 @@ export const DraftingToolbar: React.FC<DraftingToolbarProps> = ({
         {/* 3. DEDICATED SCALING CONTROL & POPOVER (⚖ ₹/sq) */}
         <div style={{ position: "relative" }}>
           <button
+            type="button"
+            aria-expanded={openMenu === "SCALING"}
+            aria-haspopup="dialog"
             onClick={() => {
-              setOpenMenu((prev) => (prev === "SCALING" ? "NONE" : "SCALING"));
+              setIsMoreMenuOpen(false);
+              MenuBarController.toggleFrontline("SCALING");
             }}
             onContextMenu={onRenameContext("frontline.SCALING", "Scale", "Frontline Scaling Menu")}
             style={{
@@ -2428,24 +2432,30 @@ export const DraftingToolbar: React.FC<DraftingToolbarProps> = ({
                 accentColor: customScaleLocked || scaleLockMode === "CUSTOM" || !autoFitY ? "#B45309" : "#1B5E20",
                 activeBg: customScaleLocked || scaleLockMode === "CUSTOM" || !autoFitY ? "#FEF3C7" : "#E8F5E9",
               }),
-              height: "30px",
-              minWidth: "96px",
+              minWidth: "112px",
+              maxWidth: "152px",
+              overflow: "hidden",
+              fontVariantNumeric: "tabular-nums",
               justifyContent: "center",
               whiteSpace: "nowrap",
               flexShrink: 0,
             }}
-            title={`Scaling (${customScaleLocked || scaleLockMode === "CUSTOM" || !autoFitY ? "CUSTOM LOCKED" : "AUTO_FIT"}): Direct ₹/sq scale, step adjustments, Custom vs Auto-Fit lock & Gann harmonic presets (Right-click to rename)`}
+            title={`Scaling (${customScaleLocked || scaleLockMode === "CUSTOM" || !autoFitY ? "CUSTOM LOCKED" : "Auto-Fit"}): Direct ₹/sq scale, step adjustments, Custom vs Auto-Fit lock & Gann harmonic presets (Right-click to rename)`}
           >
             <span>⚖</span>
             {hasCustomLabel("frontline.SCALING") && !barLayout.isCompactViewport && (
               <span>{getLabel("frontline.SCALING", "Scale")}</span>
             )}
-            <span>₹{pricePerUnit ? Number(pricePerUnit.toFixed(2)) : 25}/sq</span>
+            <span>
+              ₹{Number((Number.isFinite(pricePerUnit) && pricePerUnit > 0 ? pricePerUnit : 25).toFixed(4))}/sq
+            </span>
             <span
               style={{
                 fontSize: "8px",
                 fontWeight: "bold",
                 padding: "1px 3px",
+                minWidth: "30px",
+                textAlign: "center",
                 borderRadius: "3px",
                 backgroundColor:
                   customScaleLocked || scaleLockMode === "CUSTOM" || !autoFitY

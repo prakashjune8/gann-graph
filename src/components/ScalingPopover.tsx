@@ -1,6 +1,10 @@
-import React, { useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import { useGridState } from "../store/useGridState";
-import { GANN_HARMONIC_CATEGORIES } from "../utils/gannScalePresets";
+import {
+  GANN_HARMONIC_CATEGORIES,
+  MIN_PRICE_PER_UNIT,
+  MAX_PRICE_PER_UNIT,
+} from "../utils/gannScalePresets";
 
 export interface ScalingPopoverProps {
   onClose: () => void;
@@ -16,7 +20,10 @@ export interface ScalingPopoverProps {
 
 function getSmartScaleStep(currentScale: number): number {
   if (!Number.isFinite(currentScale) || currentScale <= 0) return 5;
-  if (currentScale < 5) return 0.5;
+  if (currentScale < 0.1) return 0.01;
+  if (currentScale < 0.5) return 0.05;
+  if (currentScale < 2) return 0.1;
+  if (currentScale < 5) return 0.25;
   if (currentScale < 25) return 1;
   if (currentScale < 100) return 5;
   if (currentScale < 500) return 10;
@@ -68,43 +75,75 @@ export const ScalingPopover: React.FC<ScalingPopoverProps> = ({
   const [directInput, setDirectInput] = useState("");
   const [inputError, setInputError] = useState<string | null>(null);
   const [customSquareN, setCustomSquareN] = useState("");
+  const directInputRef = useRef<HTMLInputElement>(null);
+
+  useEffect(() => {
+    directInputRef.current?.focus();
+  }, []);
+
+  useEffect(() => {
+    setDirectInput("");
+    setInputError(null);
+  }, [pricePerUnit]);
 
   const safeScale = Number.isFinite(pricePerUnit) && pricePerUnit > 0 ? pricePerUnit : 25;
-  const stepSize = getSmartScaleStep(safeScale);
+  const incStep = getSmartScaleStep(safeScale);
+  const decStep = getSmartScaleStep(Math.max(MIN_PRICE_PER_UNIT, safeScale - 1e-9));
+  const atMinScale = safeScale <= MIN_PRICE_PER_UNIT + 1e-9;
+  const atMaxScale = safeScale >= MAX_PRICE_PER_UNIT - 1e-9;
   const isCustomMode = scaleLockMode === "CUSTOM" || customScaleLocked || !autoFitY;
 
   const applyDirectScale = () => {
-    const val = parseFloat(directInput);
-    if (Number.isFinite(val) && val > 0) {
-      setCustomScale(Math.max(0.01, Math.min(10000, val)));
+    const trimmed = directInput.trim();
+    const val = trimmed === "" ? NaN : Number(trimmed);
+    if (Number.isFinite(val) && val >= MIN_PRICE_PER_UNIT && val <= MAX_PRICE_PER_UNIT) {
+      setCustomScale(val);
       setDirectInput("");
       setInputError(null);
     } else {
-      setInputError("Enter a number between 0.01 and 10,000");
+      setInputError(`Enter a number between ${MIN_PRICE_PER_UNIT} and ${MAX_PRICE_PER_UNIT.toLocaleString("en-IN")}`);
+    }
+  };
+
+  const applyCustomSquareN = () => {
+    const trimmed = customSquareN.trim();
+    const n = trimmed === "" ? NaN : Number(trimmed);
+    if (Number.isFinite(n) && n >= 0.1 && n <= 100) {
+      setCustomScale(Math.round(n * n * 10000) / 10000);
+      setCustomSquareN("");
+      setDirectInput("");
+      setInputError(null);
+    } else {
+      setInputError("Enter n between 0.1 and 100 (n² ∈ [0.01, 10,000])");
     }
   };
 
   const stepScale = (delta: number) => {
     const live = useGridState.getState().pricePerUnit;
     const base = Number.isFinite(live) && live > 0 ? live : 25;
-    const next = Math.round(Math.max(0.01, Math.min(10000, base + delta)) * 10000) / 10000;
+    const next = Math.round(Math.max(MIN_PRICE_PER_UNIT, Math.min(MAX_PRICE_PER_UNIT, base + delta)) * 10000) / 10000;
     setCustomScale(next);
+    setDirectInput("");
     setInputError(null);
   };
 
   const switchToAutoFit = () => {
     setAutoFitY(true);
+    setDirectInput("");
     setInputError(null);
   };
 
   const switchToCustomLock = () => {
     const live = useGridState.getState().pricePerUnit;
     setCustomScale(Number.isFinite(live) && live > 0 ? live : 25);
+    setDirectInput("");
     setInputError(null);
   };
 
   return (
     <div
+      role="dialog"
+      aria-label="Scaling and Gann Harmonics"
       onMouseDown={(e) => e.stopPropagation()}
       style={{
         position: "absolute",
@@ -112,7 +151,7 @@ export const ScalingPopover: React.FC<ScalingPopoverProps> = ({
         right: 0,
         marginTop: "6px",
         width: "326px",
-        maxHeight: "calc(100vh - 110px)",
+        maxHeight: "calc(100vh - var(--gann-toolbar-bottom, 96px) - 44px)",
         backgroundColor: "#FAF9F5",
         border: "1.5px solid #2E7D32",
         borderRadius: "6px",
@@ -164,40 +203,54 @@ export const ScalingPopover: React.FC<ScalingPopoverProps> = ({
               border: `1px solid ${isCustomMode ? "#F59E0B" : "#2E7D32"}`,
             }}
           >
-            {isCustomMode ? "🔒 CUSTOM" : "✓ AUTO_FIT"}
+            {isCustomMode ? "🔒 CUSTOM" : "✓ Auto-Fit"}
           </span>
         </div>
 
         {/* Mode Toggle: Auto-Fit vs Custom Lock */}
-        <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: "5px" }}>
-          <button
-            onClick={switchToAutoFit}
-            style={{
-              ...pillBtnStyle,
-              padding: "5px 6px",
-              backgroundColor: !isCustomMode ? "#E8F5E9" : "#FFFFFF",
-              borderColor: !isCustomMode ? "#2E7D32" : "rgba(74, 120, 102, 0.35)",
-              color: !isCustomMode ? "#1B5E20" : "#555",
-              fontWeight: !isCustomMode ? "bold" : "normal",
-            }}
-            title="Automatically fit visible candles vertically with headroom and cushion"
+        <div style={{ display: "flex", flexDirection: "column", gap: "4px" }}>
+          <div
+            onContextMenu={onRenameContext("scaling.sec.AUTOFIT", "SCALE LOCK MODE", "Scale Lock Mode Header")}
+            title="Right-click to rename"
+            style={{ fontSize: "8.5px", fontWeight: "bold", color: "#4A7866" }}
           >
-            ✓ Auto-Fit
-          </button>
-          <button
-            onClick={switchToCustomLock}
-            style={{
-              ...pillBtnStyle,
-              padding: "5px 6px",
-              backgroundColor: isCustomMode ? "#FEF3C7" : "#FFFFFF",
-              borderColor: isCustomMode ? "#D97706" : "rgba(74, 120, 102, 0.35)",
-              color: isCustomMode ? "#92400E" : "#555",
-              fontWeight: isCustomMode ? "bold" : "normal",
-            }}
-            title="Lock the current ₹/sq scale across pan, zoom, and timeframe changes"
-          >
-            🔒 Custom Lock
-          </button>
+            {getLabel("scaling.sec.AUTOFIT", "SCALE LOCK MODE")}
+          </div>
+          <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: "5px" }}>
+            <button
+              type="button"
+              aria-pressed={!isCustomMode}
+              onClick={switchToAutoFit}
+              onContextMenu={onRenameContext("scaling.AUTO_FIT_Y", "Auto-Fit", "Auto-Fit Button")}
+              style={{
+                ...pillBtnStyle,
+                padding: "5px 6px",
+                backgroundColor: !isCustomMode ? "#E8F5E9" : "#FFFFFF",
+                borderColor: !isCustomMode ? "#2E7D32" : "rgba(74, 120, 102, 0.35)",
+                color: !isCustomMode ? "#1B5E20" : "#555",
+                fontWeight: !isCustomMode ? "bold" : "normal",
+              }}
+              title="Automatically fit visible candles vertically with headroom and cushion (Right-click to rename)"
+            >
+              ✓ {getLabel("scaling.AUTO_FIT_Y", "Auto-Fit")}
+            </button>
+            <button
+              type="button"
+              aria-pressed={isCustomMode}
+              onClick={switchToCustomLock}
+              style={{
+                ...pillBtnStyle,
+                padding: "5px 6px",
+                backgroundColor: isCustomMode ? "#FEF3C7" : "#FFFFFF",
+                borderColor: isCustomMode ? "#D97706" : "rgba(74, 120, 102, 0.35)",
+                color: isCustomMode ? "#92400E" : "#555",
+                fontWeight: isCustomMode ? "bold" : "normal",
+              }}
+              title="Lock the current ₹/sq scale across pan, zoom, and timeframe changes"
+            >
+              🔒 Custom Lock
+            </button>
+          </div>
         </div>
 
         {/* Direct ₹/sq Numeric Input + Step (- / +) Adjustments */}
@@ -229,21 +282,27 @@ export const ScalingPopover: React.FC<ScalingPopoverProps> = ({
           </div>
           <div style={{ display: "flex", alignItems: "center", gap: "4px" }}>
             <button
-              onClick={() => stepScale(-stepSize)}
+              type="button"
+              disabled={atMinScale}
+              onClick={() => stepScale(-decStep)}
               style={{
                 ...pillBtnStyle,
                 padding: "4px 7px",
                 fontWeight: "bold",
-                minWidth: "34px",
+                minWidth: "38px",
+                opacity: atMinScale ? 0.45 : 1,
+                cursor: atMinScale ? "not-allowed" : "pointer",
               }}
-              title={`Decrease scale by ₹${stepSize}/sq`}
+              title={atMinScale ? `At minimum scale (₹${MIN_PRICE_PER_UNIT}/sq)` : `Decrease scale by ₹${decStep}/sq`}
             >
-              −{stepSize}
+              −{decStep}
             </button>
             <input
+              ref={directInputRef}
+              aria-label="Direct Rupees per square scale"
               type="number"
-              min={0.01}
-              max={10000}
+              min={MIN_PRICE_PER_UNIT}
+              max={MAX_PRICE_PER_UNIT}
               step="any"
               placeholder={String(Number(safeScale.toFixed(4)))}
               value={directInput}
@@ -270,21 +329,26 @@ export const ScalingPopover: React.FC<ScalingPopoverProps> = ({
                 color: "#1B5E20",
                 fontWeight: "bold",
               }}
-              title="Type any positive ₹/sq scale (e.g. 25, 33.3333, 50, 100) and press Enter or Apply"
+              title="Type any positive ₹/sq scale (e.g. 0.5, 25, 33.3333, 50, 100) and press Enter or Apply"
             />
             <button
-              onClick={() => stepScale(stepSize)}
+              type="button"
+              disabled={atMaxScale}
+              onClick={() => stepScale(incStep)}
               style={{
                 ...pillBtnStyle,
                 padding: "4px 7px",
                 fontWeight: "bold",
-                minWidth: "34px",
+                minWidth: "38px",
+                opacity: atMaxScale ? 0.45 : 1,
+                cursor: atMaxScale ? "not-allowed" : "pointer",
               }}
-              title={`Increase scale by ₹${stepSize}/sq`}
+              title={atMaxScale ? `At maximum scale (₹${MAX_PRICE_PER_UNIT}/sq)` : `Increase scale by ₹${incStep}/sq`}
             >
-              +{stepSize}
+              +{incStep}
             </button>
             <button
+              type="button"
               onClick={applyDirectScale}
               style={{
                 ...pillBtnStyle,
@@ -299,7 +363,7 @@ export const ScalingPopover: React.FC<ScalingPopoverProps> = ({
             </button>
           </div>
           {inputError && (
-            <div style={{ fontSize: "8.5px", color: "#B91C1C", fontWeight: "bold" }}>
+            <div role="alert" style={{ fontSize: "8.5px", color: "#B91C1C", fontWeight: "bold" }}>
               {inputError}
             </div>
           )}
@@ -317,7 +381,7 @@ export const ScalingPopover: React.FC<ScalingPopoverProps> = ({
                 gridTemplateColumns:
                   cat.id === "ROUND_STEPS"
                     ? "repeat(2, 1fr)"
-                    : cat.id === "FINE_FRACTIONS"
+                    : cat.id === "FINE_FRACTIONS" || cat.id === "MICRO_SCALES"
                     ? "repeat(4, 1fr)"
                     : "repeat(5, 1fr)",
                 gap: "4px",
@@ -327,8 +391,14 @@ export const ScalingPopover: React.FC<ScalingPopoverProps> = ({
                 const isCurrent = Math.abs(safeScale - entry.value) < 0.005;
                 return (
                   <button
+                    type="button"
+                    aria-pressed={isCurrent}
                     key={`${cat.id}-${entry.value}`}
-                    onClick={() => setCustomScale(entry.value)}
+                    onClick={() => {
+                      setCustomScale(entry.value);
+                      setDirectInput("");
+                      setInputError(null);
+                    }}
                     title={`${cat.title}: ₹${entry.value}/sq${entry.sublabel ? ` (${entry.sublabel})` : ""}`}
                     style={{
                       ...pillBtnStyle,
@@ -358,21 +428,21 @@ export const ScalingPopover: React.FC<ScalingPopoverProps> = ({
                   Custom n²:
                 </span>
                 <input
+                  aria-label="Custom square root n"
                   type="number"
-                  step="1"
-                  min={1}
+                  step="any"
+                  min={0.1}
                   max={100}
-                  placeholder="n (e.g. 13)"
+                  placeholder="n (0.1–100)"
                   value={customSquareN}
-                  onChange={(e) => setCustomSquareN(e.target.value)}
+                  onChange={(e) => {
+                    setCustomSquareN(e.target.value);
+                    if (inputError) setInputError(null);
+                  }}
                   onKeyDown={(e) => {
                     if (e.key === "Enter") {
                       e.preventDefault();
-                      const n = parseFloat(customSquareN);
-                      if (Number.isFinite(n) && n > 0) {
-                        setCustomScale(n * n);
-                        setCustomSquareN("");
-                      }
+                      applyCustomSquareN();
                     }
                   }}
                   style={{
@@ -388,13 +458,8 @@ export const ScalingPopover: React.FC<ScalingPopoverProps> = ({
                   }}
                 />
                 <button
-                  onClick={() => {
-                    const n = parseFloat(customSquareN);
-                    if (Number.isFinite(n) && n > 0) {
-                      setCustomScale(n * n);
-                      setCustomSquareN("");
-                    }
-                  }}
+                  type="button"
+                  onClick={applyCustomSquareN}
                   style={{
                     ...pillBtnStyle,
                     padding: "3px 8px",
@@ -427,39 +492,44 @@ export const ScalingPopover: React.FC<ScalingPopoverProps> = ({
             {getLabel("scaling.sec.ZOOM", "ISOTROPIC ZOOM & FRAMING")}
           </div>
           <div style={{ display: "grid", gridTemplateColumns: "repeat(4, 1fr)", gap: "4px" }}>
-            <button onClick={onZoomIn} style={{ ...pillBtnStyle, fontWeight: "bold" }} title="Zoom In (1:1 Isotropic)">
+            <button type="button" onClick={onZoomIn} style={{ ...pillBtnStyle, fontWeight: "bold" }} title="Zoom In (1:1 Isotropic)">
               + In
             </button>
-            <button onClick={onZoomOut} style={{ ...pillBtnStyle, fontWeight: "bold" }} title="Zoom Out (1:1 Isotropic)">
+            <button type="button" onClick={onZoomOut} style={{ ...pillBtnStyle, fontWeight: "bold" }} title="Zoom Out (1:1 Isotropic)">
               − Out
             </button>
-            <button onClick={() => setZoom(1.0)} style={{ ...pillBtnStyle, fontWeight: "bold" }} title="Reset Zoom to 100% 1:1">
+            <button type="button" onClick={() => setZoom(1.0)} style={{ ...pillBtnStyle, fontWeight: "bold" }} title="Reset Zoom to 100% 1:1">
               1:1
             </button>
             <button
+              type="button"
               onClick={() => {
                 const { screenWidth, screenHeight } = useGridState.getState();
                 resetView(screenWidth || window.innerWidth, screenHeight || window.innerHeight);
                 onClose();
               }}
               style={pillBtnStyle}
-              title="Reset View to Fixed Origin (0, 0)"
+              title="Reset Zoom & Jump to Start (Col 0)"
             >
               Origin
             </button>
           </div>
           <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: "4px" }}>
             <button
+              type="button"
               onClick={() => {
                 fitViewportToActiveCandles();
                 onClose();
               }}
+              onContextMenu={onRenameContext("scaling.CENTER_NOW", "Center Candles", "Center Candles Button")}
               style={{ ...pillBtnStyle, fontSize: "9px" }}
-              title="Center visible candles inside viewport"
+              title="Center visible candles inside viewport (Right-click to rename)"
             >
-              🎯 Center Candles
+              🎯 {getLabel("scaling.CENTER_NOW", "Center Candles")}
             </button>
             <button
+              type="button"
+              aria-pressed={isBaseUnitCardTransparent}
               onClick={toggleBaseUnitCardTransparent}
               style={{
                 ...pillBtnStyle,
@@ -492,6 +562,7 @@ export const ScalingPopover: React.FC<ScalingPopoverProps> = ({
           Saved per script · Esc to close
         </span>
         <button
+          type="button"
           onClick={onClose}
           style={{
             ...pillBtnStyle,

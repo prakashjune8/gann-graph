@@ -188,6 +188,14 @@ const wsClearedSymbols = new Set<string>();
 const wsDirtyChartModeSymbols = new Set<string>();
 const wsTouchedOverlaySymbols = new Set<string>();
 const wsTouchedMaster360Symbols = new Set<string>();
+const wsTouchedScaleSymbols = new Set<string>();
+
+export function markScaleTouchedForSymbol(symbol: string): void {
+  const key = normalizeSymbol(symbol);
+  if (key && !isExcludedSymbol(key) && !wsHydratedFromDesktop) {
+    wsTouchedScaleSymbols.add(key);
+  }
+}
 
 export function hasWorkspacesHydratedFromDisk(): boolean {
   return wsHydratedFromDesktop;
@@ -308,9 +316,16 @@ async function hydrateWorkspacesFromDesktopDisk(): Promise<void> {
               FIXED_MONTHLY: diskZones.FIXED_MONTHLY || locZones.FIXED_MONTHLY,
               FULL_12_MONTH: diskZones.FULL_12_MONTH || locZones.FULL_12_MONTH,
             };
+            const useLocalScale = Boolean(loc.customScaleLocked || loc.scaleLockMode === "CUSTOM" || wsTouchedScaleSymbols.has(dirtySym));
             mergedWorkspaces[dirtySym] = {
               ...diskBase,
               ...loc,
+              pricePerUnit: useLocalScale
+                ? clampPersistedScale(loc.pricePerUnit)
+                : clampPersistedScale(diskBase.pricePerUnit),
+              autoFitY: useLocalScale ? loc.autoFitY : diskBase.autoFitY,
+              customScaleLocked: useLocalScale ? loc.customScaleLocked : diskBase.customScaleLocked,
+              scaleLockMode: useLocalScale ? loc.scaleLockMode : diskBase.scaleLockMode,
               customAngles: loc.customAngles?.length ? loc.customAngles : diskBase.customAngles || [],
               tieredSeeds: loc.tieredSeeds?.length ? loc.tieredSeeds : diskBase.tieredSeeds || [],
               lineDrawings: loc.lineDrawings?.length ? loc.lineDrawings : diskBase.lineDrawings || [],
@@ -372,6 +387,7 @@ async function hydrateWorkspacesFromDesktopDisk(): Promise<void> {
       wsDirtyChartModeSymbols.clear();
       wsTouchedOverlaySymbols.clear();
       wsTouchedMaster360Symbols.clear();
+      wsTouchedScaleSymbols.clear();
       wsHydratedFromDesktop = true;
       if (hadDirty) {
         flushWorkspacesToDesktopDisk();
@@ -515,13 +531,14 @@ export function saveScriptWorkspace(symbol: string, snap: ScriptWorkspaceSnapsho
     delete all[key];
     writeAllWorkspaces(all);
     flushWorkspacesToDesktopDisk();
-  } else if (all[key]) {
-    // User explicitly disabled the last active feature (e.g. Permanent overlay) before hydration settled (P1-2)
+  } else if (all[key] || wsTouchedScaleSymbols.has(key)) {
+    // User explicitly disabled the last active feature (e.g. Custom scale or overlay) before hydration settled (P1-1)
     delete all[key];
     wsClearedSymbols.add(key);
     wsDirtySymbols.delete(key);
     wsTouchedOverlaySymbols.add(key);
     wsTouchedMaster360Symbols.add(key);
+    wsTouchedScaleSymbols.add(key);
     writeAllWorkspaces(all);
   }
 }

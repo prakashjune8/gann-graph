@@ -330,6 +330,8 @@ export const BaseUnitCornerReadout: React.FC = () => {
             {isCustomMode ? "🔒" : "✓Fit"}
           </span>
           <button
+            type="button"
+            aria-pressed={isTransparent}
             onClick={toggleTransparent}
             style={{
               height: "22px",
