@@ -9,7 +9,6 @@ import { MissingVaultModal } from "./components/MissingVaultModal";
 import { CustomAnglePanel } from "./modules/custom-angles";
 import { getVaultStatus, VaultStatus } from "./utils/vaultBridge";
 import { DataDisplayCoordinator } from "./modules/data-display";
-import { useGridState } from "./store/useGridState";
 
 export const App: React.FC = () => {
   const [isVaultModalOpen, setIsVaultModalOpen] = useState(false);
@@ -31,9 +30,14 @@ export const App: React.FC = () => {
     let isMounted = true;
     let startupInFlight = false;
     let startupCompletedNative = false;
+    let pendingPyWebViewReady = false;
 
     const checkStartupVaultHealth = async (fromPyWebViewReady = false) => {
-      // Deduplicate parallel mount + pywebviewready startup probes (P0-8)
+      // Queue pywebviewready if initial mount probe is still in-flight so it is never silently dropped (P1-2)
+      if (fromPyWebViewReady && startupInFlight) {
+        pendingPyWebViewReady = true;
+        return;
+      }
       if (startupInFlight || (fromPyWebViewReady && startupCompletedNative)) return;
       startupInFlight = true;
       try {
@@ -52,6 +56,10 @@ export const App: React.FC = () => {
         await DataDisplayCoordinator.initializeStartupData();
       } finally {
         startupInFlight = false;
+        if (pendingPyWebViewReady && !startupCompletedNative && isMounted) {
+          pendingPyWebViewReady = false;
+          checkStartupVaultHealth(true);
+        }
       }
     };
 
@@ -63,15 +71,9 @@ export const App: React.FC = () => {
     };
 
     const handleBeforeUnload = () => {
-      // Save active script's workspace snapshot cleanly on app close so it resumes where left off.
-      // (Python window.events.closing / atexit handles Point 3/3 inbox close-sync cleanly — P2-1.)
+      // Save active script's workspace snapshot ONLY when fully loaded & hydrated so 0-record/in-flight states never wipe disk (P0-1, P1-3)
       try {
-        const coord = DataDisplayCoordinator.getState();
-        if (coord.activeSymbol) {
-          useGridState
-            .getState()
-            .saveCurrentScriptWorkspace(coord.activeSymbol, coord.activeTimeframe);
-        }
+        DataDisplayCoordinator.saveActiveWorkspaceIfLoaded();
       } catch {
         // Ignore shutdown save errors
       }

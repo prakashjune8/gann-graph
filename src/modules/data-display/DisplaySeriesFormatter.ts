@@ -11,7 +11,7 @@
 
 import { CandleData, SwingPoint } from "../../types/gann";
 import { RawMarketBar, DisplayTimeframe } from "./DisplayTypes";
-import { detectGannSwings } from "../autoscale-v2/SwingDetector";
+import { detectGannSwings, getSessionMinutesForSymbol } from "../autoscale-v2/SwingDetector";
 import { getTimeframeMinutes, isBullionOrExcluded } from "../../utils/indianInstrumentFilter";
 
 const IST_OFFSET_MS = 330 * 60_000;
@@ -154,10 +154,11 @@ export function formatBarsForDisplay(
 
   const anchorTime = parseDateToEpochMs(normalized[0].timestamp);
   const hasValidAnchor = anchorTime > 0;
-  const anchorDate = hasValidAnchor ? new Date(anchorTime) : null;
+  // Project HTF calendar boundaries in IST wall-clock (matches TimeframeAggregator — P1-9)
+  const anchorDate = hasValidAnchor ? new Date(anchorTime + IST_OFFSET_MS) : null;
 
   const getIsoMondayMs = (epochMs: number): number => {
-    const d = new Date(epochMs);
+    const d = new Date(epochMs + IST_OFFSET_MS);
     const dayNum = d.getUTCDay() || 7; // Mon=1 .. Sun=7
     return Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate() - (dayNum - 1));
   };
@@ -177,14 +178,14 @@ export function formatBarsForDisplay(
       const barTime = parseDateToEpochMs(bar.timestamp);
       if (barTime > 0) {
         if (timeframe === "1M") {
-          // Exact calendar month offset: guarantees every month gets its own unique column (even partial latest month)
-          const barDate = new Date(barTime);
+          // Exact IST calendar month offset: guarantees every month gets its own unique column (P1-9)
+          const barDate = new Date(barTime + IST_OFFSET_MS);
           const monthOffset =
             (barDate.getUTCFullYear() - anchorDate.getUTCFullYear()) * 12 +
             (barDate.getUTCMonth() - anchorDate.getUTCMonth());
           gridCol = Math.max(0, monthOffset);
         } else if (timeframe === "1W") {
-          // Exact ISO-week Monday offset: guarantees partial latest week never collides with prior week
+          // Exact IST ISO-week Monday offset: guarantees partial latest week never collides with prior week (P1-9)
           const weekOffset = Math.round((getIsoMondayMs(barTime) - anchorMondayMs) / (7 * 86400000));
           gridCol = Math.max(0, weekOffset);
         } else {
@@ -199,6 +200,15 @@ export function formatBarsForDisplay(
         ? bar.timestamp
         : formatNumericEpochAsIst(bar.timestamp, isIntraday);
 
+    const safeExactLow =
+      typeof bar.exactLowestPrice === "number" && Number.isFinite(bar.exactLowestPrice) && bar.exactLowestPrice > 0
+        ? bar.exactLowestPrice
+        : bar.low;
+    const safeExactHigh =
+      typeof bar.exactHighestPrice === "number" && Number.isFinite(bar.exactHighestPrice) && bar.exactHighestPrice > 0
+        ? bar.exactHighestPrice
+        : bar.high;
+
     return {
       id: `disp-c-${idx}`,
       timestamp: timeStr,
@@ -209,9 +219,9 @@ export function formatBarsForDisplay(
       volume: bar.volume || 0,
       gridCol,
       exactLowestDate: bar.exactLowestDate || timeStr,
-      exactLowestPrice: bar.exactLowestPrice ?? bar.low,
+      exactLowestPrice: safeExactLow,
       exactHighestDate: bar.exactHighestDate || timeStr,
-      exactHighestPrice: bar.exactHighestPrice ?? bar.high,
+      exactHighestPrice: safeExactHigh,
       underlyingBarsCount: bar.underlyingBarsCount ?? 1,
     };
   });
@@ -228,14 +238,20 @@ export function extractDisplaySwings(
   candles: CandleData[],
   basePrice: number,
   pricePerGridUnit: number = 25.0,
-  timeframe: DisplayTimeframe = "1D"
+  timeframe: DisplayTimeframe = "1D",
+  symbol?: string
 ): SwingPoint[] {
   if (!candles || candles.length < 2) return [];
 
-  const safePPU = Math.max(0.0001, pricePerGridUnit > 0 ? pricePerGridUnit : 25.0);
+  const safePPU = Math.max(
+    0.0001,
+    Number.isFinite(pricePerGridUnit) && pricePerGridUnit > 0 ? pricePerGridUnit : 25.0
+  );
+  const safeBase = Number.isFinite(basePrice) ? basePrice : 0;
 
-  // 1. Try fractal Gann swing detection with exact mathematical parity to autoscale-v2
-  const gannNodes = detectGannSwings(candles, timeframe);
+  // 1. Try fractal Gann swing detection with exact mathematical parity to autoscale-v2 (including MCX 870m sessions — P2-4)
+  const sessionMins = symbol ? getSessionMinutesForSymbol(symbol) : 375;
+  const gannNodes = detectGannSwings(candles, timeframe, sessionMins);
   if (gannNodes && gannNodes.length > 0) {
     let lastConfirmedHigh = -Infinity;
     let lastConfirmedLow = Infinity;
@@ -270,7 +286,7 @@ export function extractDisplaySwings(
         timeStr: node.date,
         price: node.price,
         gridCol: node.col,
-        gridRow: Math.round((node.price - basePrice) / safePPU),
+        gridRow: Math.round((node.price - safeBase) / safePPU),
         type: node.type === "HH" ? "SWING_HIGH" : "SWING_LOW",
         label,
       };

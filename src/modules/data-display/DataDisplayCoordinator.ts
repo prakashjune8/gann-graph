@@ -69,12 +69,48 @@ class DataDisplayCoordinatorEngine {
   private badgeDismissTimer: any = null;
   private isSyncing: boolean = false;
   private requestSeq: number = 0;
+  // Tracks the symbol whose workspace & candles are fully loaded so 0-record/in-flight states never wipe disk (P0-1)
+  private loadedWorkspaceSymbol: string | null = null;
+  private activeRawBars: RawMarketBar[] = [];
+
+  private canPersistWorkspace(): boolean {
+    const hasNativeWs =
+      typeof window !== "undefined" &&
+      typeof (window.pywebview?.api as Record<string, unknown> | undefined)?.load_script_workspaces === "function";
+    return !hasNativeWs || hasWorkspacesHydratedFromDisk();
+  }
+
+  public saveActiveWorkspaceIfLoaded(): void {
+    const sym = this.state.activeSymbol;
+    if (sym && this.loadedWorkspaceSymbol === sym && this.canPersistWorkspace()) {
+      useGridState.getState().saveCurrentScriptWorkspace(sym, this.state.activeTimeframe);
+    }
+  }
 
   /**
-   * Strict Per-Script, Per-Lane Cache:
-   * - "${SYMBOL}::HTF"      -> stores ONLY higher-timeframe (1M / 1W / 1D) vault bars
-   * - "${SYMBOL}::INTRADAY" -> stores ONLY intraday (15m / 5m / 1m) vault bars
-   * Guarantees zero cross-lane bar mixing and avoids redundant DuckDB scans.
+   * Clears cached raw bars and coordinator display state (wired to Clear Chart Data — P0-4).
+   */
+  public clearAll(): void {
+    ++this.requestSeq;
+    this.loadedWorkspaceSymbol = null;
+    this.activeRawBars = [];
+    this.laneCache.clear();
+    this.state = {
+      ...this.state,
+      rawBars: [],
+      displayCandles: [],
+      displaySwings: [],
+      metadata: null,
+      isLoading: false,
+      statusNotice: null,
+    };
+    this.notify();
+  }
+
+  /**
+   * Strict Per-Script, Per-Lane LRU Cache:
+   * - "${SYMBOL}::HTF"      -> stores ONLY higher-timeframe (1M / 1W / 1D) vault bars (max 6)
+   * - "${SYMBOL}::INTRADAY" -> stores ONLY intraday vault bars (max 1 entry & <= 250,000 bars — P0-4)
    */
   private laneCache: Map<
     string,
@@ -85,16 +121,28 @@ class DataDisplayCoordinatorEngine {
     }
   > = new Map();
 
+  private getLaneCacheEntry(key: string) {
+    const hit = this.laneCache.get(key);
+    if (!hit) return undefined;
+    // Promote on read for true LRU eviction (P1-7)
+    this.laneCache.delete(key);
+    this.laneCache.set(key, hit);
+    return hit;
+  }
+
   private setLaneCacheEntry(
     key: string,
     entry: { lane: TimeframeLane; sourceTimeframe: string; rawBars: RawMarketBar[] }
   ): void {
-    // Refresh insertion order for LRU eviction (cap at 2 INTRADAY + 6 HTF to prevent 1m heap bloat)
+    // Cap INTRADAY bar budget to <= 250,000 bars and max 1 entry to prevent multi-year 1m RAM bloat (P0-4)
+    if (entry.lane === "INTRADAY" && entry.rawBars.length > 250_000) {
+      return;
+    }
     if (this.laneCache.has(key)) {
       this.laneCache.delete(key);
     }
     this.laneCache.set(key, entry);
-    const maxForLane = entry.lane === "INTRADAY" ? 2 : 6;
+    const maxForLane = entry.lane === "INTRADAY" ? 1 : 6;
     const laneKeys: string[] = [];
     for (const [k, v] of this.laneCache.entries()) {
       if (v.lane === entry.lane) laneKeys.push(k);
@@ -345,34 +393,43 @@ class DataDisplayCoordinatorEngine {
         };
       }
 
-      // Only commit rawBars & laneCache after aggregation succeeds (prevents empty/poisoned cache)
-      this.state.rawBars = queryRes.candles;
-      this.setLaneCacheEntry(laneKey, {
-        lane,
-        sourceTimeframe: resolvedSourceTf,
-        rawBars: queryRes.candles,
-      });
+      // Only commit activeRawBars & laneCache after aggregation succeeds; never cache windowed queries (P0-4, P1-7)
+      this.activeRawBars = queryRes.candles;
+      if (!request.startDate && !request.endDate && !request.limit) {
+        this.setLaneCacheEntry(laneKey, {
+          lane,
+          sourceTimeframe: resolvedSourceTf,
+          rawBars: queryRes.candles,
+        });
+      }
 
       // 2. K&E 8x8 Grid Formatting with True Natural Calendar Time
       const displayCandles = formatBarsForDisplay(aggregatedBars, timeframe, request.columnSpacing || 2);
 
-      // 3. Gann swing pivots (fractal lookback parity with autoscale-v2)
-      const gridStore = useGridState.getState();
-      const swings = extractDisplaySwings(displayCandles, gridStore.basePrice, gridStore.pricePerUnit, timeframe);
-
-      // 4. Dispatch to chart
-      return this.dispatchToChart(
+      // 3. Dispatch candles first so setCandles calibrates pricePerUnit, then extract swings with fresh PPU + MCX session mins (P2-4)
+      const dispatched = this.dispatchToChart(
         symbol,
         timeframe,
         displayCandles,
-        swings,
+        [],
         "vault",
         request.autoJumpToLatest ?? true
       );
+      const freshGrid = useGridState.getState();
+      const swings = extractDisplaySwings(
+        displayCandles,
+        freshGrid.basePrice,
+        freshGrid.pricePerUnit,
+        timeframe,
+        symbol
+      );
+      freshGrid.setSwingPoints(swings);
+      return { ...dispatched, swingCount: swings.length };
     } catch (err) {
       if (reqId !== this.requestSeq) {
         return {
           success: false,
+          superseded: true,
           symbol,
           timeframe,
           candleCount: 0,
@@ -383,10 +440,21 @@ class DataDisplayCoordinatorEngine {
           message: "Superseded request error ignored.",
         };
       }
-      const fallbackTf = (normalizeTimeframe(useGridState.getState().timePerUnit) || "1D") as DisplayTimeframe;
-      this.state.activeTimeframe = fallbackTf;
-      this.state.isLoading = false;
-      this.state.statusNotice = `Failed to load vault data: ${String(err)}`;
+      // Clear stale outgoing candles/metadata on vault query exception so Symbol A's bars never show under Symbol B (P1-4)
+      this.loadedWorkspaceSymbol = null;
+      this.activeRawBars = [];
+      const gridStore = useGridState.getState();
+      gridStore.setCandles([]);
+      gridStore.setSwingPoints([]);
+      this.state = {
+        ...this.state,
+        rawBars: [],
+        displayCandles: [],
+        displaySwings: [],
+        metadata: null,
+        isLoading: false,
+        statusNotice: `Failed to load vault data: ${String(err)}`,
+      };
       this.notify();
       return {
         success: false,
@@ -452,6 +520,7 @@ class DataDisplayCoordinatorEngine {
       timeframe = (normalizeTimeframe(savedWorkspace.timeframe) || timeframe) as DisplayTimeframe;
     }
 
+    this.loadedWorkspaceSymbol = null;
     this.state.activeSymbol = symbol;
     this.state.activeTimeframe = timeframe;
     useGridState.getState().setActiveSymbol(symbol);
@@ -465,19 +534,25 @@ class DataDisplayCoordinatorEngine {
     const latestWorkspace = loadScriptWorkspace(symbol) || savedWorkspace;
     const gridStore = useGridState.getState();
     if (!res.success) {
-      // Clear any stale state to preserve a clean empty prompt
+      // Clear any stale state to preserve a clean empty prompt (keep loadedWorkspaceSymbol = null so disk is never wiped — P0-1)
+      this.loadedWorkspaceSymbol = null;
       gridStore.setCandles([]);
       gridStore.setSwingPoints([]);
       gridStore.resetWorkspaceToPureBarGraph();
-      this.state.displayCandles = [];
-      this.state.displaySwings = [];
-      this.state.rawBars = [];
-      this.state.isLoading = false;
-      this.state.statusNotice = "Vault has 0 records. Load series from Master DuckDB Vault.";
+      this.activeRawBars = [];
+      this.state = {
+        ...this.state,
+        displayCandles: [],
+        displaySwings: [],
+        rawBars: [],
+        isLoading: false,
+        statusNotice: "Vault has 0 records. Load series from Master DuckDB Vault.",
+      };
       this.notify();
     } else if (latestWorkspace) {
       // Resume saved work exactly where the user left off on this script, then re-center at restored scale
       gridStore.applyScriptWorkspaceSnapshot(latestWorkspace);
+      this.loadedWorkspaceSymbol = symbol;
       const updated = useGridState.getState();
       updated.jumpToLatest(
         updated.screenWidth || window.innerWidth,
@@ -486,6 +561,7 @@ class DataDisplayCoordinatorEngine {
     } else {
       // First-time / untouched script open: pure bar graph only, all tools & overlays OFF, freshly auto-fitted
       gridStore.resetWorkspaceToPureBarGraph();
+      this.loadedWorkspaceSymbol = symbol;
       const updated = useGridState.getState();
       updated.jumpToLatest(
         updated.screenWidth || window.innerWidth,
@@ -520,9 +596,13 @@ class DataDisplayCoordinatorEngine {
 
     const gridStore = useGridState.getState();
     const outgoingSymbol = this.state.activeSymbol;
-    if (outgoingSymbol && hasWorkspacesHydratedFromDisk()) {
+    // Save outgoing workspace ONLY if it was fully loaded & persistence is ready (prevents 0-record/in-flight disk wipe — P0-1, P1-3)
+    if (outgoingSymbol && this.loadedWorkspaceSymbol === outgoingSymbol && this.canPersistWorkspace()) {
       gridStore.saveCurrentScriptWorkspace(outgoingSymbol, this.state.activeTimeframe);
     }
+
+    // Mark target as in-flight before async fetch so rapid A -> B -> C never saves partial B to disk (P0-1, P0-2)
+    this.loadedWorkspaceSymbol = null;
 
     if (typeof localStorage !== "undefined") {
       localStorage.setItem("gann_active_symbol", symbol);
@@ -541,11 +621,21 @@ class DataDisplayCoordinatorEngine {
       localStorage.setItem("gann_active_timeframe", targetTf);
     }
 
-    // Pre-apply saved lock or pure reset before loading so outgoing script's custom scale never leaks into target
-    if (savedWorkspace) {
-      gridStore.applyScriptWorkspaceSnapshot(savedWorkspace);
+    // Pre-apply ONLY scale-lock fields before loading target candles so outgoing custom scale never leaks,
+    // while deferring full seed/line resync until target candles arrive (prevents A-candle corruption — P0-2)
+    if (savedWorkspace && (savedWorkspace.customScaleLocked || savedWorkspace.scaleLockMode === "CUSTOM") && Number.isFinite(savedWorkspace.pricePerUnit) && savedWorkspace.pricePerUnit > 0) {
+      useGridState.setState({
+        pricePerUnit: savedWorkspace.pricePerUnit,
+        autoFitY: false,
+        customScaleLocked: true,
+        scaleLockMode: "CUSTOM",
+      });
     } else {
-      gridStore.resetWorkspaceToPureBarGraph();
+      useGridState.setState({
+        autoFitY: true,
+        customScaleLocked: false,
+        scaleLockMode: "AUTO_FIT",
+      });
     }
 
     const res = await this.displayVaultSeries({ symbol, timeframe: targetTf });
@@ -556,6 +646,7 @@ class DataDisplayCoordinatorEngine {
     const latestWorkspace = loadScriptWorkspace(symbol) || savedWorkspace;
     if (res.success && latestWorkspace) {
       gridStore.applyScriptWorkspaceSnapshot(latestWorkspace);
+      this.loadedWorkspaceSymbol = symbol;
       const updated = useGridState.getState();
       updated.jumpToLatest(
         updated.screenWidth || window.innerWidth,
@@ -563,13 +654,15 @@ class DataDisplayCoordinatorEngine {
       );
     } else if (res.success) {
       gridStore.resetWorkspaceToPureBarGraph();
+      this.loadedWorkspaceSymbol = symbol;
       const updated = useGridState.getState();
       updated.jumpToLatest(
         updated.screenWidth || window.innerWidth,
         updated.screenHeight || window.innerHeight
       );
     } else {
-      // Target vault query failed: reset cleanly so outgoing-candle-synced workspace never lingers
+      // Target vault query failed/0-records: reset visual workspace but keep loadedWorkspaceSymbol = null so disk is never wiped (P0-1)
+      this.loadedWorkspaceSymbol = null;
       gridStore.resetWorkspaceToPureBarGraph();
     }
     return res;
@@ -581,18 +674,14 @@ class DataDisplayCoordinatorEngine {
    * so daily (1D) data NEVER leaks into 60m / 15m / 5m / 1m charts.
    */
   public setTimeframe(rawTimeframe: DisplayTimeframe): DisplayDispatchResult {
+    const prevTf = this.state.activeTimeframe;
     const newTimeframe = (normalizeTimeframe(rawTimeframe) || rawTimeframe) as DisplayTimeframe;
-    if (typeof localStorage !== "undefined") {
-      localStorage.setItem("gann_active_timeframe", newTimeframe);
-    }
-    this.state.activeTimeframe = newTimeframe;
 
     const targetLane = getTimeframeLane(newTimeframe);
     const laneKey = makeScriptLaneKey(this.state.activeSymbol, newTimeframe);
-    const cachedLane = this.laneCache.get(laneKey);
+    const cachedLane = this.getLaneCacheEntry(laneKey);
 
     // Check whether the isolated per-script lane cache can cleanly serve newTimeframe
-    // (HTF lane serves 1M/1W/1D from 1D; INTRADAY lane serves any custom/standard intraday TF when divisible)
     const canServeFromLaneCache = (() => {
       if (!cachedLane || cachedLane.rawBars.length === 0) return false;
       if (cachedLane.lane !== targetLane) return false;
@@ -606,10 +695,20 @@ class DataDisplayCoordinatorEngine {
 
     if (!canServeFromLaneCache) {
       const sym = this.state.activeSymbol;
-      useGridState.getState().setTimePerUnit(newTimeframe);
+      this.state = { ...this.state, activeTimeframe: newTimeframe };
+      // Defer localStorage & setTimePerUnit until vault fetch succeeds so errors roll back cleanly (P1-4)
       void this.displayVaultSeries({ symbol: sym, timeframe: newTimeframe }).then((res) => {
+        if (res.superseded) return;
         if (res.success && this.state.activeSymbol === sym && this.state.activeTimeframe === newTimeframe) {
-          useGridState.getState().saveCurrentScriptWorkspace(sym, newTimeframe);
+          if (typeof localStorage !== "undefined") {
+            localStorage.setItem("gann_active_timeframe", newTimeframe);
+          }
+          if (this.loadedWorkspaceSymbol === sym && this.canPersistWorkspace()) {
+            useGridState.getState().saveCurrentScriptWorkspace(sym, newTimeframe);
+          }
+        } else if (!res.success && this.state.activeSymbol === sym && this.state.activeTimeframe === newTimeframe) {
+          this.state = { ...this.state, activeTimeframe: prevTf };
+          this.notify();
         }
       });
       return {
@@ -625,21 +724,28 @@ class DataDisplayCoordinatorEngine {
       };
     }
 
+    if (typeof localStorage !== "undefined") {
+      localStorage.setItem("gann_active_timeframe", newTimeframe);
+    }
+    this.state = { ...this.state, activeTimeframe: newTimeframe };
+
     // Hydrate strictly from the matching isolated lane cache (HTF or INTRADAY)
-    this.state.rawBars = cachedLane!.rawBars;
+    this.activeRawBars = cachedLane!.rawBars;
 
     // Invalidate any in-flight async vault query since we are fulfilling synchronously
     ++this.requestSeq;
 
-    const aggregatedBars = aggregateMarketBars(this.state.rawBars, newTimeframe);
+    const aggregatedBars = aggregateMarketBars(this.activeRawBars, newTimeframe);
     if (aggregatedBars.length === 0) {
       const gridStore = useGridState.getState();
       gridStore.setTimePerUnit(newTimeframe);
       gridStore.setCandles([]);
       gridStore.setSwingPoints([]);
+      this.activeRawBars = [];
       this.state = {
         ...this.state,
         activeTimeframe: newTimeframe,
+        rawBars: [],
         displayCandles: [],
         displaySwings: [],
         metadata: null,
@@ -661,53 +767,27 @@ class DataDisplayCoordinatorEngine {
     }
 
     const displayCandles = formatBarsForDisplay(aggregatedBars, newTimeframe);
-    const gridStore = useGridState.getState();
-    const swings = extractDisplaySwings(displayCandles, gridStore.basePrice, gridStore.pricePerUnit, newTimeframe);
-
-    // Two-pass manual seed gridCol resync: exact date match FIRST, month-prefix fallback ONLY if no exact match
-    const findSeedCandle = (seedDate: string, isLow: boolean) =>
-      displayCandles.find(
-        (c) =>
-          c.timestamp === seedDate ||
-          (isLow ? c.exactLowestDate === seedDate : c.exactHighestDate === seedDate)
-      ) ||
-      displayCandles.find(
-        (c) =>
-          seedDate.startsWith(c.timestamp) ||
-          c.timestamp.startsWith(seedDate.slice(0, 7))
-      );
-
-    if (gridStore.lowestSeed && gridStore.lowestSeed.date) {
-      const match = findSeedCandle(gridStore.lowestSeed.date, true);
-      if (match && match.gridCol !== gridStore.lowestSeed.gridCol) {
-        gridStore.setLowestSeed({
-          ...gridStore.lowestSeed,
-          gridCol: match.gridCol,
-        });
-      }
-    }
-    if (gridStore.highestSeed && gridStore.highestSeed.date) {
-      const match = findSeedCandle(gridStore.highestSeed.date, false);
-      if (match && match.gridCol !== gridStore.highestSeed.gridCol) {
-        gridStore.setHighestSeed({
-          ...gridStore.highestSeed,
-          gridCol: match.gridCol,
-        });
-      }
-    }
-
     const dispatched = this.dispatchToChart(
       this.state.activeSymbol,
       newTimeframe,
       displayCandles,
-      swings,
+      [],
       this.state.metadata?.source || "vault",
       true
     );
-    if (dispatched.success) {
-      useGridState.getState().saveCurrentScriptWorkspace(this.state.activeSymbol, newTimeframe);
+    const freshGrid = useGridState.getState();
+    const swings = extractDisplaySwings(
+      displayCandles,
+      freshGrid.basePrice,
+      freshGrid.pricePerUnit,
+      newTimeframe,
+      this.state.activeSymbol
+    );
+    freshGrid.setSwingPoints(swings);
+    if (dispatched.success && this.loadedWorkspaceSymbol === this.state.activeSymbol && this.canPersistWorkspace()) {
+      freshGrid.saveCurrentScriptWorkspace(this.state.activeSymbol, newTimeframe);
     }
-    return dispatched;
+    return { ...dispatched, swingCount: swings.length };
   }
 
   /**
@@ -722,9 +802,9 @@ class DataDisplayCoordinatorEngine {
   ): Promise<DisplayDispatchResult> {
     const drillSymbol = this.state.activeSymbol;
     const laneKey = makeScriptLaneKey(drillSymbol, "1D");
-    const cachedHtf = this.laneCache.get(laneKey);
+    const cachedHtf = this.getLaneCacheEntry(laneKey);
     const res =
-      cachedHtf && cachedHtf.lane === "HTF" && cachedHtf.rawBars.length > 0
+      cachedHtf && cachedHtf.lane === "HTF" && cachedHtf.sourceTimeframe === "1D" && cachedHtf.rawBars.length > 0
         ? this.setTimeframe("1D")
         : await this.displayVaultSeries({
             symbol: drillSymbol,
@@ -760,12 +840,23 @@ class DataDisplayCoordinatorEngine {
       }
     }
 
-    // 3. Center viewport horizontally on the drilled-down 1D candle
-    const screenW = typeof window !== "undefined" ? window.innerWidth : 1440;
+    // 3. Center viewport horizontally AND recalibrate vertically on the drilled-down 1D candle (P1-5)
+    const screenW = gridStore.screenWidth || (typeof window !== "undefined" ? window.innerWidth : 1440);
+    const screenH = gridStore.screenHeight || (typeof window !== "undefined" ? window.innerHeight : 900);
     const targetWorldX = targetCandle.gridCol * gridStore.baseUnit;
     const leftMargin = gridStore.showLeftAxis ? 84 : 0;
     const targetPanX = Math.min(leftMargin, Math.round(screenW / 2 - targetWorldX * gridStore.zoom));
     gridStore.setPanX(targetPanX);
+    if (gridStore.autoFitY) {
+      gridStore.fitViewportToActiveCandles(targetPanX);
+    } else {
+      const worldY = gridStore.priceToWorldY(targetCandle.close);
+      const topH = gridStore.showTopAxis ? 30 : 0;
+      const botH = gridStore.showBottomAxis ? 32 : 0;
+      const plotCenterY = topH + (screenH - topH - botH) / 2;
+      const targetPanY = Math.max(screenH - botH, Math.round(plotCenterY + worldY * gridStore.zoom));
+      gridStore.setPan({ x: targetPanX, y: targetPanY });
+    }
 
     return res;
   }
@@ -774,9 +865,12 @@ class DataDisplayCoordinatorEngine {
    * Resets chart to the built-in rich Japanese candlestick sample dataset.
    */
   public displaySampleSeries(): DisplayDispatchResult {
-    // Advance requestSeq so any in-flight vault query cannot overwrite the sample dataset (P1-11)
+    // Advance requestSeq, clear cached rawBars & reset workspace so prior script drawings/Undo never bleed (P0-4, P1-11, P2-3)
     ++this.requestSeq;
+    this.loadedWorkspaceSymbol = null;
+    this.activeRawBars = [];
     const gridStore = useGridState.getState();
+    gridStore.resetWorkspaceToPureBarGraph();
     gridStore.loadSampleDataset();
     gridStore.jumpToLatest(
       typeof window !== "undefined" ? window.innerWidth : 1440,
@@ -852,9 +946,9 @@ class DataDisplayCoordinatorEngine {
     const symbol = this.state.activeSymbol;
     const expectedTf = this.state.activeTimeframe;
     const expectedSeq = this.requestSeq;
-    const currentCount = this.state.rawBars.length;
+    const currentCount = this.activeRawBars.length;
     // Compare against latest RAW bar timestamp so 1W/1M period-start dates never trigger spurious 3-hour reloads (P1-12)
-    const lastRawBar = this.state.rawBars[this.state.rawBars.length - 1];
+    const lastRawBar = this.activeRawBars[this.activeRawBars.length - 1];
     const currentLatestTs =
       (lastRawBar && typeof lastRawBar.timestamp === "string" ? lastRawBar.timestamp : undefined) ||
       this.state.metadata?.endDate;
@@ -894,28 +988,34 @@ class DataDisplayCoordinatorEngine {
     if (!queryRes.success || queryRes.candles.length === 0) return;
 
     const resolvedSourceTf = queryRes.sourceTimeframe || timeframe;
-    this.state.rawBars = queryRes.candles;
+
+    // 1. Multi-timeframe aggregation FIRST before writing cache (prevents empty/poisoned cache — P1-7)
+    const aggregatedBars = aggregateMarketBars(queryRes.candles, timeframe);
+    if (aggregatedBars.length === 0) return;
+
+    this.activeRawBars = queryRes.candles;
     this.setLaneCacheEntry(makeScriptLaneKey(symbol, timeframe), {
       lane: getTimeframeLane(timeframe),
       sourceTimeframe: resolvedSourceTf,
       rawBars: queryRes.candles,
     });
 
-    // 1. Multi-timeframe aggregation (strictly blocks 1D -> intraday leakage)
-    const aggregatedBars = aggregateMarketBars(queryRes.candles, timeframe);
-    if (aggregatedBars.length === 0) return;
-
     // 2. K&E 8x8 Grid Formatting
     const displayCandles = formatBarsForDisplay(aggregatedBars, timeframe, 2);
 
-    // 3. Gann swing pivots
+    // 3. Update central Zustand store first so pricePerUnit calibrates, then extract swings (P2-4)
     const gridStore = useGridState.getState();
-    const swings = extractDisplaySwings(displayCandles, gridStore.basePrice, gridStore.pricePerUnit, timeframe);
-
-    // 4. Update central Zustand store while preserving user pan, zoom & manual seeds
     gridStore.setTimePerUnit(timeframe);
     gridStore.setCandles(displayCandles);
-    gridStore.setSwingPoints(swings);
+    const freshGrid = useGridState.getState();
+    const swings = extractDisplaySwings(
+      displayCandles,
+      freshGrid.basePrice,
+      freshGrid.pricePerUnit,
+      timeframe,
+      symbol
+    );
+    freshGrid.setSwingPoints(swings);
 
     // 5. If Auto-Fit Y is enabled, adapt the vertical ceiling and centering smoothly
     if (gridStore.autoFitY) {
@@ -958,6 +1058,7 @@ class DataDisplayCoordinatorEngine {
 
     if (this.badgeDismissTimer) clearTimeout(this.badgeDismissTimer);
     this.badgeDismissTimer = setTimeout(() => {
+      this.badgeDismissTimer = null;
       const currBadge = useGridState.getState().vaultSyncBadge;
       if (currBadge.timestamp === badgeTs) {
         useGridState.getState().setVaultSyncBadge({ visible: false, text: "", timestamp: 0 });
@@ -973,4 +1074,11 @@ export const DataDisplayCoordinator = new DataDisplayCoordinatorEngine();
 
 if (typeof window !== "undefined") {
   (window as any).DataDisplayCoordinator = DataDisplayCoordinator;
+}
+
+// Vite HMR cleanup to prevent orphaned 3-hour timers in dev mode (P2-7)
+if ((import.meta as any).hot) {
+  (import.meta as any).hot.dispose(() => {
+    DataDisplayCoordinator.stopScheduledSync();
+  });
 }

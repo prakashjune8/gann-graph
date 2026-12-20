@@ -14,7 +14,7 @@
  *  6. Real-time dynamic ceiling readout (+10% Headroom indicator).
  */
 
-import React, { useRef, useState, useCallback, useMemo } from "react";
+import React, { useRef, useState, useCallback, useMemo, useEffect } from "react";
 import { useGridState } from "../store/useGridState";
 
 export const WaterFlowViewport: React.FC = () => {
@@ -34,10 +34,20 @@ export const WaterFlowViewport: React.FC = () => {
 
   const streamRef = useRef<HTMLDivElement | null>(null);
   const isDraggingRef = useRef(false);
+  const didDragRef = useRef(false);
+  const dragCleanupRef = useRef<(() => void) | null>(null);
   const dragStartXRef = useRef(0);
   const initialPanXRef = useRef(0);
 
   const [hoverInfo, setHoverInfo] = useState<{ x: number; text: string } | null>(null);
+
+  // Clean up any active window drag listeners if unmounted mid-drag (e.g. Zen Mode toggle — P1-6)
+  useEffect(() => {
+    return () => {
+      dragCleanupRef.current?.();
+      dragCleanupRef.current = null;
+    };
+  }, []);
 
   const totalCandles = candles.length;
   const hasData = totalCandles > 1;
@@ -93,8 +103,8 @@ export const WaterFlowViewport: React.FC = () => {
     for (let i = 0; i < candles.length; i += step) {
       const c = candles[i];
       const xFrac = (c.gridCol - minCol) / totalColSpan;
-      // y from bottom (1.0) to top (0.0), with headroom up to effMax
-      const yFrac = 1.0 - Math.max(0, Math.min(1, (c.close - minP) / pRange));
+      // y from bottom (1.0) to top (0.0), with headroom up to effMax (use safeMin — P2-2)
+      const yFrac = 1.0 - Math.max(0, Math.min(1, (c.close - safeMin) / pRange));
       pts.push(`${(xFrac * 100).toFixed(2)},${(yFrac * 20 + 2).toFixed(1)}`);
     }
 
@@ -112,19 +122,24 @@ export const WaterFlowViewport: React.FC = () => {
     [hasData, minCol, totalColSpan, leftOffset, actualWidth, baseUnit, zoom, setPanX]
   );
 
-  // Handle click on the river stream to jump
+  // Handle click on the river stream to jump (suppress post-drag release click — P2-2)
   const handleStreamClick = (e: React.MouseEvent<HTMLDivElement>) => {
-    if (isDraggingRef.current) return;
+    if (isDraggingRef.current || didDragRef.current) {
+      didDragRef.current = false;
+      return;
+    }
     const rect = e.currentTarget.getBoundingClientRect();
     const clickX = e.clientX - rect.left;
     const clickFrac = Math.max(0, Math.min(1, clickX / rect.width));
     jumpToFraction(clickFrac);
   };
 
-  // Dragging the inspection viewport window
+  // Dragging the inspection viewport window (with unmount cleanup — P1-6)
   const handleDragStart = (e: React.MouseEvent) => {
     e.stopPropagation();
+    dragCleanupRef.current?.();
     isDraggingRef.current = true;
+    didDragRef.current = false;
     dragStartXRef.current = e.clientX;
     initialPanXRef.current = pan.x;
 
@@ -132,6 +147,7 @@ export const WaterFlowViewport: React.FC = () => {
       if (!isDraggingRef.current || !streamRef.current) return;
       const streamWidth = streamRef.current.clientWidth || 1000;
       const deltaScreenX = ev.clientX - dragStartXRef.current;
+      if (Math.abs(deltaScreenX) > 2) didDragRef.current = true;
       const deltaFrac = deltaScreenX / streamWidth;
       const deltaCol = deltaFrac * totalColSpan;
       const deltaWorldX = deltaCol * baseUnit * zoom;
@@ -139,12 +155,20 @@ export const WaterFlowViewport: React.FC = () => {
       setPanX(newPanX);
     };
 
-    const handleMouseUp = () => {
+    const cleanup = () => {
       isDraggingRef.current = false;
       window.removeEventListener("mousemove", handleMouseMove);
       window.removeEventListener("mouseup", handleMouseUp);
+      if (dragCleanupRef.current === cleanup) {
+        dragCleanupRef.current = null;
+      }
     };
 
+    const handleMouseUp = () => {
+      cleanup();
+    };
+
+    dragCleanupRef.current = cleanup;
     window.addEventListener("mousemove", handleMouseMove);
     window.addEventListener("mouseup", handleMouseUp);
   };

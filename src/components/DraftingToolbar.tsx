@@ -1035,19 +1035,34 @@ export const DraftingToolbar: React.FC<DraftingToolbarProps> = ({
   const [coordinatorState, setCoordinatorState] = useState(DataDisplayCoordinator.getState());
 
   useEffect(() => {
-    return DataDisplayCoordinator.subscribe((s) => setCoordinatorState({ ...s }));
+    // Store lightweight UI metadata snapshot only (never pin heavy rawBars/displayCandles arrays in React Fiber — P0-4)
+    return DataDisplayCoordinator.subscribe((s) =>
+      setCoordinatorState({
+        ...s,
+        rawBars: [],
+        displayCandles: [],
+        displaySwings: [],
+      })
+    );
   }, []);
 
-  // Keep useGridState.activeSymbol in sync and hydrate disk seeds on startup & script switch
+  // Keep useGridState.activeSymbol in sync and hydrate disk seeds on startup & script switch (skip on 0-record charts — P2-1)
   useEffect(() => {
     const sym = (coordinatorState.activeSymbol || "NIFTY 50").trim().toUpperCase();
     setActiveSymbolInStore(sym);
-    hydrateTieredSeedsFromDisk(sym);
-    const t = setTimeout(() => hydrateTieredSeedsFromDisk(sym), 120);
+    setIsMoreMenuOpen(false);
+    if (useGridState.getState().candles.length > 0) {
+      hydrateTieredSeedsFromDisk(sym);
+    }
+    const t = setTimeout(() => {
+      if (useGridState.getState().candles.length > 0) {
+        hydrateTieredSeedsFromDisk(sym);
+      }
+    }, 120);
     return () => clearTimeout(t);
   }, [coordinatorState.activeSymbol, setActiveSymbolInStore, hydrateTieredSeedsFromDisk]);
 
-  const [isVaultLoading, setIsVaultLoading] = useState(false);
+  const isVaultLoading = coordinatorState.isLoading;
 
   const handleZoomIn = () => {
     const center = { x: window.innerWidth / 2, y: window.innerHeight / 2 };
@@ -1108,15 +1123,18 @@ export const DraftingToolbar: React.FC<DraftingToolbarProps> = ({
       {/* Compact Symbol & Timeframe Capsule (TradingView Supercharts Style) */}
       <div style={{ display: "flex", alignItems: "center", gap: "3px", flexShrink: 0 }}>
         <select
+          aria-label="Active financial script"
+          aria-busy={isVaultLoading}
           value={coordinatorState.activeSymbol}
           onChange={async (e) => {
             const sym = e.target.value;
+            // Blur immediately so Arrow keys & Ctrl+Z/Ctrl+Y return to canvas drafting (P2-1)
+            e.currentTarget.blur();
+            setIsMoreMenuOpen(false);
             if (sym) {
-              setIsVaultLoading(true);
-              try {
-                await DataDisplayCoordinator.setSeries(sym);
-              } finally {
-                setIsVaultLoading(false);
+              const res = await DataDisplayCoordinator.setSeries(sym);
+              if (res && !res.success && !res.superseded) {
+                MenuBarController.showToast(`⚠️ ${res.message}`);
               }
             }
           }}
@@ -1127,15 +1145,17 @@ export const DraftingToolbar: React.FC<DraftingToolbarProps> = ({
             fontSize: "10.5px",
             fontFamily: MenuBarUISupport.theme.fontMono,
             fontWeight: "bold",
-            backgroundColor: "rgba(255, 255, 255, 0.88)",
+            backgroundColor: isVaultLoading ? "#EEF2FF" : "rgba(255, 255, 255, 0.88)",
             color: "#1B5E20",
-            border: "1px solid rgba(74, 120, 102, 0.42)",
+            border: isVaultLoading ? "1px solid #1967D2" : "1px solid rgba(74, 120, 102, 0.42)",
             borderRadius: "5px",
             cursor: "pointer",
             outline: "none",
           }}
           title={
-            coordinatorState.metadata
+            isVaultLoading
+              ? `Loading ${coordinatorState.activeSymbol} from vault...`
+              : coordinatorState.metadata
               ? `${coordinatorState.metadata.symbol} · ${coordinatorState.metadata.timeframe} · ${coordinatorState.metadata.totalBars.toLocaleString()} bars (${coordinatorState.metadata.startDate} to ${coordinatorState.metadata.endDate})`
               : "Select active financial series from master DuckDB vault (NSE Index, MCX Energy, MCX Base Metals; Bullion excluded)"
           }
@@ -2565,12 +2585,7 @@ export const DraftingToolbar: React.FC<DraftingToolbarProps> = ({
             <button
               onClick={async () => {
                 setIsMoreMenuOpen(false);
-                setIsVaultLoading(true);
-                try {
-                  await DataDisplayCoordinator.initializeStartupData();
-                } finally {
-                  setIsVaultLoading(false);
-                }
+                await DataDisplayCoordinator.initializeStartupData();
               }}
               disabled={isVaultLoading}
               style={{
@@ -2645,6 +2660,7 @@ export const DraftingToolbar: React.FC<DraftingToolbarProps> = ({
               <button
                 onClick={() => {
                   setIsMoreMenuOpen(false);
+                  DataDisplayCoordinator.clearAll();
                   clearAllData();
                   useGridState.getState().setCandles([]);
                   useGridState.getState().setSwingPoints([]);

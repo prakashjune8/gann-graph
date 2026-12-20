@@ -71,7 +71,8 @@ export function detectSourceGranularityMinutes(bars: RawMarketBar[]): number {
     return 1440; // Strictly date-only / midnight daily (or higher) bars
   }
 
-  if (sampleMs.length < 2) return 1440;
+  // Single-bar intraday dataset keeps intraday granularity (1m) instead of being dropped as 1440m (P1-8)
+  if (sampleMs.length < 2) return 1;
   sampleMs.sort((a, b) => a - b);
 
   const diffs: number[] = [];
@@ -104,8 +105,8 @@ export function aggregateMarketBars(
   const sourceMinutes = detectSourceGranularityMinutes(bars);
 
   if (targetMinutes < 1440) {
-    // Reject coarser bars leaking into a finer intraday timeframe
-    if (sourceMinutes > targetMinutes) {
+    // Reject coarser bars or non-divisible granularities leaking into an intraday timeframe (P1-8)
+    if (sourceMinutes > targetMinutes || targetMinutes % sourceMinutes !== 0) {
       return [];
     }
   }
@@ -148,7 +149,12 @@ export function aggregateMarketBars(
     } else if (isIntradayTarget) {
       // Align intraday buckets to Indian exchange session open:
       // MCX opens at 09:00 IST (540m); NSE/BSE opens at 09:15 IST (555m).
-      const isMcx = (bar.exchange || "").toUpperCase().includes("MCX");
+      // Detect MCX via bar.exchange OR MCX commodity symbol prefix (P1-8).
+      const isMcx =
+        (bar.exchange || "").toUpperCase().includes("MCX") ||
+        /^(CRUDEOIL|CRUDE\s*OIL|NATURALGAS|NATURAL\s*GAS|NATGASMINI|COPPER|ZINC|ALUMINIUM|ALUMINUM|ALUMINI|LEAD|NICKEL)/i.test(
+          (bar.symbol || "").trim()
+        );
       const sessionOpenMin = isMcx ? 540 : 555;
       const istDayStartMs = Date.UTC(
         istDate.getUTCFullYear(),
@@ -161,7 +167,8 @@ export function aggregateMarketBars(
       const minutesFromMidnight = istDate.getUTCHours() * 60 + istDate.getUTCMinutes();
       const relMin = minutesFromMidnight - sessionOpenMin;
       const bucketIdx = Math.floor(relMin / targetMinutes);
-      const bucketStartMin = sessionOpenMin + bucketIdx * targetMinutes;
+      // Clamp >= 0 so pre-session / post-midnight bars never wrap backward into prior day (P1-8)
+      const bucketStartMin = Math.max(0, sessionOpenMin + bucketIdx * targetMinutes);
       const bucketStartIstMs = istDayStartMs + bucketStartMin * 60_000;
       bucketUtcMs = bucketStartIstMs - IST_OFFSET_MS;
       groupKey = String(bucketUtcMs);

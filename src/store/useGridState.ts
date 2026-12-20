@@ -2255,6 +2255,13 @@ export const useGridState = create<GridState>((set, get) => ({
       updates.priceCeiling = Math.round(maxPrice * 1.10 * 100) / 100;
       updates.visibleHighestPrice = maxPrice;
       updates.visibleLowestPrice = safeLowest;
+    } else if (candles.length === 0) {
+      // Reset stale outgoing price bounds on empty dataset (P2-3)
+      updates.highestPrice = 0;
+      updates.lowestPrice = 0;
+      updates.priceCeiling = 0;
+      updates.visibleHighestPrice = 0;
+      updates.visibleLowestPrice = 0;
     }
     set(updates);
   },
@@ -2277,6 +2284,12 @@ export const useGridState = create<GridState>((set, get) => ({
       updates.priceCeiling = Math.round(maxPrice * 1.10 * 100) / 100;
       updates.visibleHighestPrice = maxPrice;
       updates.visibleLowestPrice = safeLowest;
+    } else if (candles.length === 0) {
+      updates.highestPrice = 0;
+      updates.lowestPrice = 0;
+      updates.priceCeiling = 0;
+      updates.visibleHighestPrice = 0;
+      updates.visibleLowestPrice = 0;
     }
     set(updates);
   },
@@ -2410,7 +2423,18 @@ LineDiskBridge.onHydrated(() => {
   }
 
   if (Object.keys(updates).length > 0) {
+    const hydratedCustomScale = updates.customScaleLocked === true && updates.pricePerUnit !== undefined;
     useGridState.setState(updates);
+    // Re-center viewport after hydrating a locked CUSTOM scale on cold start so candles stay visible (P1-1)
+    if (hydratedCustomScale) {
+      const post = useGridState.getState();
+      if (post.candles.length > 0) {
+        post.jumpToLatest(
+          post.screenWidth || (typeof window !== "undefined" ? window.innerWidth : 1440),
+          post.screenHeight || (typeof window !== "undefined" ? window.innerHeight : 900)
+        );
+      }
+    }
   }
 });
 
@@ -2499,7 +2523,18 @@ onWorkspacesHydrated(() => {
     }
   }
   if (Object.keys(updates).length > 0) {
+    const hydratedCustomScale = updates.customScaleLocked === true && updates.pricePerUnit !== undefined;
     useGridState.setState(updates);
+    // Re-center viewport after hydrating a locked CUSTOM scale on cold start so candles stay visible (P1-1)
+    if (hydratedCustomScale) {
+      const post = useGridState.getState();
+      if (post.candles.length > 0) {
+        post.jumpToLatest(
+          post.screenWidth || (typeof window !== "undefined" ? window.innerWidth : 1440),
+          post.screenHeight || (typeof window !== "undefined" ? window.innerHeight : 900)
+        );
+      }
+    }
   }
 });
 
