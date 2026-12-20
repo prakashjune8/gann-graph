@@ -1,4 +1,5 @@
 import { CandleData, Point2D } from "../../types/gann";
+import { getTimeframeLane, TimeframeLane } from "../../utils/indianInstrumentFilter";
 import { resolveAngleDisplayCol } from "../custom-angles";
 import {
   CalloutRect,
@@ -40,6 +41,9 @@ export interface IndependentLineDrawing {
   createdAt: number;
   /** Optional retained measurement mode captured when this line was drawn. */
   measurementMode?: MeasurementScaleMode;
+  /** Strict HTF (1M/1W/1D) vs INTRADAY (1m-60m/1H/custom) lane isolation (P0-1). */
+  lane?: TimeframeLane;
+  sourceTimeframe?: string;
 }
 
 export interface PendingLinePreview {
@@ -53,6 +57,36 @@ export interface PendingLinePreview {
 
 export function safeNonNeg(val: unknown, fallback = 0): number {
   return typeof val === "number" && Number.isFinite(val) && val >= 0 ? val : fallback;
+}
+
+export function inferLineLane(
+  line: Pick<IndependentLineDrawing, "lane" | "sourceTimeframe" | "startDate" | "endDate">
+): TimeframeLane {
+  if (line.lane === "HTF" || line.lane === "INTRADAY") return line.lane;
+  if (typeof line.sourceTimeframe === "string" && line.sourceTimeframe.trim()) {
+    return getTimeframeLane(line.sourceTimeframe.trim());
+  }
+  const sDt = (line.startDate || "").trim();
+  const eDt = (line.endDate || "").trim();
+  if (
+    /^\d{4}-\d{2}-\d{2}[T\s]\d{2}:\d{2}/.test(sDt) ||
+    /^\d{4}-\d{2}-\d{2}[T\s]\d{2}:\d{2}/.test(eDt)
+  ) {
+    return "INTRADAY";
+  }
+  return "HTF";
+}
+
+/**
+ * Enforces strict HTF (1M/1W/1D) vs INTRADAY (1m-60m/1H/custom) lane isolation for Line Tools (P0-1).
+ */
+export function isLineVisibleOnTimeframe(
+  line: Pick<IndependentLineDrawing, "lane" | "sourceTimeframe" | "startDate" | "endDate">,
+  currentTf: string
+): boolean {
+  const lineLane = inferLineLane(line);
+  const chartLane = getTimeframeLane(currentTf || "1D");
+  return lineLane === chartLane;
 }
 
 export function isValidLineToolType(val: unknown): val is LineToolType {
@@ -126,8 +160,8 @@ function clipParametricLineToRect(
     return null;
   }
 
-  let tMin = mode === "EXTENDED" ? -1e9 : 0;
-  let tMax = mode === "TRENDLINE" ? 1 : 1e9;
+  let tMin = mode === "EXTENDED" ? -Infinity : 0;
+  let tMax = mode === "TRENDLINE" ? 1 : Infinity;
 
   const clipEdge = (p: number, q: number): boolean => {
     if (Math.abs(p) < 1e-9) {
@@ -153,7 +187,7 @@ function clipParametricLineToRect(
     return null;
   }
 
-  if (tMin > tMax) return null;
+  if (!Number.isFinite(tMin) || !Number.isFinite(tMax) || tMin > tMax) return null;
 
   return {
     a: { x: p1.x + tMin * dx, y: p1.y + tMin * dy },
@@ -200,6 +234,16 @@ export function sanitizeLineDrawing(raw: unknown, fallbackIndex = 0): Independen
       r.measurementMode === "PRICE_TIME")
       ? sanitizeMeasurementScaleMode(r.measurementMode)
       : undefined;
+  const sourceTimeframe =
+    typeof r.sourceTimeframe === "string" && r.sourceTimeframe.trim().length > 0
+      ? r.sourceTimeframe.trim()
+      : undefined;
+  const lane = inferLineLane({
+    lane: r.lane === "HTF" || r.lane === "INTRADAY" ? r.lane : undefined,
+    sourceTimeframe,
+    startDate,
+    endDate,
+  });
 
   return {
     id,
@@ -213,6 +257,8 @@ export function sanitizeLineDrawing(raw: unknown, fallbackIndex = 0): Independen
     color,
     lineWidth,
     createdAt,
+    lane,
+    ...(sourceTimeframe ? { sourceTimeframe } : {}),
     ...(measurementMode ? { measurementMode } : {}),
   };
 }
@@ -318,9 +364,10 @@ export function hitTestIndependentLines(params: {
 
   // Pass 1: Prioritize 2-point (TRENDLINE / RAY / EXTENDED) START/END endpoint handles (nearest visible endpoint within Q1 clip rect)
   let bestHandleHit: LineHitResult | null = null;
-  let bestHandleDist = handleTolerance;
+  let bestHandleDist = handleTolerance + 1e-6;
   for (let i = lines.length - 1; i >= 0; i--) {
     const line = lines[i];
+    if (!isLineVisibleOnTimeframe(line, currentTimeframe)) continue;
     if (!isTwoPointLineTool(line.type)) continue;
     const sCol = resolveCol(line.startDate, line.startCol);
     const eCol = resolveCol(line.endDate, line.endCol);
@@ -330,14 +377,14 @@ export function hitTestIndependentLines(params: {
     const p2Vis = p2.x >= q1Left - 2 && p2.x <= q1Right + 2 && p2.y >= q1Top - 2 && p2.y <= q1Bottom + 2;
     if (p1Vis) {
       const d1 = Math.hypot(screenX - p1.x, screenY - p1.y);
-      if (d1 <= bestHandleDist) {
+      if (d1 < bestHandleDist) {
         bestHandleDist = d1;
         bestHandleHit = { line, part: "START" };
       }
     }
     if (p2Vis) {
       const d2 = Math.hypot(screenX - p2.x, screenY - p2.y);
-      if (d2 <= bestHandleDist) {
+      if (d2 < bestHandleDist) {
         bestHandleDist = d2;
         bestHandleHit = { line, part: "END" };
       }
@@ -347,21 +394,22 @@ export function hitTestIndependentLines(params: {
 
   // Pass 2: Line bodies (Horizontal, Vertical, Trendline segment)
   let bestHit: LineHitResult | null = null;
-  let bestDist = tolerancePx;
+  let bestDist = tolerancePx + 1e-6;
 
   for (let i = lines.length - 1; i >= 0; i--) {
     const line = lines[i];
+    if (!isLineVisibleOnTimeframe(line, currentTimeframe)) continue;
     const sCol = resolveCol(line.startDate, line.startCol);
     const eCol = resolveCol(line.endDate, line.endCol);
     let d = Infinity;
 
     if (line.type === "HORIZONTAL") {
-      const p = worldToScreen(sCol * baseUnit, priceToWorldY(Math.max(0, line.startPrice)));
+      const p = worldToScreen(sCol * baseUnit, priceToWorldY(safeNonNeg(line.startPrice)));
       if (p.y >= q1Top - tolerancePx && p.y <= q1Bottom + tolerancePx) {
         d = Math.abs(screenY - p.y);
       }
     } else if (line.type === "VERTICAL") {
-      const p = worldToScreen(sCol * baseUnit, priceToWorldY(Math.max(0, line.startPrice)));
+      const p = worldToScreen(sCol * baseUnit, priceToWorldY(safeNonNeg(line.startPrice)));
       if (p.x >= q1Left - tolerancePx && p.x <= q1Right + tolerancePx) {
         d = Math.abs(screenX - p.x);
       }
@@ -376,7 +424,7 @@ export function hitTestIndependentLines(params: {
       }
     }
 
-    if (d <= bestDist) {
+    if (d < bestDist) {
       bestDist = d;
       bestHit = { line, part: "BODY" };
     }
@@ -396,6 +444,7 @@ export function renderIndependentLineDrawings(params: {
   currentTimeframe?: string;
   measurementScaleMode?: MeasurementScaleMode;
   hasOverlayHud?: boolean;
+  overlayHudCount?: number;
   selectedLineId: string | null;
   hoveredLineId: string | null;
   baseUnit: number;
@@ -413,6 +462,7 @@ export function renderIndependentLineDrawings(params: {
     currentTimeframe = "1D",
     measurementScaleMode = "PRICE_TIME",
     hasOverlayHud = false,
+    overlayHudCount,
     selectedLineId,
     hoveredLineId,
     baseUnit,
@@ -441,6 +491,7 @@ export function renderIndependentLineDrawings(params: {
   ctx.clip();
 
   for (const line of lines) {
+    if (!isLineVisibleOnTimeframe(line, currentTimeframe)) continue;
     const isSelected = line.id === selectedLineId;
     const isHovered = line.id === hoveredLineId;
     const strokeColor = line.color || getDefaultLineColor(line.type);
@@ -453,7 +504,7 @@ export function renderIndependentLineDrawings(params: {
     ctx.lineCap = "round";
 
     if (line.type === "HORIZONTAL") {
-      const p = worldToScreen(sCol * baseUnit, priceToWorldY(Math.max(0, line.startPrice)));
+      const p = worldToScreen(sCol * baseUnit, priceToWorldY(safeNonNeg(line.startPrice)));
       if (p.y < q1ClipTop - 4 || p.y > q1ClipBottom + 4) {
         ctx.restore();
         continue;
@@ -498,10 +549,11 @@ export function renderIndependentLineDrawings(params: {
         offsetY: -15,
         bgAlpha: isSelected || isHovered ? 0.94 : 0.86,
         hasOverlayHud,
+        overlayHudCount,
         occupiedRects,
       });
     } else if (line.type === "VERTICAL") {
-      const p = worldToScreen(sCol * baseUnit, priceToWorldY(Math.max(0, line.startPrice)));
+      const p = worldToScreen(sCol * baseUnit, priceToWorldY(safeNonNeg(line.startPrice)));
       if (p.x < q1ClipLeft - 4 || p.x > q1ClipRight + 4) {
         ctx.restore();
         continue;
@@ -547,6 +599,7 @@ export function renderIndependentLineDrawings(params: {
         offsetY: -16,
         bgAlpha: isSelected || isHovered ? 0.94 : 0.86,
         hasOverlayHud,
+        overlayHudCount,
         occupiedRects,
       });
     } else {
@@ -645,6 +698,7 @@ export function renderIndependentLineDrawings(params: {
             offsetY: p1Above ? -16 : 16,
             bgAlpha: pillAlpha,
             hasOverlayHud,
+            overlayHudCount,
             occupiedRects,
           });
         }
@@ -660,6 +714,7 @@ export function renderIndependentLineDrawings(params: {
             offsetY: p1Above ? 16 : -16,
             bgAlpha: pillAlpha,
             hasOverlayHud,
+            overlayHudCount,
             occupiedRects,
           });
         }
@@ -685,6 +740,7 @@ export function renderIndependentLineDrawings(params: {
           offsetY: -15,
           bgAlpha: isSelected || isHovered ? 0.94 : 0.88,
           hasOverlayHud,
+          overlayHudCount,
           occupiedRects,
         });
       }
@@ -707,6 +763,7 @@ export function renderPendingLinePreview(params: {
   currentTimeframe?: string;
   measurementScaleMode?: MeasurementScaleMode;
   hasOverlayHud?: boolean;
+  overlayHudCount?: number;
   baseUnit: number;
   q1ClipLeft: number;
   q1ClipTop: number;
@@ -722,6 +779,7 @@ export function renderPendingLinePreview(params: {
     currentTimeframe = "1D",
     measurementScaleMode = "PRICE_TIME",
     hasOverlayHud = false,
+    overlayHudCount,
     baseUnit,
     q1ClipLeft,
     q1ClipTop,
@@ -773,6 +831,7 @@ export function renderPendingLinePreview(params: {
       bounds,
       offsetY: -16,
       hasOverlayHud,
+      overlayHudCount,
       occupiedRects,
     });
   } else if (preview.type === "VERTICAL") {
@@ -793,6 +852,7 @@ export function renderPendingLinePreview(params: {
       bounds,
       offsetY: -16,
       hasOverlayHud,
+      overlayHudCount,
       occupiedRects,
     });
   } else if (isTwoPointLineTool(preview.type)) {
@@ -861,6 +921,7 @@ export function renderPendingLinePreview(params: {
         bounds,
         offsetY: p1Above ? -16 : 16,
         hasOverlayHud,
+        overlayHudCount,
         occupiedRects,
       });
 
@@ -873,6 +934,7 @@ export function renderPendingLinePreview(params: {
         bounds,
         offsetY: p1Above ? 16 : -16,
         hasOverlayHud,
+        overlayHudCount,
         occupiedRects,
       });
 
@@ -894,6 +956,7 @@ export function renderPendingLinePreview(params: {
           offsetY: -15,
           bgAlpha: 0.92,
           hasOverlayHud,
+          overlayHudCount,
           occupiedRects,
         });
       }
@@ -925,6 +988,7 @@ export function renderPendingLinePreview(params: {
         bounds,
         offsetY: -16,
         hasOverlayHud,
+        overlayHudCount,
         occupiedRects,
       });
     }

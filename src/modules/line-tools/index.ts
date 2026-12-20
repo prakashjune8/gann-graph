@@ -1,5 +1,7 @@
 export {
   safeNonNeg,
+  inferLineLane,
+  isLineVisibleOnTimeframe,
   isValidLineToolType,
   isTwoPointLineTool,
   getDefaultLineColor,

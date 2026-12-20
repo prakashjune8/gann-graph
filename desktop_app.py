@@ -334,16 +334,29 @@ class VaultJsApi:
                 ltype = item.get("type")
                 if ltype not in valid_types:
                     continue
+                raw_sc = item.get("startCol", 0)
+                raw_sp = item.get("startPrice", 0)
+                raw_ec = item.get("endCol", raw_sc)
+                raw_ep = item.get("endPrice", raw_sp)
+                raw_lw = item.get("lineWidth", 1.75)
+                # Reject Python bools which are subclasses of int (P1-5)
+                if any(isinstance(v, bool) for v in (raw_sc, raw_sp, raw_ec, raw_ep, raw_lw)):
+                    continue
                 try:
-                    sc = float(item.get("startCol", 0))
-                    sp = float(item.get("startPrice", 0))
-                    ec = float(item.get("endCol", sc))
-                    ep = float(item.get("endPrice", sp))
-                    lw = float(item.get("lineWidth", 1.75))
+                    sc = float(raw_sc)
+                    sp = float(raw_sp)
+                    ec = float(raw_ec)
+                    ep = float(raw_ep)
+                    lw = float(raw_lw)
                 except (TypeError, ValueError):
                     continue
                 if not (math.isfinite(sc) and math.isfinite(sp) and math.isfinite(ec) and math.isfinite(ep)):
                     continue
+                # Reject negative startCol / startPrice to match TS sanitizeLineDrawing (P2-2)
+                if sc < 0.0 or sp < 0.0:
+                    continue
+                ec = ec if ec >= 0.0 else sc
+                ep = ep if ep >= 0.0 else sp
                 lw = 1.75 if not math.isfinite(lw) else max(0.5, min(8.0, lw))
                 raw_id = item.get("id")
                 lid = raw_id.strip() if isinstance(raw_id, str) and raw_id.strip() else f"line-{int(time.time() * 1000)}-{idx}"
@@ -354,21 +367,41 @@ class VaultJsApi:
                 e_date = item.get("endDate")
                 color = item.get("color")
                 created_at = item.get("createdAt")
+                raw_lane = item.get("lane")
+                raw_tf = item.get("sourceTimeframe")
+                s_date_clean = s_date.strip() if isinstance(s_date, str) and s_date.strip() else None
+                e_date_clean = e_date.strip() if isinstance(e_date, str) and e_date.strip() else None
+                tf_clean = raw_tf.strip() if isinstance(raw_tf, str) and raw_tf.strip() else None
+                if raw_lane in ("HTF", "INTRADAY"):
+                    lane_val = raw_lane
+                elif tf_clean and tf_clean not in ("1M", "1W", "1D"):
+                    lane_val = "INTRADAY"
+                elif (s_date_clean and re.match(r"^\d{4}-\d{2}-\d{2}[T\s]\d{2}:\d{2}", s_date_clean)) or (
+                    e_date_clean and re.match(r"^\d{4}-\d{2}-\d{2}[T\s]\d{2}:\d{2}", e_date_clean)
+                ):
+                    lane_val = "INTRADAY"
+                else:
+                    lane_val = "HTF"
                 entry = {
                     "id": lid,
                     "type": ltype,
-                    "startCol": max(0.0, sc),
-                    "startPrice": max(0.0, round(sp, 4)),
-                    "endCol": max(0.0, ec),
-                    "endPrice": max(0.0, round(ep, 4)),
+                    "startCol": sc,
+                    "startPrice": round(sp, 4),
+                    "endCol": ec,
+                    "endPrice": round(ep, 4),
                     "color": color.strip() if isinstance(color, str) and color.strip() else "#0F766E",
                     "lineWidth": lw,
-                    "createdAt": int(created_at) if isinstance(created_at, (int, float)) and math.isfinite(created_at) else int(time.time() * 1000),
+                    "createdAt": int(created_at)
+                    if (isinstance(created_at, (int, float)) and not isinstance(created_at, bool) and math.isfinite(created_at))
+                    else int(time.time() * 1000),
+                    "lane": lane_val,
                 }
-                if isinstance(s_date, str) and s_date.strip():
-                    entry["startDate"] = s_date.strip()
-                if isinstance(e_date, str) and e_date.strip():
-                    entry["endDate"] = e_date.strip()
+                if tf_clean:
+                    entry["sourceTimeframe"] = tf_clean
+                if s_date_clean:
+                    entry["startDate"] = s_date_clean
+                if e_date_clean:
+                    entry["endDate"] = e_date_clean
                 raw_mm = item.get("measurementMode")
                 if isinstance(raw_mm, str) and raw_mm.strip().upper() in {"PRICE", "TIME", "PRICE_TIME"}:
                     entry["measurementMode"] = raw_mm.strip().upper()
@@ -392,33 +425,47 @@ class VaultJsApi:
 
     def load_line_drawings(self):
         path = self._get_line_drawings_path()
+        bak_path = f"{path}.bak"
+        corrupt_bak = False
         with self._lines_lock:
-            try:
-                if not os.path.exists(path):
-                    return {"success": True, "bySymbol": {}, "measurementScaleBySymbol": {}, "path": path}
-                with open(path, "r", encoding="utf-8") as f:
-                    data = json.load(f)
-                if isinstance(data, dict):
+            for candidate in (path, bak_path):
+                if not os.path.isfile(candidate):
+                    continue
+                try:
+                    with open(candidate, "r", encoding="utf-8") as f:
+                        data = json.load(f)
+                    if not isinstance(data, dict) or ("bySymbol" not in data and "measurementScaleBySymbol" not in data):
+                        raise ValueError("Invalid line_drawings schema")
                     by_sym = self._sanitize_line_drawings_map(data.get("bySymbol"))
                     scale_by_sym = self._sanitize_measurement_scale_map(data.get("measurementScaleBySymbol"))
                     return {
                         "success": True,
                         "bySymbol": by_sym,
                         "measurementScaleBySymbol": scale_by_sym,
-                        "path": path,
+                        "path": candidate,
+                        "recoveredFromBackup": candidate == bak_path,
                     }
-                return {"success": True, "bySymbol": {}, "measurementScaleBySymbol": {}, "path": path}
-            except json.JSONDecodeError as e:
-                quarantine = f"{path}.corrupt.{int(time.time())}"
-                try:
-                    os.replace(path, quarantine)
-                    print(f"[DESKTOP-APP] Quarantined corrupt line_drawings.json -> {quarantine}: {e}", flush=True)
-                except Exception:
-                    pass
-                return {"success": True, "bySymbol": {}, "measurementScaleBySymbol": {}, "path": path, "recovered": True}
-            except Exception as e:
-                print(f"[DESKTOP-APP] Failed to load line drawings from {path}: {e}", flush=True)
-                return {"success": False, "bySymbol": {}, "measurementScaleBySymbol": {}, "path": path, "message": str(e)}
+                except (json.JSONDecodeError, ValueError) as e:
+                    if candidate == path:
+                        quarantine = f"{path}.corrupt.{int(time.time())}"
+                        try:
+                            os.replace(path, quarantine)
+                            print(f"[DESKTOP-APP] Quarantined corrupt line_drawings.json -> {quarantine}: {e}", flush=True)
+                        except Exception:
+                            pass
+                    else:
+                        corrupt_bak = True
+                except Exception as e:
+                    print(f"[DESKTOP-APP] Failed to load line drawings from {candidate}: {e}", flush=True)
+                    if candidate == bak_path or not os.path.isfile(bak_path):
+                        return {"success": False, "bySymbol": {}, "measurementScaleBySymbol": {}, "path": path, "message": str(e)}
+            return {
+                "success": True,
+                "bySymbol": {},
+                "measurementScaleBySymbol": {},
+                "path": path,
+                "corruptRecoveryFailed": corrupt_bak,
+            }
 
     def save_line_drawings(self, payload=None):
         path = self._get_line_drawings_path()
@@ -429,17 +476,17 @@ class VaultJsApi:
                 if isinstance(payload, dict):
                     by_sym = self._sanitize_line_drawings_map(payload.get("bySymbol"))
                     scale_by_sym = self._sanitize_measurement_scale_map(payload.get("measurementScaleBySymbol"))
-                tmp_path = f"{path}.{threading.get_ident()}.tmp"
-                with open(tmp_path, "w", encoding="utf-8") as f:
-                    json.dump(
-                        {"bySymbol": by_sym, "measurementScaleBySymbol": scale_by_sym},
-                        f,
-                        indent=2,
-                        ensure_ascii=False,
-                        allow_nan=False,
-                    )
-                os.replace(tmp_path, path)
-                return {"success": True, "symbols": len(by_sym), "scaleSymbols": len(scale_by_sym), "path": path}
+                digest = self._atomic_write_verified_json(
+                    path,
+                    {"bySymbol": by_sym, "measurementScaleBySymbol": scale_by_sym},
+                )
+                return {
+                    "success": True,
+                    "symbols": len(by_sym),
+                    "scaleSymbols": len(scale_by_sym),
+                    "sha256": digest,
+                    "path": path,
+                }
             except Exception as e:
                 print(f"[DESKTOP-APP] Failed to save line drawings to {path}: {e}", flush=True)
                 return {"success": False, "path": path, "message": str(e)}
@@ -620,6 +667,12 @@ class VaultJsApi:
             if isinstance(entry.get("tieredSeeds"), list):
                 entry["tieredSeeds"] = self._sanitize_seed_map({sym_key: entry.get("tieredSeeds")}, historic_only=False).get(sym_key, [])
             entry["customAngles"] = self._sanitize_custom_angles(entry.get("customAngles"))
+            entry["lineDrawings"] = self._sanitize_line_drawings_map({sym_key: entry.get("lineDrawings")}).get(sym_key, [])
+            raw_msm = entry.get("measurementScaleMode")
+            if isinstance(raw_msm, str) and raw_msm.strip().upper() in {"PRICE", "TIME", "PRICE_TIME"}:
+                entry["measurementScaleMode"] = raw_msm.strip().upper()
+            else:
+                entry["measurementScaleMode"] = "PRICE_TIME"
             # Sanitize scale fields & canonicalize lock triad so NaN/Inf/legacy VIBRATION_LOCKED never corrupt workspaces (P1-2)
             raw_ppu = entry.get("pricePerUnit")
             try:

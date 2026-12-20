@@ -123,6 +123,14 @@ export const App: React.FC = () => {
           onOpenVaultBackup={() => setIsVaultModalOpen(true)}
           onToggleZenMode={() => {
             MenuBarController.closeAll();
+            useGridState.setState({
+              activeLineTool: "NONE",
+              selectedLineId: null,
+              hoveredLineId: null,
+              isAngleDrawMode: false,
+              selectedAngleId: null,
+              hoveredAngleId: null,
+            });
             setIsZenMode(true);
           }}
           isBarCollapsed={isBarCollapsed}

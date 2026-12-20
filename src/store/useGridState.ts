@@ -15,6 +15,7 @@ import {
   markScaleTouchedForSymbol,
   markCustomAnglesTouchedForSymbol,
   markSeedsTouchedForSymbol,
+  markLinesTouchedForSymbol,
 } from "../utils/scriptWorkspacePersistence";
 import {
   CustomGannAngle,
@@ -53,6 +54,8 @@ const userTouchedMonthlyImportantSymbols = new Set<string>();
 const userTouchedSeedSymbols = new Set<string>();
 const userTouchedScaleSymbols = new Set<string>();
 const userTouchedCustomAnglesSymbols = new Set<string>();
+const userTouchedLineDrawingsSymbols = new Set<string>();
+const userTouchedMeasurementScaleSymbols = new Set<string>();
 let overlaySaveDebounceTimer: ReturnType<typeof setTimeout> | null = null;
 function cancelPendingOverlayWorkspaceSave(): void {
   if (overlaySaveDebounceTimer) {
@@ -92,6 +95,7 @@ import {
   getDefaultLineColor,
   getLineToolLabel,
   isValidLineToolType,
+  isLineVisibleOnTimeframe,
   safeNonNeg,
   sanitizeLineDrawingsList,
   sanitizeMeasurementScaleMode,
@@ -723,12 +727,22 @@ export const useGridState = create<GridState>((set, get) => ({
   selectedLineId: null,
   hoveredLineId: null,
   measurementScaleMode: "PRICE_TIME",
-  setMeasurementScaleMode: (mode) =>
+  setMeasurementScaleMode: (mode) => {
+    let changed = false;
     set((s) => {
+      if (isBullionOrExcluded(s.activeSymbol)) return s;
       const clean = sanitizeMeasurementScaleMode(mode);
-      LineDiskBridge.saveMeasurementScaleForSymbol(s.activeSymbol, clean);
+      const sym = (s.activeSymbol || "NIFTY 50").trim().toUpperCase();
+      userTouchedMeasurementScaleSymbols.add(sym);
+      LineDiskBridge.saveMeasurementScaleForSymbol(sym, clean);
+      changed = true;
       return { measurementScaleMode: clean };
-    }),
+    });
+    if (changed) {
+      const st = get();
+      st.saveCurrentScriptWorkspace(st.activeSymbol, st.timePerUnit);
+    }
+  },
   setActiveLineTool: (tool) =>
     set((s) => ({
       activeLineTool: tool,
@@ -744,9 +758,13 @@ export const useGridState = create<GridState>((set, get) => ({
       activeToolbarPanel: tool !== "NONE" ? "NONE" : s.activeToolbarPanel,
       isAnglePanelOpen: tool !== "NONE" ? false : s.isAnglePanelOpen,
     })),
-  addLineDrawing: (line) =>
+  addLineDrawing: (line) => {
+    let added = false;
     set((s) => {
       if (!isValidLineToolType(line.type)) return s;
+      if (isBullionOrExcluded(s.activeSymbol)) return s;
+      const sym = (s.activeSymbol || "NIFTY 50").trim().toUpperCase();
+      const activeTf = s.timePerUnit || "1D";
       const id = `line-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
       const clampedStartCol = safeNonNeg(line.startCol, 0);
       const clampedStartPrice = safeNonNeg(line.startPrice, 0);
@@ -767,9 +785,14 @@ export const useGridState = create<GridState>((set, get) => ({
         lineWidth: Math.max(0.5, Math.min(8, rawLw)),
         createdAt: Date.now(),
         measurementMode: line.measurementMode ?? s.measurementScaleMode,
+        lane: line.lane ?? getTimeframeLane(activeTf),
+        sourceTimeframe: line.sourceTimeframe ?? activeTf,
       };
       const nextLines = [...s.lineDrawings, nextLine];
-      LineDiskBridge.saveLinesForSymbol(s.activeSymbol, nextLines);
+      userTouchedLineDrawingsSymbols.add(sym);
+      markLinesTouchedForSymbol(sym);
+      LineDiskBridge.saveLinesForSymbol(sym, nextLines);
+      added = true;
       return {
         undoStack: captureUndoSnapshot(s, `Draw ${getLineToolLabel(line.type)}`),
         redoStack: [],
@@ -778,7 +801,12 @@ export const useGridState = create<GridState>((set, get) => ({
         // Keep activeLineTool armed for continuous drawing until user switches tools, toggles off, presses Esc, or runs Undo/Redo
         activeLineTool: s.activeLineTool,
       };
-    }),
+    });
+    if (added) {
+      const st = get();
+      st.saveCurrentScriptWorkspace(st.activeSymbol, st.timePerUnit);
+    }
+  },
   updateLineDrawingLive: (id, partial) =>
     set((s) => ({
       lineDrawings: s.lineDrawings.map((l) => {
@@ -806,8 +834,10 @@ export const useGridState = create<GridState>((set, get) => ({
         };
       }),
     })),
-  commitLineDrawingDrag: (id, beforeLine) =>
+  commitLineDrawingDrag: (id, beforeLine) => {
+    let committed = false;
     set((s) => {
+      if (isBullionOrExcluded(s.activeSymbol)) return s;
       const afterLine = s.lineDrawings.find((l) => l.id === id);
       if (!afterLine) return s;
       const moved =
@@ -818,8 +848,12 @@ export const useGridState = create<GridState>((set, get) => ({
         afterLine.startDate !== beforeLine.startDate ||
         afterLine.endDate !== beforeLine.endDate;
       if (!moved) return s;
+      const sym = (s.activeSymbol || "NIFTY 50").trim().toUpperCase();
+      userTouchedLineDrawingsSymbols.add(sym);
+      markLinesTouchedForSymbol(sym);
       // Record a single atomic Undo snapshot containing the pre-drag line state & persist to disk
-      LineDiskBridge.saveLinesForSymbol(s.activeSymbol, s.lineDrawings);
+      LineDiskBridge.saveLinesForSymbol(sym, s.lineDrawings);
+      committed = true;
       const safeBeforeLine: IndependentLineDrawing = {
         ...beforeLine,
         startCol: safeNonNeg(beforeLine.startCol, 0),
@@ -835,13 +869,24 @@ export const useGridState = create<GridState>((set, get) => ({
         undoStack: captureUndoSnapshot(preDragState, `Adjust ${getLineToolLabel(afterLine.type)}`),
         redoStack: [],
       };
-    }),
-  deleteLineDrawing: (id) =>
+    });
+    if (committed) {
+      const st = get();
+      st.saveCurrentScriptWorkspace(st.activeSymbol, st.timePerUnit);
+    }
+  },
+  deleteLineDrawing: (id) => {
+    let deleted = false;
     set((s) => {
       const target = s.lineDrawings.find((l) => l.id === id);
       if (!target) return s;
+      const sym = (s.activeSymbol || "NIFTY 50").trim().toUpperCase();
+      userTouchedLineDrawingsSymbols.add(sym);
+      markLinesTouchedForSymbol(sym);
+      LineDiskBridge.markLineDeleted(sym, id);
       const nextLines = s.lineDrawings.filter((l) => l.id !== id);
-      LineDiskBridge.saveLinesForSymbol(s.activeSymbol, nextLines);
+      LineDiskBridge.saveLinesForSymbol(sym, nextLines);
+      deleted = true;
       return {
         undoStack: captureUndoSnapshot(s, `Delete ${getLineToolLabel(target.type)}`),
         redoStack: [],
@@ -849,20 +894,42 @@ export const useGridState = create<GridState>((set, get) => ({
         selectedLineId: s.selectedLineId === id ? null : s.selectedLineId,
         hoveredLineId: s.hoveredLineId === id ? null : s.hoveredLineId,
       };
-    }),
-  clearAllLineDrawings: () =>
+    });
+    if (deleted) {
+      const st = get();
+      st.saveCurrentScriptWorkspace(st.activeSymbol, st.timePerUnit);
+    }
+  },
+  clearAllLineDrawings: () => {
+    let cleared = false;
     set((s) => {
-      if (s.lineDrawings.length === 0) return s;
-      LineDiskBridge.saveLinesForSymbol(s.activeSymbol, []);
+      const activeTf = s.timePerUnit || "1D";
+      const removed = s.lineDrawings.filter((l) => isLineVisibleOnTimeframe(l, activeTf));
+      if (removed.length === 0) return s;
+      const kept = s.lineDrawings.filter((l) => !isLineVisibleOnTimeframe(l, activeTf));
+      const sym = (s.activeSymbol || "NIFTY 50").trim().toUpperCase();
+      userTouchedLineDrawingsSymbols.add(sym);
+      markLinesTouchedForSymbol(sym);
+      for (const r of removed) {
+        LineDiskBridge.markLineDeleted(sym, r.id);
+      }
+      LineDiskBridge.saveLinesForSymbol(sym, kept);
+      cleared = true;
+      const removedIds = new Set(removed.map((r) => r.id));
       return {
         undoStack: captureUndoSnapshot(s, "Clear All Line Drawings"),
         redoStack: [],
-        lineDrawings: [],
-        selectedLineId: null,
-        hoveredLineId: null,
+        lineDrawings: kept,
+        selectedLineId: s.selectedLineId && removedIds.has(s.selectedLineId) ? null : s.selectedLineId,
+        hoveredLineId: s.hoveredLineId && removedIds.has(s.hoveredLineId) ? null : s.hoveredLineId,
         activeLineTool: "NONE",
       };
-    }),
+    });
+    if (cleared) {
+      const st = get();
+      st.saveCurrentScriptWorkspace(st.activeSymbol, st.timePerUnit);
+    }
+  },
   setSelectedLineId: (id) => set({ selectedLineId: id }),
   setHoveredLineId: (id) => set({ hoveredLineId: id }),
 
@@ -2596,28 +2663,38 @@ LineDiskBridge.onHydrated(() => {
   const sym = (s.activeSymbol || "NIFTY 50").trim().toUpperCase();
   const updates: Partial<GridState> = {};
 
-  if (s.lineDrawings.length === 0) {
+  // Reconcile both non-empty and empty hydrated LineDiskBridge state unless user already edited lines in this session (P0-4)
+  if (!userTouchedLineDrawingsSymbols.has(sym)) {
     const diskLines = LineDiskBridge.getLinesForSymbol(sym);
-    if (diskLines.length > 0) {
-      const activeTf = s.timePerUnit || "1D";
-      const candles = s.candles;
-      updates.lineDrawings = diskLines.map((l) => ({
-        ...l,
-        startCol:
-          l.startDate && candles.length > 0
-            ? safeNonNeg(resolveAngleDisplayCol(l.startDate, l.startCol, candles, activeTf))
-            : safeNonNeg(l.startCol, 0),
-        endCol:
-          l.endDate && candles.length > 0
-            ? safeNonNeg(resolveAngleDisplayCol(l.endDate, l.endCol, candles, activeTf))
-            : safeNonNeg(l.endCol, 0),
-      }));
+    const activeTf = s.timePerUnit || "1D";
+    const candles = s.candles;
+    const resolvedLines = diskLines.map((l) => ({
+      ...l,
+      startCol:
+        l.startDate && candles.length > 0
+          ? safeNonNeg(resolveAngleDisplayCol(l.startDate, l.startCol, candles, activeTf))
+          : safeNonNeg(l.startCol, 0),
+      endCol:
+        l.endDate && candles.length > 0
+          ? safeNonNeg(resolveAngleDisplayCol(l.endDate, l.endCol, candles, activeTf))
+          : safeNonNeg(l.endCol, 0),
+    }));
+    const currentSig = JSON.stringify(s.lineDrawings.map((l) => [l.id, l.startCol, l.startPrice, l.endCol, l.endPrice]));
+    const nextSig = JSON.stringify(resolvedLines.map((l) => [l.id, l.startCol, l.startPrice, l.endCol, l.endPrice]));
+    if (currentSig !== nextSig) {
+      updates.lineDrawings = resolvedLines;
+      if (s.selectedLineId && !resolvedLines.some((l) => l.id === s.selectedLineId)) {
+        updates.selectedLineId = null;
+      }
+      if (s.hoveredLineId && !resolvedLines.some((l) => l.id === s.hoveredLineId)) {
+        updates.hoveredLineId = null;
+      }
     }
   }
 
-  if (s.measurementScaleMode === "PRICE_TIME") {
+  if (!userTouchedMeasurementScaleSymbols.has(sym)) {
     const diskScale = LineDiskBridge.getMeasurementScaleForSymbol(sym);
-    if (diskScale !== "PRICE_TIME") {
+    if (diskScale !== s.measurementScaleMode) {
       updates.measurementScaleMode = diskScale;
     }
   }

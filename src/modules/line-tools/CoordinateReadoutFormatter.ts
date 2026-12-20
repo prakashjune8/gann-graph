@@ -300,6 +300,7 @@ export function drawClampedCalloutPill(params: {
   align?: "center" | "left" | "right";
   bgAlpha?: number;
   hasOverlayHud?: boolean;
+  overlayHudCount?: number;
   occupiedRects?: CalloutRect[];
 }): CalloutRect | null {
   const {
@@ -314,6 +315,7 @@ export function drawClampedCalloutPill(params: {
     align = "center",
     bgAlpha = 0.95,
     hasOverlayHud = false,
+    overlayHudCount,
     occupiedRects,
   } = params;
 
@@ -338,9 +340,29 @@ export function drawClampedCalloutPill(params: {
   const margin = 5;
   // Full-width top toolbar band clearance (toolbar sits at top: 34px, height: 34px -> ~44px into Q1)
   const toolbarClearBottom = bounds.top + 46;
-  // Top-right BaseUnitCornerReadout is 312px wide (+16px margin = 332px) and 48px tall (88px with overlay card)
+  // Top-right BaseUnitCornerReadout is 312px wide (+20px margin = 332px).
+  // Account for 0, 1, or 2+ stacked overlay HUD cards and narrow-viewport toolbar collision pushdown (P1-2).
+  const effectiveOverlayCount =
+    typeof overlayHudCount === "number" && Number.isFinite(overlayHudCount)
+      ? Math.max(0, Math.floor(overlayHudCount))
+      : hasOverlayHud
+      ? 1
+      : 0;
+  const isNarrowViewport = bounds.right - bounds.left < 1180;
+  const hudClearancePx =
+    effectiveOverlayCount >= 2
+      ? isNarrowViewport
+        ? 164
+        : 124
+      : effectiveOverlayCount === 1
+      ? isNarrowViewport
+        ? 124
+        : 88
+      : isNarrowViewport
+      ? 88
+      : 48;
   const rightHudLeft = bounds.right - 332;
-  const rightHudBottom = bounds.top + (hasOverlayHud ? 88 : 48);
+  const rightHudBottom = bounds.top + hudClearancePx;
 
   x = Math.max(bounds.left + margin, Math.min(bounds.right - w - margin, Math.round(x)));
   y = Math.max(toolbarClearBottom, Math.min(bounds.bottom - h - margin, Math.round(y)));
@@ -349,23 +371,25 @@ export function drawClampedCalloutPill(params: {
     y = Math.min(bounds.bottom - h - margin, rightHudBottom + 4);
   }
 
-  // Avoid overlapping previously placed callout pills in the same render pass
-  if (occupiedRects && occupiedRects.length > 0) {
-    const candidate: CalloutRect = { x, y, w, h };
-    const step = h + 4;
-    for (let attempt = 0; attempt < 4; attempt++) {
-      const collides = occupiedRects.some((r) => rectsOverlap(candidate, r));
-      if (!collides) break;
-      // Alternate nudging down then up to stay near the anchor while staying in bounds
-      const dir = attempt % 2 === 0 ? 1 : -1;
-      const mult = Math.floor(attempt / 2) + 1;
-      const nextY = y + dir * mult * step;
-      const minY = x + w > rightHudLeft ? rightHudBottom + 4 : toolbarClearBottom;
-      if (nextY >= minY && nextY <= bounds.bottom - h - margin) {
-        candidate.y = nextY;
+  // Avoid overlapping previously placed callout pills in the same render pass (P1-1: always push first pill)
+  if (occupiedRects) {
+    if (occupiedRects.length > 0) {
+      const candidate: CalloutRect = { x, y, w, h };
+      const step = h + 4;
+      for (let attempt = 0; attempt < 4; attempt++) {
+        const collides = occupiedRects.some((r) => rectsOverlap(candidate, r));
+        if (!collides) break;
+        // Alternate nudging down then up to stay near the anchor while staying in bounds
+        const dir = attempt % 2 === 0 ? 1 : -1;
+        const mult = Math.floor(attempt / 2) + 1;
+        const nextY = y + dir * mult * step;
+        const minY = x + w > rightHudLeft ? rightHudBottom + 4 : toolbarClearBottom;
+        if (nextY >= minY && nextY <= bounds.bottom - h - margin) {
+          candidate.y = nextY;
+        }
       }
+      y = candidate.y;
     }
-    y = candidate.y;
     occupiedRects.push({ x, y, w, h });
   }
 

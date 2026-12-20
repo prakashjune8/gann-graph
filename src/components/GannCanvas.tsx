@@ -44,6 +44,7 @@ import {
   hitTestIndependentLines,
   getLineToolLabel,
   isTwoPointLineTool,
+  safeNonNeg,
   formatAnchorCoordinate,
   drawClampedCalloutPill,
   PendingLinePreview,
@@ -340,17 +341,33 @@ export const GannCanvas: React.FC = () => {
   const [isDraggingLine, setIsDraggingLine] = useState(false);
   const [lineHoverCursor, setLineHoverCursor] = useState<string | null>(null);
 
-  // Clear pending Trendline start point & active line drag whenever activeLineTool, activeSymbol, or timePerUnit changes
+  // Clear pending Trendline start point & revert any active in-flight line drag whenever activeLineTool, activeSymbol, or timePerUnit changes (P1-4)
   useEffect(() => {
+    const revertInFlightDrag = () => {
+      const drag = draggingLineRef.current;
+      if (!drag) return;
+      draggingLineRef.current = null;
+      const st = useGridState.getState();
+      if (st.lineDrawings.some((l) => l.id === drag.lineId)) {
+        st.updateLineDrawingLive(drag.lineId, {
+          startCol: drag.beforeLine.startCol,
+          startPrice: drag.beforeLine.startPrice,
+          startDate: drag.beforeLine.startDate,
+          endCol: drag.beforeLine.endCol,
+          endPrice: drag.beforeLine.endPrice,
+          endDate: drag.beforeLine.endDate,
+        });
+      }
+    };
+    revertInFlightDrag();
     pendingLineStartRef.current = null;
     linePreviewRef.current = null;
-    draggingLineRef.current = null;
     setHasPendingLineStart(false);
     setIsDraggingLine(false);
     return () => {
+      revertInFlightDrag();
       pendingLineStartRef.current = null;
       linePreviewRef.current = null;
-      draggingLineRef.current = null;
     };
   }, [activeLineTool, activeSymbol, timePerUnit]);
   const prevInOverlayCursorRef = useRef<boolean>(false);
@@ -1549,6 +1566,7 @@ export const GannCanvas: React.FC = () => {
         currentTimeframe: timePerUnit || "1D",
         measurementScaleMode,
         hasOverlayHud: transparentOverlay.enabled || master360Circle.enabled,
+        overlayHudCount: (transparentOverlay.enabled ? 1 : 0) + (master360Circle.enabled ? 1 : 0),
         selectedLineId,
         hoveredLineId,
         baseUnit,
@@ -2469,6 +2487,7 @@ export const GannCanvas: React.FC = () => {
         currentTimeframe: timePerUnit || "1D",
         measurementScaleMode,
         hasOverlayHud: transparentOverlay.enabled || master360Circle.enabled,
+        overlayHudCount: (transparentOverlay.enabled ? 1 : 0) + (master360Circle.enabled ? 1 : 0),
         baseUnit,
         q1ClipLeft,
         q1ClipTop: topRulerClip,
@@ -3611,6 +3630,7 @@ export const GannCanvas: React.FC = () => {
         }
         if (useGridState.getState().undoStack.length === 0) return;
         e.preventDefault();
+        MenuBarController.closeAll();
         const undone = undoLastChange();
         if (undone) {
           MenuBarController.showToast(`↩ Undid: ${undone}`);
@@ -3631,6 +3651,7 @@ export const GannCanvas: React.FC = () => {
         }
         if (useGridState.getState().redoStack.length === 0) return;
         e.preventDefault();
+        MenuBarController.closeAll();
         const redone = redoLastChange();
         if (redone) {
           MenuBarController.showToast(`↪ Redid: ${redone}`);
@@ -3875,21 +3896,6 @@ export const GannCanvas: React.FC = () => {
       const rect = container.getBoundingClientRect();
       const screenX = e.clientX - rect.left;
       const screenY = e.clientY - rect.top;
-      // Reject clicks landing on axis rulers or outside Quadrant I (P1-1)
-      const leftMargin = showLeftAxis ? 84 : 0;
-      const rightMargin = showRightAxis ? 88 : 0;
-      const topMargin = showTopAxis ? 30 : 0;
-      const bottomMargin = showBottomAxis ? 32 : 0;
-      if (
-        screenX < leftMargin ||
-        screenX > rect.width - rightMargin ||
-        screenY < topMargin ||
-        screenY > rect.height - bottomMargin ||
-        screenX < pan.x ||
-        screenY > pan.y
-      ) {
-        return;
-      }
       const q1L = Math.max(showLeftAxis ? 84 : 0, Math.round(pan.x));
       const q1R = Math.round(rect.width - (showRightAxis ? 88 : 0));
       const q1T = showTopAxis ? 30 : 0;
@@ -4288,19 +4294,31 @@ export const GannCanvas: React.FC = () => {
         });
       } else if (isTwoPointLineTool(before.type)) {
         if (drag.part === "START") {
-          updateLineDrawingLive(drag.lineId, {
-            startCol: currCol,
-            startPrice: currPrice,
-            startDate: toDragDate(currCol),
-            endCol: drag.resolvedEndCol,
-          });
+          const otherPt = worldToScreen(
+            drag.resolvedEndCol * baseUnit,
+            priceToWorldY(safeNonNeg(before.endPrice))
+          );
+          if (Math.hypot(screenX - otherPt.x, screenY - otherPt.y) >= 2) {
+            updateLineDrawingLive(drag.lineId, {
+              startCol: currCol,
+              startPrice: currPrice,
+              startDate: toDragDate(currCol),
+              endCol: drag.resolvedEndCol,
+            });
+          }
         } else if (drag.part === "END") {
-          updateLineDrawingLive(drag.lineId, {
-            startCol: drag.resolvedStartCol,
-            endCol: currCol,
-            endPrice: currPrice,
-            endDate: toDragDate(currCol),
-          });
+          const otherPt = worldToScreen(
+            drag.resolvedStartCol * baseUnit,
+            priceToWorldY(safeNonNeg(before.startPrice))
+          );
+          if (Math.hypot(screenX - otherPt.x, screenY - otherPt.y) >= 2) {
+            updateLineDrawingLive(drag.lineId, {
+              startCol: drag.resolvedStartCol,
+              endCol: currCol,
+              endPrice: currPrice,
+              endDate: toDragDate(currCol),
+            });
+          }
         } else {
           // Translate entire Trendline using active-timeframe resolved columns while clamping inside Quadrant I (>= 0)
           const minCol = Math.min(drag.resolvedStartCol, drag.resolvedEndCol);
@@ -4324,20 +4342,28 @@ export const GannCanvas: React.FC = () => {
       return;
     }
 
-    // Live Dashed Preview when an Independent Line Tool is armed
+    // Live Dashed Preview when an Independent Line Tool is armed (strictly inside Quadrant I & inside active rulers — P1-3)
     if (activeLineTool !== "NONE") {
-      const world = screenToWorld(screenX, screenY);
-      const col = Math.max(0, activeLineTool === "VERTICAL" ? Math.round(world.x / baseUnit) : world.x / baseUnit);
-      const price = Math.max(0, worldToPrice(world.y));
-      const st = pendingLineStartRef.current;
-      linePreviewRef.current = {
-        type: activeLineTool,
-        startCol: st ? st.col : col,
-        startPrice: st ? st.price : price,
-        cursorCol: col,
-        cursorPrice: price,
-        hasStartPoint: Boolean(st),
-      };
+      const q1L = Math.max(showLeftAxis ? 84 : 0, Math.round(pan.x));
+      const q1R = Math.round(rect.width - (showRightAxis ? 88 : 0));
+      const q1T = showTopAxis ? 30 : 0;
+      const q1B = Math.min(rect.height - (showBottomAxis ? 32 : 0), Math.round(pan.y));
+      if (screenX < q1L || screenX > q1R || screenY < q1T || screenY > q1B) {
+        linePreviewRef.current = null;
+      } else {
+        const world = screenToWorld(screenX, screenY);
+        const col = Math.max(0, activeLineTool === "VERTICAL" ? Math.round(world.x / baseUnit) : world.x / baseUnit);
+        const price = Math.max(0, worldToPrice(world.y));
+        const st = pendingLineStartRef.current;
+        linePreviewRef.current = {
+          type: activeLineTool,
+          startCol: st ? st.col : col,
+          startPrice: st ? st.price : price,
+          cursorCol: col,
+          cursorPrice: price,
+          hasStartPoint: Boolean(st),
+        };
+      }
     } else if (linePreviewRef.current !== null) {
       linePreviewRef.current = null;
     }
@@ -4832,6 +4858,9 @@ export const GannCanvas: React.FC = () => {
             fontSize: "10.5px",
             color: "#1E2A24",
             whiteSpace: "nowrap",
+            maxWidth: "calc(100vw - 24px)",
+            overflow: "hidden",
+            textOverflow: "ellipsis",
           }}
         >
           <strong>✏️ {getLineToolLabel(activeLineTool).toUpperCase()}:</strong>
@@ -4883,6 +4912,8 @@ export const GannCanvas: React.FC = () => {
               : "Click anywhere in Quadrant I to place Vertical Line"}
           </span>
           <button
+            type="button"
+            aria-label="Done drawing line"
             onClick={() => setActiveLineTool("NONE")}
             style={{
               padding: "2px 8px",
@@ -5061,6 +5092,9 @@ export const GannCanvas: React.FC = () => {
             fontSize: "10.5px",
             color: "#1E2A24",
             whiteSpace: "nowrap",
+            maxWidth: "calc(100vw - 24px)",
+            overflow: "hidden",
+            textOverflow: "ellipsis",
           }}
         >
           <span

@@ -193,6 +193,7 @@ const wsTouchedCustomAnglesSymbols = new Set<string>();
 const wsDeletedAngleIdsBySymbol = new Map<string, Set<string>>();
 const wsClearedAnglesSymbols = new Set<string>();
 const wsTouchedSeedsSymbols = new Set<string>();
+const wsTouchedLineDrawingsSymbols = new Set<string>();
 const wsSessionResetSymbols = new Set<string>();
 
 export function markScaleTouchedForSymbol(symbol: string): void {
@@ -213,6 +214,13 @@ export function markSeedsTouchedForSymbol(symbol: string): void {
   const key = normalizeSymbol(symbol);
   if (key && !isExcludedSymbol(key) && !wsHydratedFromDesktop) {
     wsTouchedSeedsSymbols.add(key);
+  }
+}
+
+export function markLinesTouchedForSymbol(symbol: string): void {
+  const key = normalizeSymbol(symbol);
+  if (key && !isExcludedSymbol(key) && !wsHydratedFromDesktop) {
+    wsTouchedLineDrawingsSymbols.add(key);
   }
 }
 
@@ -374,7 +382,11 @@ async function hydrateWorkspacesFromDesktopDisk(): Promise<void> {
                 : loc.tieredSeeds?.length
                 ? loc.tieredSeeds
                 : diskBase.tieredSeeds || [],
-              lineDrawings: loc.lineDrawings?.length ? loc.lineDrawings : diskBase.lineDrawings || [],
+              lineDrawings: wsTouchedLineDrawingsSymbols.has(dirtySym)
+                ? sanitizeLineDrawingsList(loc.lineDrawings)
+                : loc.lineDrawings?.length
+                ? sanitizeLineDrawingsList(loc.lineDrawings)
+                : sanitizeLineDrawingsList(diskBase.lineDrawings),
               transparentOverlay:
                 loc.transparentOverlay?.enabled || wsTouchedOverlaySymbols.has(dirtySym)
                   ? sanitizeTransparentOverlayConfig(loc.transparentOverlay)
@@ -438,6 +450,7 @@ async function hydrateWorkspacesFromDesktopDisk(): Promise<void> {
       wsDeletedAngleIdsBySymbol.clear();
       wsClearedAnglesSymbols.clear();
       wsTouchedSeedsSymbols.clear();
+      wsTouchedLineDrawingsSymbols.clear();
       wsHydratedFromDesktop = true;
       if (hadDirty) {
         flushWorkspacesToDesktopDisk();
@@ -547,7 +560,7 @@ export function saveScriptWorkspace(symbol: string, snap: ScriptWorkspaceSnapsho
     customScaleLocked: isLocked,
     scaleLockMode: isLocked ? "CUSTOM" : "AUTO_FIT",
     tieredSeeds: cleanTiered,
-    customAngles: sanitizeCustomAnglesList(snap.customAngles),
+    customAngles: sanitizeCustomAnglesList(snap?.customAngles),
     lineDrawings: cleanLines,
     measurementScaleMode: sanitizeMeasurementScaleMode(snap.measurementScaleMode),
     transparentOverlay: sanitizeTransparentOverlayConfig(snap.transparentOverlay),
@@ -710,7 +723,7 @@ export function loadScriptWorkspace(symbol: string): ScriptWorkspaceSnapshot | n
     customScaleLocked: migratedCustomScaleLocked,
     scaleLockMode: migratedScaleLockMode,
     tieredSeeds: cleanTiered,
-    customAngles: sanitizeCustomAnglesList(snap.customAngles),
+    customAngles: sanitizeCustomAnglesList(snap?.customAngles),
     lineDrawings: cleanLines,
     measurementScaleMode: cleanScaleMode,
     transparentOverlay: sanitizeTransparentOverlayConfig(snap?.transparentOverlay),

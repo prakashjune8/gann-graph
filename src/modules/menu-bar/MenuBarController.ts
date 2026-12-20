@@ -7,6 +7,7 @@ import {
   MeasurementScaleMode,
   getDefaultLineColor,
   getLineToolLabel,
+  isLineVisibleOnTimeframe,
 } from "../line-tools";
 import { MenuBarUISupport } from "./MenuBarUISupport";
 
@@ -121,7 +122,7 @@ export const FRONTLINE_SHELF_SPECS: FrontlineShelfSpec[] = [
     id: "LINES",
     icon: "╱",
     label: "Lines",
-    title: "Independent Line Tools: Standard Trendline, Horizontal Line, Vertical Line & Precision Crosshair (Quadrant I)",
+    title: "Independent Line Tools: Standard Trendline, Ray, Extended Line, Horizontal Line, Vertical Line & Precision Crosshair (Quadrant I)",
     accentColor: "#0F766E",
     activeBg: "#CCFBF1",
   },
@@ -330,9 +331,11 @@ class MenuBarControllerClass {
 
   public clearAllLines(): void {
     const store = useGridState.getState();
-    if (store.lineDrawings.length === 0) return;
-    const count = store.lineDrawings.length;
+    const activeTf = store.timePerUnit || "1D";
+    const count = store.lineDrawings.filter((l) => isLineVisibleOnTimeframe(l, activeTf)).length;
+    if (count === 0) return;
     store.clearAllLineDrawings();
+    this.closeAll();
     this.showActionToast(`🧹 Cleared ${count} line${count > 1 ? "s" : ""}`);
   }
 

@@ -41,6 +41,7 @@ import {
 } from "../modules/menu-bar";
 import {
   MeasurementScaleMode,
+  isLineVisibleOnTimeframe,
   safeNonNeg,
   formatInrPrice,
   formatCoordDateTime,
@@ -57,8 +58,9 @@ const LineDrawingsPopoverList: React.FC<{
   const lineDrawings = useGridState((s) => s.lineDrawings);
   const candles = useGridState((s) => s.candles);
   const timePerUnit = useGridState((s) => s.timePerUnit);
-  if (lineDrawings.length === 0) return null;
   const activeTf = timePerUnit || "1D";
+  const visibleLines = lineDrawings.filter((ln) => isLineVisibleOnTimeframe(ln, activeTf));
+  if (visibleLines.length === 0) return null;
   return (
     <div
       style={{
@@ -69,7 +71,7 @@ const LineDrawingsPopoverList: React.FC<{
         gap: "3px",
       }}
     >
-      {lineDrawings.map((ln, idx) => {
+      {visibleLines.map((ln, idx) => {
         const isSel = ln.id === selectedLineId;
         const icon =
           ln.type === "HORIZONTAL"
@@ -165,9 +167,12 @@ const LineDrawingsPopoverList: React.FC<{
               </span>
             </div>
             <button
+              type="button"
+              aria-label={`Delete ${name} #${idx + 1}`}
               onClick={(e) => {
                 e.stopPropagation();
                 useGridState.getState().deleteLineDrawing(ln.id);
+                MenuBarController.showToast(`🗑 Removed ${name} #${idx + 1}`);
               }}
               title={`Delete ${name} #${idx + 1} (undoable with Ctrl+Z)`}
               style={{
@@ -911,7 +916,9 @@ export const DraftingToolbar: React.FC<DraftingToolbarProps> = ({
   const timePerUnit = useGridState((s) => s.timePerUnit);
   const isTransparentOverlayEnabled = useGridState((s) => s.transparentOverlay.enabled);
   const isMaster360Enabled = useGridState((s) => s.master360Circle.enabled);
-  const lineDrawingsCount = useGridState((s) => s.lineDrawings.length);
+  const lineDrawingsCount = useGridState((s) =>
+    s.lineDrawings.filter((l) => isLineVisibleOnTimeframe(l, s.timePerUnit || "1D")).length
+  );
   const activeLineTool = useGridState((s) => s.activeLineTool);
   const selectedLineId = useGridState((s) => s.selectedLineId);
   const measurementScaleMode = useGridState((s) => s.measurementScaleMode);
@@ -1633,6 +1640,10 @@ export const DraftingToolbar: React.FC<DraftingToolbarProps> = ({
         {/* 1b. DEDICATED FRONTLINE LINE TOOLS MENU (Driven by MenuBarController + LineToolsEngine) */}
         <div style={{ position: "relative" }}>
           <button
+            type="button"
+            aria-expanded={openMenu === "LINES"}
+            aria-haspopup="menu"
+            aria-label="Line Tools menu"
             onClick={() => {
               setIsMoreMenuOpen(false);
               MenuBarController.toggleFrontline("LINES");
@@ -1683,6 +1694,7 @@ export const DraftingToolbar: React.FC<DraftingToolbarProps> = ({
                 left: 0,
                 marginTop: "6px",
                 width: "242px",
+                maxWidth: "calc(100vw - 24px)",
                 maxHeight: "calc(100vh - var(--gann-toolbar-bottom, 96px) - 48px)",
                 overflowY: "auto",
                 backgroundColor: "#FAF9F5",
@@ -1738,7 +1750,11 @@ export const DraftingToolbar: React.FC<DraftingToolbarProps> = ({
                 >
                   {getLabel("lines.MEASUREMENT_SCALE", "MEASUREMENT SCALE")}
                 </span>
-                <div style={{ display: "grid", gridTemplateColumns: "repeat(3, 1fr)", gap: "3px" }}>
+                <div
+                  role="radiogroup"
+                  aria-label="Measurement Scale Mode"
+                  style={{ display: "grid", gridTemplateColumns: "repeat(3, 1fr)", gap: "3px" }}
+                >
                   {(
                     [
                       {
@@ -1765,6 +1781,9 @@ export const DraftingToolbar: React.FC<DraftingToolbarProps> = ({
                     return (
                       <button
                         key={opt.id}
+                        type="button"
+                        role="radio"
+                        aria-checked={isSelectedMode}
                         onClick={() => MenuBarController.selectMeasurementScale(opt.id)}
                         onContextMenu={onRenameContext(opt.labelKey, opt.defaultLabel, `Measurement Mode: ${opt.defaultLabel}`)}
                         title={`${opt.title} — Click to arm measurement line`}
@@ -1793,6 +1812,8 @@ export const DraftingToolbar: React.FC<DraftingToolbarProps> = ({
                 return (
                   <button
                     key={`menu-${lt.id}`}
+                    type="button"
+                    aria-pressed={isArmed}
                     onClick={() => MenuBarController.toggleLineTool(lt.id)}
                     onContextMenu={onRenameContext(ltKey, lt.label, `Line Tool: ${lt.label}`)}
                     title={`${lt.desc} (Right-click to rename)`}
@@ -1824,6 +1845,8 @@ export const DraftingToolbar: React.FC<DraftingToolbarProps> = ({
               })}
 
               <button
+                type="button"
+                aria-pressed={showCrosshair}
                 onClick={() => toggleCrosshair()}
                 onContextMenu={onRenameContext("lines.CROSSHAIR", "Precision Crosshair", "Precision Crosshair Tool")}
                 title="Toggle Precision Crosshair reticle on chart (Right-click to rename)"
@@ -1864,8 +1887,10 @@ export const DraftingToolbar: React.FC<DraftingToolbarProps> = ({
                   <div style={{ display: "flex", gap: "4px" }}>
                     {selectedLineId && (
                       <button
+                        type="button"
                         onClick={() => MenuBarController.removeSelectedLine()}
-                        title="Delete the currently selected line (or press Delete)"
+                        onContextMenu={onRenameContext("lines.DELETE_SELECTED", "Delete Selected", "Delete Selected Line Button")}
+                        title="Delete the currently selected line (or press Delete; right-click to rename)"
                         style={{
                           ...buttonStyle,
                           flex: 1,
@@ -1878,13 +1903,15 @@ export const DraftingToolbar: React.FC<DraftingToolbarProps> = ({
                           fontWeight: "bold",
                         }}
                       >
-                        🗑 Delete Selected
+                        🗑 {getLabel("lines.DELETE_SELECTED", "Delete Selected")}
                       </button>
                     )}
                     {lineDrawingsCount > 0 && (
                       <button
+                        type="button"
                         onClick={() => MenuBarController.clearAllLines()}
-                        title="Delete all independent lines (undoable with Ctrl+Z)"
+                        onContextMenu={onRenameContext("lines.DELETE_ALL", "Delete All", "Delete All Lines Button")}
+                        title="Delete all independent lines in this timeframe lane (undoable with Ctrl+Z; right-click to rename)"
                         style={{
                           ...buttonStyle,
                           flex: 1,
@@ -1896,7 +1923,7 @@ export const DraftingToolbar: React.FC<DraftingToolbarProps> = ({
                           color: "#991B1B",
                         }}
                       >
-                        Delete All ({lineDrawingsCount})
+                        {getLabel("lines.DELETE_ALL", "Delete All")} ({lineDrawingsCount})
                       </button>
                     )}
                   </div>
@@ -2573,6 +2600,9 @@ export const DraftingToolbar: React.FC<DraftingToolbarProps> = ({
         <div ref={moreMenuRef} style={{ position: "relative", display: "inline-flex" }}>
         <button
           type="button"
+          aria-expanded={isMoreMenuOpen}
+          aria-haspopup="menu"
+          aria-label="Workspace and Vault actions"
           onClick={() => {
             MenuBarController.closeAll();
             setIsMoreMenuOpen((prev) => !prev);

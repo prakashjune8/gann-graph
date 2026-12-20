@@ -76,6 +76,8 @@ export const MENU_LABEL_DEFINITIONS: readonly MenuLabelDefinition[] = [
   { key: "lines.HORIZONTAL", group: "LINES", defaultLabel: "Horizontal Line", description: "Horizontal price line tool" },
   { key: "lines.VERTICAL", group: "LINES", defaultLabel: "Vertical Line", description: "Vertical time line tool" },
   { key: "lines.CROSSHAIR", group: "LINES", defaultLabel: "Precision Crosshair", description: "Precision Crosshair toggle button" },
+  { key: "lines.DELETE_SELECTED", group: "LINES", defaultLabel: "Delete Selected", description: "Delete selected line button" },
+  { key: "lines.DELETE_ALL", group: "LINES", defaultLabel: "Delete All", description: "Delete all lines in active lane button" },
 
   // Seeds Shelf Components
   { key: "seeds.HEADER", group: "SEEDS", defaultLabel: "3-TIER MANUAL SEEDS", description: "Seeds panel title header" },

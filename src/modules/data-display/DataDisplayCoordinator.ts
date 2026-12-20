@@ -621,9 +621,17 @@ class DataDisplayCoordinatorEngine {
 
     this.state.activeSymbol = symbol;
     this.state.activeTimeframe = targetTf;
-    // Synchronously clear Undo/Redo stacks and outgoing symbol's customAngles before switching activeSymbol
+    // Synchronously clear Undo/Redo stacks and outgoing symbol's drawings before switching activeSymbol
     // so an in-flight Ctrl+Z or store mutation can never write Script A's drawings under Script B's key (P0-4, P0-5)
-    useGridState.setState({ undoStack: [], redoStack: [], customAngles: [] });
+    useGridState.setState({
+      undoStack: [],
+      redoStack: [],
+      customAngles: [],
+      lineDrawings: [],
+      selectedLineId: null,
+      hoveredLineId: null,
+      activeLineTool: "NONE",
+    });
     gridStore.setActiveSymbol(symbol);
     if (typeof localStorage !== "undefined") {
       localStorage.setItem("gann_active_timeframe", targetTf);

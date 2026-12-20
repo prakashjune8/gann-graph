@@ -21,6 +21,7 @@ class LineDiskBridgeClass {
   private isHydrating = false;
   private dirtySymbols = new Set<string>();
   private clearedSymbols = new Set<string>();
+  private deletedIdsBySymbol = new Map<string, Set<string>>();
   private dirtyScaleSymbols = new Set<string>();
   private hydrationListeners = new Set<HydrationCallback>();
   private writeInFlight = false;
@@ -96,7 +97,14 @@ class LineDiskBridgeClass {
   }
 
   private flushDesktopDiskSerialized(): void {
-    if (!this.hasHydratedFromDesktop || typeof window === "undefined") return;
+    if (typeof window === "undefined") return;
+    if (!this.hasHydratedFromDesktop) {
+      // Lazy retry if pywebview API became available after initial fallback timers (P1-6)
+      if (typeof (window as any)?.pywebview?.api?.load_line_drawings === "function") {
+        void this.hydrateFromDesktopDisk();
+      }
+      return;
+    }
     const saver = (window as any)?.pywebview?.api?.save_line_drawings;
     if (typeof saver !== "function") return;
 
@@ -142,20 +150,24 @@ class LineDiskBridgeClass {
               merged[this.normalizeSymbol(sym)] = clean;
             }
           }
-          // Preserve any local mutations made before hydration settled (additive merge unless explicitly cleared — P1-8)
+          // Preserve any local mutations made before hydration settled (additive merge with ID tombstones — P0-3)
           for (const dirtySym of this.dirtySymbols) {
             if (this.clearedSymbols.has(dirtySym)) {
               delete merged[dirtySym];
             } else if (this.bySymbol[dirtySym] && this.bySymbol[dirtySym].length > 0) {
               const localList = this.bySymbol[dirtySym];
               const localIds = new Set(localList.map((l) => l.id));
-              const diskRemainder = (merged[dirtySym] || []).filter((l) => !localIds.has(l.id));
+              const deletedIds = this.deletedIdsBySymbol.get(dirtySym);
+              const diskRemainder = (merged[dirtySym] || []).filter(
+                (l) => !localIds.has(l.id) && (!deletedIds || !deletedIds.has(l.id))
+              );
               merged[dirtySym] = [...diskRemainder, ...localList];
             } else {
               delete merged[dirtySym];
             }
           }
           this.clearedSymbols.clear();
+          this.deletedIdsBySymbol.clear();
           this.bySymbol = merged;
         }
         if (res.measurementScaleBySymbol && typeof res.measurementScaleBySymbol === "object") {
@@ -178,19 +190,20 @@ class LineDiskBridgeClass {
           this.measurementScaleBySymbol = mergedScale;
         }
         this.writeLocalStorage();
-      }
-      this.hasHydratedFromDesktop = true;
-      this.cleanupHydrationHooks();
-      if (this.dirtySymbols.size > 0 || this.dirtyScaleSymbols.size > 0) {
-        this.dirtySymbols.clear();
-        this.dirtyScaleSymbols.clear();
-        this.flushDesktopDiskSerialized();
-      }
-      for (const cb of this.hydrationListeners) {
-        try {
-          cb({ ...this.bySymbol });
-        } catch {
-          // Ignore callback errors
+        // Only mark hydrated and flush when disk read actually succeeded (P1-6)
+        this.hasHydratedFromDesktop = true;
+        this.cleanupHydrationHooks();
+        if (this.dirtySymbols.size > 0 || this.dirtyScaleSymbols.size > 0) {
+          this.dirtySymbols.clear();
+          this.dirtyScaleSymbols.clear();
+          this.flushDesktopDiskSerialized();
+        }
+        for (const cb of this.hydrationListeners) {
+          try {
+            cb({ ...this.bySymbol });
+          } catch {
+            // Ignore callback errors
+          }
         }
       }
     } catch {
@@ -236,6 +249,20 @@ class LineDiskBridgeClass {
     return list ? list.map((l) => ({ ...l })) : [];
   }
 
+  public markLineDeleted(symbol: string, lineId: string): void {
+    const key = this.normalizeSymbol(symbol);
+    if (!key || !lineId || !isPermittedIndianInstrument(key)) return;
+    if (!this.hasHydratedFromDesktop) {
+      let set = this.deletedIdsBySymbol.get(key);
+      if (!set) {
+        set = new Set<string>();
+        this.deletedIdsBySymbol.set(key, set);
+      }
+      set.add(lineId);
+      this.dirtySymbols.add(key);
+    }
+  }
+
   public saveLinesForSymbol(symbol: string, lines: readonly IndependentLineDrawing[]): void {
     const key = this.normalizeSymbol(symbol);
     if (!key || !isPermittedIndianInstrument(key)) return;
@@ -243,6 +270,12 @@ class LineDiskBridgeClass {
     if (clean.length > 0) {
       this.bySymbol[key] = clean;
       this.clearedSymbols.delete(key);
+      const deletedSet = this.deletedIdsBySymbol.get(key);
+      if (deletedSet) {
+        for (const l of clean) {
+          deletedSet.delete(l.id);
+        }
+      }
     } else {
       delete this.bySymbol[key];
       if (!this.hasHydratedFromDesktop) {
@@ -252,6 +285,9 @@ class LineDiskBridgeClass {
     this.writeLocalStorage();
     if (!this.hasHydratedFromDesktop) {
       this.dirtySymbols.add(key);
+      if (typeof window !== "undefined" && typeof (window as any)?.pywebview?.api?.load_line_drawings === "function") {
+        void this.hydrateFromDesktopDisk();
+      }
     } else {
       this.flushDesktopDiskSerialized();
     }
@@ -275,6 +311,9 @@ class LineDiskBridgeClass {
     this.writeLocalStorage();
     if (!this.hasHydratedFromDesktop) {
       this.dirtyScaleSymbols.add(key);
+      if (typeof window !== "undefined" && typeof (window as any)?.pywebview?.api?.load_line_drawings === "function") {
+        void this.hydrateFromDesktopDisk();
+      }
     } else {
       this.flushDesktopDiskSerialized();
     }
