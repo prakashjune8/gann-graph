@@ -7,6 +7,8 @@ import {
   MenuLabelGroup,
   MenuLabelRegistry,
   useMenuLabels,
+  sanitizeMenuLabel,
+  getMaxLabelLengthForKey,
 } from "./MenuLabelRegistry";
 
 export interface QuickRenameTarget {
@@ -36,14 +38,14 @@ export const QuickRenameDialog: React.FC<QuickRenameDialogProps> = ({
   const inputRef = useRef<HTMLInputElement | null>(null);
 
   useEffect(() => {
-    if (target) {
-      setDraft(target.currentLabel);
-      setConfirmMode("NONE");
-      setTimeout(() => {
-        inputRef.current?.focus();
-        inputRef.current?.select();
-      }, 20);
-    }
+    if (!target) return;
+    setDraft(target.currentLabel);
+    setConfirmMode("NONE");
+    const timer = setTimeout(() => {
+      inputRef.current?.focus();
+      inputRef.current?.select();
+    }, 20);
+    return () => clearTimeout(timer);
   }, [target]);
 
   useEffect(() => {
@@ -57,15 +59,31 @@ export const QuickRenameDialog: React.FC<QuickRenameDialogProps> = ({
         } else {
           onClose();
         }
+      } else if (e.key === "Enter" && confirmMode !== "NONE") {
+        e.preventDefault();
+        e.stopPropagation();
+        if (confirmMode === "RENAME") {
+          const clean = sanitizeMenuLabel(target.key, draft);
+          if (clean.length > 0 && clean !== target.currentLabel) {
+            const ok = MenuLabelRegistry.setLabel(target.key, clean, target.defaultLabel);
+            if (ok) onConfirmed(`✏️ Renamed "${target.currentLabel}" → "${clean}"`);
+          }
+          onClose();
+        } else if (confirmMode === "RESET") {
+          const ok = MenuLabelRegistry.resetLabel(target.key);
+          if (ok) onConfirmed(`↩ Restored default name "${target.defaultLabel}"`);
+          onClose();
+        }
       }
     };
     window.addEventListener("keydown", onKey, true);
     return () => window.removeEventListener("keydown", onKey, true);
-  }, [target, confirmMode, onClose]);
+  }, [target, confirmMode, draft, onClose, onConfirmed]);
 
   if (!target) return null;
 
-  const trimmed = draft.trim();
+  const trimmed = sanitizeMenuLabel(target.key, draft);
+  const maxLen = getMaxLabelLengthForKey(target.key);
   const isChanged = trimmed.length > 0 && trimmed !== target.currentLabel;
   const isCustom = target.currentLabel !== target.defaultLabel;
 
@@ -92,6 +110,9 @@ export const QuickRenameDialog: React.FC<QuickRenameDialogProps> = ({
 
   return createPortal(
     <div
+      role="dialog"
+      aria-modal="true"
+      aria-label="Rename Menu Component"
       data-rename-dialog="true"
       onMouseDown={(e) => {
         if (e.target === e.currentTarget) onClose();
@@ -165,7 +186,7 @@ export const QuickRenameDialog: React.FC<QuickRenameDialogProps> = ({
             <input
               ref={inputRef}
               type="text"
-              maxLength={48}
+              maxLength={maxLen}
               value={draft}
               onChange={(e) => setDraft(e.target.value)}
               onKeyDown={(e) => {
@@ -395,6 +416,7 @@ const GROUP_ORDER: MenuLabelGroup[] = [
   "OVERLAYS",
   "SHEETS",
   "TIME_CYCLES",
+  "TIME_BY_DEGREES",
   "SCALING",
 ];
 
@@ -425,6 +447,7 @@ export const RenameMenuManagerModal: React.FC<RenameManagerModalProps> = ({
     const onKey = (e: KeyboardEvent) => {
       if (e.key === "Escape") {
         e.preventDefault();
+        e.stopPropagation();
         if (confirmResetAll) {
           setConfirmResetAll(false);
         } else {
@@ -432,8 +455,8 @@ export const RenameMenuManagerModal: React.FC<RenameManagerModalProps> = ({
         }
       }
     };
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
+    window.addEventListener("keydown", onKey, true);
+    return () => window.removeEventListener("keydown", onKey, true);
   }, [isOpen, quickTarget, confirmResetAll, onClose]);
 
   if (!isOpen) return null;
@@ -444,6 +467,10 @@ export const RenameMenuManagerModal: React.FC<RenameManagerModalProps> = ({
   return createPortal(
     <>
       <div
+        role="dialog"
+        aria-modal="true"
+        aria-label="Rename Frontline Menus and Components"
+        data-rename-dialog="true"
         onMouseDown={(e) => {
           if (e.target === e.currentTarget) onClose();
         }}
@@ -520,6 +547,8 @@ export const RenameMenuManagerModal: React.FC<RenameManagerModalProps> = ({
                   ? "Timeframe"
                   : g === "TIME_CYCLES"
                   ? "Cycles"
+                  : g === "TIME_BY_DEGREES"
+                  ? "☉ TBD"
                   : g === "SHEETS"
                   ? "Sheet"
                   : g.charAt(0) + g.slice(1).toLowerCase();

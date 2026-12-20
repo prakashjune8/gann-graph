@@ -78,17 +78,19 @@ export const MenuBarUISupport = {
     isCollapsed: boolean;
   }): React.CSSProperties {
     const leftOffset = opts.showLeftAxis ? 90 : 10;
-    const rightReserve = (opts.showRightAxis ? 96 : 16) + 324;
+    const rightEdgeMargin = opts.showRightAxis ? 96 : 12;
+    const isNarrow = typeof window !== "undefined" && window.innerWidth < 1024;
     return {
       position: "absolute",
       top: opts.showTopAxis ? 34 : 8,
       left: leftOffset,
-      maxWidth: opts.isCollapsed ? "auto" : `calc(100vw - ${leftOffset + rightReserve}px)`,
-      height: "34px",
+      maxWidth: opts.isCollapsed ? "auto" : `calc(100vw - ${leftOffset + rightEdgeMargin}px)`,
+      minHeight: "34px",
+      height: isNarrow && !opts.isCollapsed ? "auto" : "34px",
       boxSizing: "border-box",
       display: "flex",
       alignItems: "center",
-      flexWrap: "nowrap",
+      flexWrap: isNarrow && !opts.isCollapsed ? "wrap" : "nowrap",
       gap: "3px",
       backgroundColor: MENU_BAR_THEME.surfaceGlass,
       backdropFilter: "blur(8px)",
@@ -142,6 +144,9 @@ export const MenuBarUISupport = {
       borderRadius: "5px",
       cursor: "pointer",
       whiteSpace: "nowrap",
+      maxWidth: "152px",
+      overflow: "hidden",
+      textOverflow: "ellipsis",
       transition: "background-color 0.14s ease, border-color 0.14s ease, color 0.14s ease",
       flexShrink: 0,
     };
@@ -360,6 +365,11 @@ export function useMenuBarLayout(
     return () => {
       ro?.disconnect();
       window.removeEventListener("resize", update);
+      if (typeof document !== "undefined" && !document.getElementById("gann-drafting-toolbar")) {
+        const root = document.documentElement;
+        root.style.setProperty("--gann-toolbar-bottom", `${showTopAxis ? 34 : 8}px`);
+        root.style.setProperty("--gann-toolbar-height", "0px");
+      }
     };
   }, [toolbarRef, showTopAxis, showLeftAxis, isCollapsed]);
 

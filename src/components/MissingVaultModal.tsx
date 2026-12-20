@@ -1,4 +1,4 @@
-import React, { useState } from "react";
+import React, { useState, useEffect } from "react";
 import {
   VaultStatus,
   restoreVaultFromFile,
@@ -22,6 +22,18 @@ export const MissingVaultModal: React.FC<MissingVaultModalProps> = ({
     type: "info" | "success" | "error" | "warning";
     message: string;
   } | null>(null);
+
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") {
+        e.preventDefault();
+        e.stopPropagation();
+        onDismiss();
+      }
+    };
+    window.addEventListener("keydown", onKey, true);
+    return () => window.removeEventListener("keydown", onKey, true);
+  }, [onDismiss]);
 
   const handleRestoreFile = async () => {
     setIsProcessing(true);
@@ -98,6 +110,9 @@ export const MissingVaultModal: React.FC<MissingVaultModalProps> = ({
 
   return (
     <div
+      role="dialog"
+      aria-modal="true"
+      aria-label="Missing Market Data Vault"
       style={{
         position: "fixed",
         top: 0,

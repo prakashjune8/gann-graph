@@ -131,7 +131,7 @@ export const SeedPopover: React.FC<SeedPopoverProps> = ({
         marginTop: "6px",
         width: "404px",
         maxWidth: "94vw",
-        maxHeight: "calc(100vh - 110px)",
+        maxHeight: "calc(100vh - var(--gann-toolbar-bottom, 96px) - 44px)",
         backgroundColor: "#FAF9F5",
         border: "1.5px solid #2E7D32",
         borderRadius: "8px",

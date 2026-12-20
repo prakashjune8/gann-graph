@@ -371,8 +371,11 @@ class MenuBarControllerClass {
     const cleanSym = (symbol || "NIFTY 50").trim();
     clearScriptWorkspace(cleanSym);
     const store = useGridState.getState();
-    store.resetWorkspaceToPureBarGraph();
-    store.fitViewportToActiveCandles();
+    const activeSym = (store.activeSymbol || "NIFTY 50").trim().toUpperCase();
+    if (cleanSym.toUpperCase() === activeSym) {
+      store.resetWorkspaceToPureBarGraph();
+      store.fitViewportToActiveCandles();
+    }
     this.showActionToast(`🧼 Reset ${cleanSym} to Pure Bar Graph`);
   }
 
@@ -400,18 +403,19 @@ class MenuBarControllerClass {
     const handleEsc = (e: KeyboardEvent) => {
       const active = useGridState.getState().activeToolbarPanel;
       if (active === "NONE") return;
-      if (document.querySelector("[data-rename-dialog]")) return;
+      if (document.querySelector('[role="dialog"][aria-modal="true"], [data-rename-dialog]')) return;
       if (e.key === "Escape") {
         e.preventDefault();
+        e.stopPropagation();
         this.closeAll();
       }
     };
 
     document.addEventListener("mousedown", handleOutsideClick);
-    window.addEventListener("keydown", handleEsc);
+    window.addEventListener("keydown", handleEsc, true);
     return () => {
       document.removeEventListener("mousedown", handleOutsideClick);
-      window.removeEventListener("keydown", handleEsc);
+      window.removeEventListener("keydown", handleEsc, true);
     };
   }
 }

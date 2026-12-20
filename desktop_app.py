@@ -80,6 +80,7 @@ class VaultJsApi:
         self._workspaces_lock = threading.Lock()
         self._sheets_lock = threading.Lock()
         self._tbd_lock = threading.Lock()
+        self._menu_labels_lock = threading.Lock()
 
     def set_window(self, window):
         self._window = window
@@ -202,44 +203,66 @@ class VaultJsApi:
             os.makedirs(target_dir, exist_ok=True)
         return os.path.join(target_dir, "menu_labels.json")
 
+    def _sanitize_menu_labels(self, raw_map):
+        clean = {}
+        if not isinstance(raw_map, dict):
+            return clean
+        ctrl_re = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f-\x9f\u200b-\u200f\u202a-\u202e\ufeff]+")
+        ws_re = re.compile(r"\s+")
+        for k, v in raw_map.items():
+            if not isinstance(k, str) or not isinstance(v, str):
+                continue
+            key = k.strip()
+            if not key or len(key) > 96:
+                continue
+            val = ws_re.sub(" ", ctrl_re.sub("", v)).strip()
+            if not val:
+                continue
+            max_len = 24 if key.startswith("frontline.") else 48
+            clean[key] = val[:max_len]
+        return clean
+
     def load_menu_labels(self):
         path = self._get_menu_labels_path()
-        try:
-            if not os.path.exists(path):
-                return {"success": True, "labels": {}, "path": path}
-            with open(path, "r", encoding="utf-8") as f:
-                data = json.load(f)
-            if isinstance(data, dict):
-                clean = {
-                    str(k): str(v).strip()
-                    for k, v in data.items()
-                    if isinstance(k, str) and isinstance(v, str) and v.strip()
-                }
-                return {"success": True, "labels": clean, "path": path}
+        bak_path = f"{path}.bak"
+        with self._menu_labels_lock:
+            for candidate in (path, bak_path):
+                if not os.path.isfile(candidate):
+                    continue
+                try:
+                    with open(candidate, "r", encoding="utf-8") as f:
+                        data = json.load(f)
+                    if not isinstance(data, dict):
+                        raise ValueError("Invalid menu_labels schema")
+                    clean = self._sanitize_menu_labels(data)
+                    return {
+                        "success": True,
+                        "labels": clean,
+                        "path": candidate,
+                        "recoveredFromBackup": candidate == bak_path,
+                    }
+                except Exception as e:
+                    print(f"[DESKTOP-APP] Failed to load menu labels from {candidate}: {e}", flush=True)
+                    if candidate == path:
+                        try:
+                            quarantine = f"{path}.corrupt.{int(time.time())}"
+                            shutil.copy2(path, quarantine)
+                        except Exception:
+                            pass
             return {"success": True, "labels": {}, "path": path}
-        except Exception as e:
-            print(f"[DESKTOP-APP] Failed to load menu labels from {path}: {e}", flush=True)
-            return {"success": False, "labels": {}, "path": path, "message": str(e)}
 
     def save_menu_labels(self, labels=None):
         path = self._get_menu_labels_path()
-        try:
-            if isinstance(labels, str):
-                labels = json.loads(labels)
-            clean = {}
-            if isinstance(labels, dict):
-                for k, v in labels.items():
-                    if isinstance(k, str) and isinstance(v, str) and v.strip():
-                        clean[k] = v.strip()
-            os.makedirs(os.path.dirname(path), exist_ok=True)
-            tmp_path = f"{path}.tmp"
-            with open(tmp_path, "w", encoding="utf-8") as f:
-                json.dump(clean, f, ensure_ascii=False, indent=2)
-            os.replace(tmp_path, path)
-            return {"success": True, "count": len(clean), "path": path}
-        except Exception as e:
-            print(f"[DESKTOP-APP] Failed to save menu labels to {path}: {e}", flush=True)
-            return {"success": False, "path": path, "message": str(e)}
+        with self._menu_labels_lock:
+            try:
+                if isinstance(labels, str):
+                    labels = json.loads(labels)
+                clean = self._sanitize_menu_labels(labels)
+                self._atomic_write_verified_json(path, clean)
+                return {"success": True, "count": len(clean), "path": path}
+            except Exception as e:
+                print(f"[DESKTOP-APP] Failed to save menu labels to {path}: {e}", flush=True)
+                return {"success": False, "path": path, "message": str(e)}
 
     def _get_custom_timeframes_path(self):
         vault_root = r"D:\GannMarketVault"

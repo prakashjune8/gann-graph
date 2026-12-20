@@ -132,12 +132,25 @@ export const MENU_LABEL_DEFINITIONS: readonly MenuLabelDefinition[] = [
   { key: "tbd.HEADER", group: "TIME_BY_DEGREES", defaultLabel: "TIME BY DEGREES (SOLAR 360°)", description: "Time by Degrees popover header" },
 
   // Scaling Components
-  { key: "scaling.sec.HARMONIC", group: "SCALING", defaultLabel: "GANN HARMONIC SCALES (₹ / 1/8\" SQ)", description: "Harmonic Scales section header" },
-  { key: "scaling.sec.AUTOFIT", group: "SCALING", defaultLabel: "AUTO-FIT & DISPLAY", description: "Auto-Fit & Display section header" },
-  { key: "scaling.AUTO_FIT_Y", group: "SCALING", defaultLabel: "Auto-Fit Y (Centered)", description: "Auto-Fit Y toggle" },
-  { key: "scaling.CENTER_NOW", group: "SCALING", defaultLabel: "Center Visible Candles Now", description: "Center Visible Candles button" },
-  { key: "scaling.sec.ZOOM", group: "SCALING", defaultLabel: "ISOTROPIC ZOOM & ORIGIN", description: "Isotropic Zoom section header" },
+  { key: "scaling.sec.HARMONIC", group: "SCALING", defaultLabel: "SCALING (₹ / 1/8\" SQ)", description: "Harmonic Scales section header" },
+  { key: "scaling.sec.AUTOFIT", group: "SCALING", defaultLabel: "SCALE LOCK MODE", description: "Scale Lock Mode section header" },
+  { key: "scaling.AUTO_FIT_Y", group: "SCALING", defaultLabel: "Auto-Fit", description: "Auto-Fit Y toggle" },
+  { key: "scaling.CENTER_NOW", group: "SCALING", defaultLabel: "Center Candles", description: "Center Visible Candles button" },
+  { key: "scaling.sec.ZOOM", group: "SCALING", defaultLabel: "ISOTROPIC ZOOM & FRAMING", description: "Isotropic Zoom section header" },
 ];
+
+const CONTROL_ZERO_WIDTH_RE = /[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F-\u009F\u200B-\u200F\u202A-\u202E\uFEFF]+/g;
+
+export function getMaxLabelLengthForKey(key: string): number {
+  return key.startsWith("frontline.") ? 24 : 48;
+}
+
+export function sanitizeMenuLabel(key: string, raw: string): string {
+  if (typeof raw !== "string") return "";
+  const cleaned = raw.replace(CONTROL_ZERO_WIDTH_RE, "").replace(/\s+/g, " ").trim();
+  if (!cleaned) return "";
+  return cleaned.slice(0, getMaxLabelLengthForKey(key));
+}
 
 const STORAGE_KEY = "gann_custom_menu_labels_v1";
 const DEFAULT_MAP: Record<string, string> = Object.fromEntries(
@@ -151,6 +164,8 @@ class MenuLabelRegistryClass {
   private listeners = new Set<Listener>();
   private hasHydratedFromDesktop = false;
   private hasLocalMutation = false;
+  private deletedKeys = new Set<string>();
+  private wasResetAll = false;
 
   constructor() {
     this.overrides = this.loadFromStorage();
@@ -161,8 +176,11 @@ class MenuLabelRegistryClass {
     if (!raw || typeof raw !== "object" || Array.isArray(raw)) return {};
     const clean: Record<string, string> = {};
     for (const [k, v] of Object.entries(raw as Record<string, unknown>)) {
-      if (typeof v === "string" && v.trim().length > 0) {
-        clean[k] = v.trim();
+      if (typeof v === "string") {
+        const val = sanitizeMenuLabel(k, v);
+        if (val.length > 0) {
+          clean[k] = val;
+        }
       }
     }
     return clean;
@@ -214,9 +232,24 @@ class MenuLabelRegistryClass {
         if (res && res.success && res.labels) {
           const diskLabels = this.sanitizeMap(res.labels);
           if (this.hasLocalMutation) {
-            // Preserve edits made during this session while filling in older disk labels
-            this.overrides = { ...diskLabels, ...this.overrides };
+            if (this.wasResetAll) {
+              // User explicitly reset all labels before hydration — keep only post-reset edits (P1-6)
+              this.overrides = { ...this.overrides };
+            } else {
+              const filteredDisk: Record<string, string> = {};
+              for (const [dk, dv] of Object.entries(diskLabels)) {
+                if (!this.deletedKeys.has(dk)) {
+                  filteredDisk[dk] = dv;
+                }
+              }
+              this.overrides = { ...filteredDisk, ...this.overrides };
+            }
+            this.deletedKeys.clear();
+            this.wasResetAll = false;
             this.saveToLocalStorage();
+            this.saveToDesktopBridge();
+          } else if (Object.keys(diskLabels).length === 0 && Object.keys(this.overrides).length > 0) {
+            // Migrate pre-existing localStorage labels up to fresh disk JSON (P2-3)
             this.saveToDesktopBridge();
           } else {
             this.overrides = diskLabels;
@@ -291,15 +324,17 @@ class MenuLabelRegistryClass {
    * Never touches chart Undo/Redo history.
    */
   public setLabel(key: string, nextLabel: string, fallbackDefault?: string): boolean {
-    const trimmed = nextLabel.trim();
+    const trimmed = sanitizeMenuLabel(key, nextLabel);
     if (!trimmed) return false;
     const def = this.getDefaultLabel(key, fallbackDefault);
     if (trimmed === def) {
       if (!(key in this.overrides)) return false;
       delete this.overrides[key];
+      if (!this.hasHydratedFromDesktop) this.deletedKeys.add(key);
     } else {
       if (this.overrides[key] === trimmed) return false;
       this.overrides[key] = trimmed;
+      this.deletedKeys.delete(key);
     }
     this.persist();
     this.emit();
@@ -309,6 +344,7 @@ class MenuLabelRegistryClass {
   public resetLabel(key: string): boolean {
     if (!(key in this.overrides)) return false;
     delete this.overrides[key];
+    if (!this.hasHydratedFromDesktop) this.deletedKeys.add(key);
     this.persist();
     this.emit();
     return true;
@@ -317,6 +353,10 @@ class MenuLabelRegistryClass {
   public resetAll(): boolean {
     if (Object.keys(this.overrides).length === 0) return false;
     this.overrides = {};
+    if (!this.hasHydratedFromDesktop) {
+      this.wasResetAll = true;
+      this.deletedKeys.clear();
+    }
     this.persist();
     this.emit();
     return true;

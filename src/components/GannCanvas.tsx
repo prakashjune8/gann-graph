@@ -3605,6 +3605,7 @@ export const GannCanvas: React.FC = () => {
         }
         case "Delete":
         case "Backspace":
+          if (isBlockingModalOpen()) return;
           // Revert any active live drag before Delete so Undo restores committed pre-drag coordinates (P0-1)
           revertActiveLineDrag();
           if (selectedLineId) {
@@ -3617,8 +3618,8 @@ export const GannCanvas: React.FC = () => {
           }
           break;
         case "Escape": {
-          // Guard against double-handling when MenuBarController already closed an open shelf on this keypress
-          if (e.defaultPrevented) return;
+          // Guard against double-handling when a blocking modal or MenuBarController already handled Escape
+          if (e.defaultPrevented || isBlockingModalOpen()) return;
           // Priority 0: Cancel & revert an active in-progress line drag cleanly without corrupting Undo
           if (draggingLineRef.current) {
             e.preventDefault();

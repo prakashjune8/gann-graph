@@ -9,11 +9,16 @@ import { MissingVaultModal } from "./components/MissingVaultModal";
 import { CustomAnglePanel } from "./modules/custom-angles";
 import { getVaultStatus, VaultStatus } from "./utils/vaultBridge";
 import { DataDisplayCoordinator } from "./modules/data-display";
+import { MenuBarController } from "./modules/menu-bar";
+import { useGridState } from "./store/useGridState";
 
 export const App: React.FC = () => {
   const [isVaultModalOpen, setIsVaultModalOpen] = useState(false);
   const [missingVaultStatus, setMissingVaultStatus] = useState<VaultStatus | null>(null);
   const [isZenMode, setIsZenMode] = useState(false);
+  const [isBarCollapsed, setIsBarCollapsed] = useState(false);
+  const showTopAxis = useGridState((s) => s.showTopAxis);
+  const showLeftAxis = useGridState((s) => s.showLeftAxis);
 
   // Exit Zen / Full-Canvas Focus Mode cleanly on Escape (only if not already consumed by a popover/tool)
   useEffect(() => {
@@ -116,18 +121,24 @@ export const App: React.FC = () => {
       {!isZenMode && (
         <DraftingToolbar
           onOpenVaultBackup={() => setIsVaultModalOpen(true)}
-          onToggleZenMode={() => setIsZenMode(true)}
+          onToggleZenMode={() => {
+            MenuBarController.closeAll();
+            setIsZenMode(true);
+          }}
+          isBarCollapsed={isBarCollapsed}
+          onSetBarCollapsed={setIsBarCollapsed}
         />
       )}
 
       {/* Minimal Floating Exit Zen Pill when Full-Canvas Focus Mode is Active */}
       {isZenMode && (
         <button
+          type="button"
           onClick={() => setIsZenMode(false)}
           style={{
             position: "fixed",
-            top: "36px",
-            left: "92px",
+            top: showTopAxis ? "36px" : "10px",
+            left: showLeftAxis ? "92px" : "12px",
             zIndex: 90,
             padding: "4px 10px",
             fontSize: "10px",

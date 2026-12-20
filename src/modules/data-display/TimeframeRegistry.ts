@@ -27,8 +27,11 @@ function parseUserIntervalInput(raw: string): DisplayTimeframe | null {
   const trimmed = (raw || "").trim();
   if (!trimmed) return null;
 
-  // Accept "3", "3m", "3min", "30m", "2h", "2H", "2hr"
-  const m = trimmed.match(/^(\d+)\s*(m|min|mins|h|hr|hrs)?$/i);
+  // Strictly reject uppercase "M" (e.g. "1M", "3M" = HTF Monthly) so HTF vs INTRADAY lanes never collide (P1-9)
+  if (/^\d+\s*M$/.test(trimmed)) return null;
+
+  // Accept "3", "3m", "3min", "30m", "2h", "2H", "2hr" (case-sensitive on 'm' vs 'M')
+  const m = trimmed.match(/^(\d+)\s*(m|min|mins|h|H|hr|hrs|HR|HRS)?$/);
   if (m) {
     const val = parseInt(m[1], 10);
     const unit = (m[2] || "m").toLowerCase();

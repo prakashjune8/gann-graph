@@ -857,11 +857,15 @@ const MonthlyTimePeriodZoneSection: React.FC<MonthlyTimePeriodZoneSectionProps> 
 interface DraftingToolbarProps {
   onOpenVaultBackup?: () => void;
   onToggleZenMode?: () => void;
+  isBarCollapsed?: boolean;
+  onSetBarCollapsed?: (collapsed: boolean) => void;
 }
 
 export const DraftingToolbar: React.FC<DraftingToolbarProps> = ({
   onOpenVaultBackup,
   onToggleZenMode,
+  isBarCollapsed: controlledCollapsed,
+  onSetBarCollapsed,
 }) => {
   // Granular Isolated Zustand Selectors (DELTA-P0-02 Remediation)
   const zoomAt = useGridState((s) => s.zoomAt);
@@ -935,13 +939,19 @@ export const DraftingToolbar: React.FC<DraftingToolbarProps> = ({
       : "NONE";
 
 
-  const [isBarCollapsed, setIsBarCollapsed] = useState(false);
+  const [localBarCollapsed, setLocalBarCollapsed] = useState(false);
+  const isBarCollapsed = controlledCollapsed !== undefined ? controlledCollapsed : localBarCollapsed;
+  const setIsBarCollapsed = (next: boolean | ((prev: boolean) => boolean)) => {
+    const resolved = typeof next === "function" ? next(isBarCollapsed) : next;
+    setLocalBarCollapsed(resolved);
+    onSetBarCollapsed?.(resolved);
+  };
   const [isMoreMenuOpen, setIsMoreMenuOpen] = useState(false);
   const [isRenameManagerOpen, setIsRenameManagerOpen] = useState(false);
   const [quickRenameTarget, setQuickRenameTarget] = useState<QuickRenameTarget | null>(null);
   const [, setOverlayVersion] = useState(0);
 
-  // Re-render toolbar immediately whenever any modular overlay (3-Day Swings, Genesis Nodes, Octave Levels) toggles ON/OFF
+  // Re-render toolbar immediately whenever any modular overlay toggles ON/OFF
   useEffect(() => {
     return GridBridge.onOverlayChange(() => {
       setOverlayVersion((v) => v + 1);
@@ -955,6 +965,7 @@ export const DraftingToolbar: React.FC<DraftingToolbarProps> = ({
   ) => {
     e.preventDefault();
     e.stopPropagation();
+    setIsMoreMenuOpen(false);
     const def = getDefaultLabel(key, fallbackDefault);
     const cur = getLabel(key, def);
     setQuickRenameTarget({
@@ -977,28 +988,34 @@ export const DraftingToolbar: React.FC<DraftingToolbarProps> = ({
   };
   const menuContainerRef = useRef<HTMLDivElement | null>(null);
   const toolbarRef = useRef<HTMLDivElement | null>(null);
+  const moreMenuRef = useRef<HTMLDivElement | null>(null);
 
   // Dedicated UI Support Team layout observer: broadcasts live --gann-toolbar-bottom / --gann-toolbar-left
   const barLayout = useMenuBarLayout(toolbarRef, showTopAxis, showLeftAxis, isBarCollapsed);
 
-  // Close tiny utility popover (More) on outside click or Escape
+  // Close tiny utility popover (More) on outside click (More-scoped ref) or Escape (capture phase — P0-3, P1-4)
   useEffect(() => {
     if (!isMoreMenuOpen) return;
     const onDown = (e: MouseEvent) => {
-      if (toolbarRef.current && !toolbarRef.current.contains(e.target as Node)) {
+      const targetEl = e.target as HTMLElement | null;
+      if (targetEl?.closest?.("[data-rename-dialog]")) return;
+      if (moreMenuRef.current && !moreMenuRef.current.contains(e.target as Node)) {
         setIsMoreMenuOpen(false);
       }
     };
     const onKey = (e: KeyboardEvent) => {
       if (e.key === "Escape") {
+        if (document.querySelector('[role="dialog"][aria-modal="true"]')) return;
+        e.preventDefault();
+        e.stopPropagation();
         setIsMoreMenuOpen(false);
       }
     };
     document.addEventListener("mousedown", onDown);
-    window.addEventListener("keydown", onKey);
+    window.addEventListener("keydown", onKey, true);
     return () => {
       document.removeEventListener("mousedown", onDown);
-      window.removeEventListener("keydown", onKey);
+      window.removeEventListener("keydown", onKey, true);
     };
   }, [isMoreMenuOpen]);
 
@@ -1490,7 +1507,7 @@ export const DraftingToolbar: React.FC<DraftingToolbarProps> = ({
             })}
             title="Tools Shelf: Gann Angles (8*1–1*8) & Analysis Tools (Right-click to rename)"
           >
-            🛠 {getLabel("frontline.TOOLS", "Tools")}
+            🛠{!barLayout.isCompactViewport ? ` ${getLabel("frontline.TOOLS", "Tools")}` : ""}
             {customAnglesCount > 0 ? ` (${customAnglesCount})` : ""}
             {isAngleDrawMode ? " ●" : ""} ▾
           </button>
@@ -1503,6 +1520,8 @@ export const DraftingToolbar: React.FC<DraftingToolbarProps> = ({
                 left: 0,
                 marginTop: "6px",
                 width: "296px",
+                maxHeight: "calc(100vh - var(--gann-toolbar-bottom, 96px) - 48px)",
+                overflowY: "auto",
                 backgroundColor: "#FAF9F5",
                 border: "1.5px solid #2E7D32",
                 borderRadius: "6px",
@@ -1561,11 +1580,11 @@ export const DraftingToolbar: React.FC<DraftingToolbarProps> = ({
                 }}
               >
                 <div
-                  onContextMenu={onRenameContext("tools.sub.ANALYSIS", "(c) Analysis Tools", "Tools Sub-Shelf (c) Header")}
+                  onContextMenu={onRenameContext("tools.sub.ANALYSIS", "(b) Analysis Tools", "Tools Sub-Shelf (b) Header")}
                   title="Right-click to rename"
                   style={{ fontSize: "8.5px", fontWeight: "bold", color: "#37474F", letterSpacing: "0.4px", textTransform: "uppercase" }}
                 >
-                  {getLabel("tools.sub.ANALYSIS", "(c) Analysis Tools")}
+                  {getLabel("tools.sub.ANALYSIS", "(b) Analysis Tools")}
                 </div>
                 {actionModuleTools.length > 0 ? (
                   actionModuleTools.map((tool) => {
@@ -1664,6 +1683,8 @@ export const DraftingToolbar: React.FC<DraftingToolbarProps> = ({
                 left: 0,
                 marginTop: "6px",
                 width: "242px",
+                maxHeight: "calc(100vh - var(--gann-toolbar-bottom, 96px) - 48px)",
+                overflowY: "auto",
                 backgroundColor: "#FAF9F5",
                 border: "1.5px solid #0F766E",
                 borderRadius: "6px",
@@ -2308,7 +2329,9 @@ export const DraftingToolbar: React.FC<DraftingToolbarProps> = ({
                 ...MenuBarUISupport.getPopoverStyle({
                   width: "312px",
                   borderColor: "#2E7D32",
+                  alignRight: barLayout.isCompactViewport,
                 }),
+                maxWidth: "calc(100vw - 24px)",
                 padding: "9px",
                 gap: "7px",
                 fontFamily: "'Courier New', Courier, monospace",
@@ -2529,7 +2552,12 @@ export const DraftingToolbar: React.FC<DraftingToolbarProps> = ({
 
         {onToggleZenMode && (
           <button
-            onClick={onToggleZenMode}
+            type="button"
+            onClick={() => {
+              setIsMoreMenuOpen(false);
+              MenuBarController.closeAll();
+              onToggleZenMode();
+            }}
             style={MenuBarUISupport.getFrontlinePillStyle({
               iconOnly: true,
             })}
@@ -2539,7 +2567,9 @@ export const DraftingToolbar: React.FC<DraftingToolbarProps> = ({
           </button>
         )}
 
+        <div ref={moreMenuRef} style={{ position: "relative", display: "inline-flex" }}>
         <button
+          type="button"
           onClick={() => {
             MenuBarController.closeAll();
             setIsMoreMenuOpen((prev) => !prev);
@@ -2613,7 +2643,16 @@ export const DraftingToolbar: React.FC<DraftingToolbarProps> = ({
             <button
               onClick={async () => {
                 setIsMoreMenuOpen(false);
+                // Preserve unsaved workspace & Undo/Redo history across same-symbol vault refresh (P1-8)
+                const before = useGridState.getState();
+                const prevSym = before.activeSymbol;
+                const savedUndo = [...before.undoStack];
+                const savedRedo = [...before.redoStack];
+                DataDisplayCoordinator.saveActiveWorkspaceIfLoaded();
                 await DataDisplayCoordinator.initializeStartupData();
+                if (useGridState.getState().activeSymbol === prevSym && (savedUndo.length > 0 || savedRedo.length > 0)) {
+                  useGridState.setState({ undoStack: savedUndo, redoStack: savedRedo });
+                }
               }}
               disabled={isVaultLoading}
               style={{
@@ -2711,6 +2750,7 @@ export const DraftingToolbar: React.FC<DraftingToolbarProps> = ({
             )}
           </div>
         )}
+        </div>
       </div>
       </>
       )}
@@ -2759,8 +2799,18 @@ export const DraftingToolbar: React.FC<DraftingToolbarProps> = ({
               (n): MenuLabelDefinition => ({
                 key: `sheets.PERM_${n}`,
                 group: "SHEETS",
-                defaultLabel: `${n}×${n}`,
+                defaultLabel: String(n),
                 description: `Custom Permanent Chart Overlay (${n}×${n})`,
+              })
+            ),
+          ...TimeframeRegistry.getIntradayIntervals()
+            .filter((tf) => TimeframeRegistry.isCustomInterval(tf))
+            .map(
+              (tf): MenuLabelDefinition => ({
+                key: `timeframe.${tf}`,
+                group: "TIMEFRAME",
+                defaultLabel: formatIntervalDisplayLabel(tf),
+                description: `Custom User Intraday Timeframe (${tf})`,
               })
             ),
         ]}

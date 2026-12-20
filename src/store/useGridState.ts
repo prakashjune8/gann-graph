@@ -1966,6 +1966,7 @@ export const useGridState = create<GridState>((set, get) => ({
       editingAngleId: null,
       undoStack: [],
       redoStack: [],
+      historyRevision: get().historyRevision + 1,
     });
   },
   applyScriptWorkspaceSnapshot: (snap) => {
@@ -2049,6 +2050,7 @@ export const useGridState = create<GridState>((set, get) => ({
       editingAngleId: null,
       undoStack: [],
       redoStack: [],
+      historyRevision: get().historyRevision + 1,
     });
   },
   saveCurrentScriptWorkspace: (symbol, timeframe) => {

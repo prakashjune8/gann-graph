@@ -48,6 +48,19 @@ export const VaultBackupModal: React.FC<VaultBackupModalProps> = ({
     }
   }, [isOpen]);
 
+  useEffect(() => {
+    if (!isOpen) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") {
+        e.preventDefault();
+        e.stopPropagation();
+        onClose();
+      }
+    };
+    window.addEventListener("keydown", onKey, true);
+    return () => window.removeEventListener("keydown", onKey, true);
+  }, [isOpen, onClose]);
+
   if (!isOpen) return null;
 
   const handleExportFull = async () => {
@@ -187,6 +200,9 @@ export const VaultBackupModal: React.FC<VaultBackupModalProps> = ({
 
   return (
     <div
+      role="dialog"
+      aria-modal="true"
+      aria-label="Vault Backup and Restore"
       style={{
         position: "fixed",
         top: 0,

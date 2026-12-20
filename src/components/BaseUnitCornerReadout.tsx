@@ -50,16 +50,30 @@ export const BaseUnitCornerReadout: React.FC = () => {
     const baseTop = showTopAxis ? 34 : 8;
     const rightOffset = showRightAxis ? 96 : 16;
 
+    let ro: ResizeObserver | null = null;
+    let observedEl: HTMLElement | null = null;
+
     const computeSafeTop = () => {
       const tb = document.getElementById("gann-drafting-toolbar");
       if (!tb) {
+        if (ro && observedEl) {
+          ro.disconnect();
+          observedEl = null;
+        }
         setSafeTop(baseTop);
         return;
       }
+      if (tb !== observedEl && typeof ResizeObserver !== "undefined") {
+        ro?.disconnect();
+        ro = new ResizeObserver(computeSafeTop);
+        ro.observe(tb);
+        observedEl = tb;
+      }
       const tbRect = tb.getBoundingClientRect();
+      // Measure true rendered/scrolled right edge so collision guard works even if children overflow (P0-2)
+      const effectiveRight = tbRect.left + Math.max(tbRect.width, tb.scrollWidth);
       const stackLeft = window.innerWidth - rightOffset - SCALE_CARD_WIDTH;
-      // Only push down if the toolbar actually overlaps horizontally with the top-right scale lane
-      if (tbRect.right + 8 > stackLeft) {
+      if (effectiveRight + 8 > stackLeft) {
         setSafeTop(Math.max(baseTop, Math.ceil(tbRect.bottom) + 8));
       } else {
         setSafeTop(baseTop);
@@ -68,15 +82,20 @@ export const BaseUnitCornerReadout: React.FC = () => {
 
     computeSafeTop();
     window.addEventListener("resize", computeSafeTop);
-    const tb = document.getElementById("gann-drafting-toolbar");
-    let ro: ResizeObserver | null = null;
-    if (tb && typeof ResizeObserver !== "undefined") {
-      ro = new ResizeObserver(computeSafeTop);
-      ro.observe(tb);
+    let mo: MutationObserver | null = null;
+    if (typeof MutationObserver !== "undefined" && document.body) {
+      mo = new MutationObserver(() => {
+        const currentTb = document.getElementById("gann-drafting-toolbar");
+        if (currentTb !== observedEl) {
+          computeSafeTop();
+        }
+      });
+      mo.observe(document.body, { childList: true, subtree: true });
     }
     return () => {
       window.removeEventListener("resize", computeSafeTop);
-      if (ro) ro.disconnect();
+      ro?.disconnect();
+      mo?.disconnect();
     };
   }, [showTopAxis, showRightAxis]);
 
