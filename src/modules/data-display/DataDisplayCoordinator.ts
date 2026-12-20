@@ -616,6 +616,9 @@ class DataDisplayCoordinatorEngine {
 
     this.state.activeSymbol = symbol;
     this.state.activeTimeframe = targetTf;
+    // Synchronously clear Undo/Redo stacks before switching activeSymbol so an in-flight Ctrl+Z/Ctrl+Y
+    // can never write outgoing Script A's snapshots under incoming Script B's symbol key (P0-4)
+    useGridState.setState({ undoStack: [], redoStack: [] });
     gridStore.setActiveSymbol(symbol);
     if (typeof localStorage !== "undefined") {
       localStorage.setItem("gann_active_timeframe", targetTf);

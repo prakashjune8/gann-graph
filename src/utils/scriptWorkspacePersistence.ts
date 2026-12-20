@@ -189,11 +189,19 @@ const wsDirtyChartModeSymbols = new Set<string>();
 const wsTouchedOverlaySymbols = new Set<string>();
 const wsTouchedMaster360Symbols = new Set<string>();
 const wsTouchedScaleSymbols = new Set<string>();
+const wsTouchedCustomAnglesSymbols = new Set<string>();
 
 export function markScaleTouchedForSymbol(symbol: string): void {
   const key = normalizeSymbol(symbol);
   if (key && !isExcludedSymbol(key) && !wsHydratedFromDesktop) {
     wsTouchedScaleSymbols.add(key);
+  }
+}
+
+export function markCustomAnglesTouchedForSymbol(symbol: string): void {
+  const key = normalizeSymbol(symbol);
+  if (key && !isExcludedSymbol(key) && !wsHydratedFromDesktop) {
+    wsTouchedCustomAnglesSymbols.add(key);
   }
 }
 
@@ -326,7 +334,11 @@ async function hydrateWorkspacesFromDesktopDisk(): Promise<void> {
               autoFitY: useLocalScale ? loc.autoFitY : diskBase.autoFitY,
               customScaleLocked: useLocalScale ? loc.customScaleLocked : diskBase.customScaleLocked,
               scaleLockMode: useLocalScale ? loc.scaleLockMode : diskBase.scaleLockMode,
-              customAngles: loc.customAngles?.length ? loc.customAngles : diskBase.customAngles || [],
+              customAngles: wsTouchedCustomAnglesSymbols.has(dirtySym)
+                ? loc.customAngles || []
+                : loc.customAngles?.length
+                ? loc.customAngles
+                : diskBase.customAngles || [],
               tieredSeeds: loc.tieredSeeds?.length ? loc.tieredSeeds : diskBase.tieredSeeds || [],
               lineDrawings: loc.lineDrawings?.length ? loc.lineDrawings : diskBase.lineDrawings || [],
               transparentOverlay:
@@ -388,6 +400,7 @@ async function hydrateWorkspacesFromDesktopDisk(): Promise<void> {
       wsTouchedOverlaySymbols.clear();
       wsTouchedMaster360Symbols.clear();
       wsTouchedScaleSymbols.clear();
+      wsTouchedCustomAnglesSymbols.clear();
       wsHydratedFromDesktop = true;
       if (hadDirty) {
         flushWorkspacesToDesktopDisk();

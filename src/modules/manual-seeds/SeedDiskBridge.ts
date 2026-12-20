@@ -19,6 +19,7 @@ class SeedDiskBridgeClass {
   private hasHydratedFromDesktop = false;
   private isHydrating = false;
   private dirtySymbols = new Set<string>();
+  private clearedSymbols = new Set<string>();
   private hydrationListeners = new Set<HydrationCallback>();
   private writeInFlight = false;
   private pendingWrite = false;
@@ -147,15 +148,21 @@ class SeedDiskBridgeClass {
             }
           }
 
-          // Merge disk data underneath any symbols already mutated in this session
+          // Merge disk data underneath any symbols already mutated in this session (additive merge unless explicitly cleared — P1-8)
           const mergedBySym: Record<string, TieredSeed[]> = { ...diskBySym };
           for (const sym of this.dirtySymbols) {
-            if (this.bySymbol[sym] && this.bySymbol[sym].length > 0) {
-              mergedBySym[sym] = this.bySymbol[sym];
+            if (this.clearedSymbols.has(sym)) {
+              delete mergedBySym[sym];
+            } else if (this.bySymbol[sym] && this.bySymbol[sym].length > 0) {
+              const localList = this.bySymbol[sym];
+              const localIds = new Set(localList.map((s) => s.id));
+              const diskRemainder = (diskBySym[sym] || []).filter((s) => !localIds.has(s.id));
+              mergedBySym[sym] = [...diskRemainder, ...localList];
             } else {
               delete mergedBySym[sym];
             }
           }
+          this.clearedSymbols.clear();
 
           this.bySymbol = mergedBySym;
           // Reconcile crossSectorHistoric cleanly from authoritative bySymbol
@@ -227,8 +234,12 @@ class SeedDiskBridgeClass {
 
     if (clean.length > 0) {
       this.bySymbol[key] = clean;
+      this.clearedSymbols.delete(key);
     } else {
       delete this.bySymbol[key];
+      if (!this.hasHydratedFromDesktop) {
+        this.clearedSymbols.add(key);
+      }
     }
 
     this.rebuildCrossSectorFromBySymbol();

@@ -12,6 +12,8 @@ export {
   getAngleColor,
   parseRatioSpec,
   clampAngleScale,
+  sanitizeCustomAngle,
+  sanitizeCustomAnglesList,
   resolveAngleDisplayCol,
   computeCustomAngleEndpoint,
   resolveAngleAnchorPreview,

@@ -20,6 +20,7 @@ class LineDiskBridgeClass {
   private hasHydratedFromDesktop = false;
   private isHydrating = false;
   private dirtySymbols = new Set<string>();
+  private clearedSymbols = new Set<string>();
   private dirtyScaleSymbols = new Set<string>();
   private hydrationListeners = new Set<HydrationCallback>();
   private writeInFlight = false;
@@ -141,14 +142,20 @@ class LineDiskBridgeClass {
               merged[this.normalizeSymbol(sym)] = clean;
             }
           }
-          // Preserve any local mutations made before hydration settled
+          // Preserve any local mutations made before hydration settled (additive merge unless explicitly cleared — P1-8)
           for (const dirtySym of this.dirtySymbols) {
-            if (this.bySymbol[dirtySym] && this.bySymbol[dirtySym].length > 0) {
-              merged[dirtySym] = this.bySymbol[dirtySym];
+            if (this.clearedSymbols.has(dirtySym)) {
+              delete merged[dirtySym];
+            } else if (this.bySymbol[dirtySym] && this.bySymbol[dirtySym].length > 0) {
+              const localList = this.bySymbol[dirtySym];
+              const localIds = new Set(localList.map((l) => l.id));
+              const diskRemainder = (merged[dirtySym] || []).filter((l) => !localIds.has(l.id));
+              merged[dirtySym] = [...diskRemainder, ...localList];
             } else {
               delete merged[dirtySym];
             }
           }
+          this.clearedSymbols.clear();
           this.bySymbol = merged;
         }
         if (res.measurementScaleBySymbol && typeof res.measurementScaleBySymbol === "object") {
@@ -235,8 +242,12 @@ class LineDiskBridgeClass {
     const clean = sanitizeLineDrawingsList(lines);
     if (clean.length > 0) {
       this.bySymbol[key] = clean;
+      this.clearedSymbols.delete(key);
     } else {
       delete this.bySymbol[key];
+      if (!this.hasHydratedFromDesktop) {
+        this.clearedSymbols.add(key);
+      }
     }
     this.writeLocalStorage();
     if (!this.hasHydratedFromDesktop) {

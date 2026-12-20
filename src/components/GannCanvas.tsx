@@ -5,6 +5,7 @@ import { verifyKeEAspectRatio, auditCanvasBackingStore } from "../utils/ratioSen
 import { normalizeWheelEvent } from "../utils/wheelNormalizer";
 import { GridBridge } from "../core-bridge/GridBridge";
 import { DataDisplayCoordinator } from "../modules/data-display/DataDisplayCoordinator";
+import { MenuBarController } from "../modules/menu-bar";
 import { getTimeframeMinutes } from "../utils/indianInstrumentFilter";
 import {
   computeCustomAngleEndpoint,
@@ -178,6 +179,7 @@ export const GannCanvas: React.FC = () => {
   }, [hydrateTieredSeedsFromDisk]);
   const undoLastChange = useGridState((s) => s.undoLastChange);
   const redoLastChange = useGridState((s) => s.redoLastChange);
+  const historyRevision = useGridState((s) => s.historyRevision);
   const closeAllToolbarPanels = useGridState((s) => s.closeAllToolbarPanels);
   const transparentOverlay = useGridState((s) => s.transparentOverlay);
   const master360Circle = useGridState((s) => s.master360Circle);
@@ -3483,64 +3485,97 @@ export const GannCanvas: React.FC = () => {
     };
   }, [containerRef]);
 
+  // Clear transient canvas overlays & refs whenever Undo/Redo executes (keyboard OR toolbar button — P1-4)
+  useEffect(() => {
+    if (historyRevision === 0) return;
+    if (draggingLineRef.current) {
+      draggingLineRef.current = null;
+      setIsDraggingLine(false);
+    }
+    pendingLineStartRef.current = null;
+    linePreviewRef.current = null;
+    setHasPendingLineStart(false);
+    anglePreviewRef.current = null;
+    tieredSeedPreviewRef.current = null;
+    setHoveredSeedCandle(null);
+    setAngleContextMenu(null);
+    setAngleHoverTooltip(null);
+    setLineHoverCursor("default");
+    if (animFrameCrosshairRef.current) cancelAnimationFrame(animFrameCrosshairRef.current);
+    animFrameCrosshairRef.current = requestAnimationFrame(renderCrosshair);
+  }, [historyRevision, renderCrosshair]);
+
   /**
    * KEYBOARD ARROW KEY NAVIGATION
    */
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
+      const targetEl = e.target as HTMLElement | null;
       if (
         document.activeElement?.tagName === "INPUT" ||
         document.activeElement?.tagName === "TEXTAREA" ||
         document.activeElement?.tagName === "SELECT" ||
-        (document.activeElement as HTMLElement | null)?.isContentEditable
+        (document.activeElement as HTMLElement | null)?.isContentEditable ||
+        Boolean(targetEl?.closest?.("input, textarea, select, [contenteditable='true']"))
       ) {
         return;
       }
 
+      const isBlockingModalOpen = () =>
+        Boolean(document.querySelector('[role="dialog"][aria-modal="true"]'));
+
+      const revertActiveLineDrag = (): boolean => {
+        if (!draggingLineRef.current) return false;
+        const drag = draggingLineRef.current;
+        draggingLineRef.current = null;
+        setIsDraggingLine(false);
+        updateLineDrawingLive(drag.lineId, {
+          startCol: drag.beforeLine.startCol,
+          startPrice: drag.beforeLine.startPrice,
+          startDate: drag.beforeLine.startDate,
+          endCol: drag.beforeLine.endCol,
+          endPrice: drag.beforeLine.endPrice,
+          endDate: drag.beforeLine.endDate,
+        });
+        return true;
+      };
+
       const stepDistance = e.shiftKey ? majorUnit : majorUnit / 2;
-      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "z" && !e.shiftKey) {
-        if (draggingLineRef.current) {
-          draggingLineRef.current = null;
-          setIsDraggingLine(false);
-        }
-        pendingLineStartRef.current = null;
-        linePreviewRef.current = null;
-        setHasPendingLineStart(false);
-        const undone = undoLastChange();
-        anglePreviewRef.current = null;
-        setHoveredSeedCandle(null);
-        if (undone) {
+      const lowerKey = e.key.toLowerCase();
+
+      if ((e.ctrlKey || e.metaKey) && !e.altKey && lowerKey === "z" && !e.shiftKey) {
+        if (e.repeat || e.defaultPrevented || isBlockingModalOpen()) return;
+        // Revert any active live drag cleanly before touching Undo history (P0-1)
+        const cancelledDrag = revertActiveLineDrag();
+        if (cancelledDrag) {
           e.preventDefault();
-          setVaultSyncBadge({
-            visible: true,
-            text: `↩ Undid: ${undone}`,
-            timestamp: Date.now(),
-          });
+          return;
+        }
+        if (useGridState.getState().undoStack.length === 0) return;
+        e.preventDefault();
+        const undone = undoLastChange();
+        if (undone) {
+          MenuBarController.showToast(`↩ Undid: ${undone}`);
         }
         return;
       }
 
       if (
         (e.ctrlKey || e.metaKey) &&
-        (e.key.toLowerCase() === "y" || (e.key.toLowerCase() === "z" && e.shiftKey))
+        !e.altKey &&
+        ((lowerKey === "y" && !e.shiftKey) || (lowerKey === "z" && e.shiftKey))
       ) {
-        if (draggingLineRef.current) {
-          draggingLineRef.current = null;
-          setIsDraggingLine(false);
-        }
-        pendingLineStartRef.current = null;
-        linePreviewRef.current = null;
-        setHasPendingLineStart(false);
-        const redone = redoLastChange();
-        anglePreviewRef.current = null;
-        setHoveredSeedCandle(null);
-        if (redone) {
+        if (e.repeat || e.defaultPrevented || isBlockingModalOpen()) return;
+        const cancelledDrag = revertActiveLineDrag();
+        if (cancelledDrag) {
           e.preventDefault();
-          setVaultSyncBadge({
-            visible: true,
-            text: `↪ Redid: ${redone}`,
-            timestamp: Date.now(),
-          });
+          return;
+        }
+        if (useGridState.getState().redoStack.length === 0) return;
+        e.preventDefault();
+        const redone = redoLastChange();
+        if (redone) {
+          MenuBarController.showToast(`↪ Redid: ${redone}`);
         }
         return;
       }
@@ -3570,10 +3605,8 @@ export const GannCanvas: React.FC = () => {
         }
         case "Delete":
         case "Backspace":
-          if (draggingLineRef.current) {
-            draggingLineRef.current = null;
-            setIsDraggingLine(false);
-          }
+          // Revert any active live drag before Delete so Undo restores committed pre-drag coordinates (P0-1)
+          revertActiveLineDrag();
           if (selectedLineId) {
             e.preventDefault();
             deleteLineDrawing(selectedLineId);

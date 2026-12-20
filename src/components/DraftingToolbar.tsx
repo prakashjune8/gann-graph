@@ -1912,8 +1912,17 @@ export const DraftingToolbar: React.FC<DraftingToolbarProps> = ({
 
         {/* Fixed-Width Transactional Undo (Ctrl+Z) & Redo (Ctrl+Y / Ctrl+Shift+Z) — zero bar resize */}
         <button
+          type="button"
+          aria-label={
+            undoStack.length > 0
+              ? `Undo ${undoStack[undoStack.length - 1].label} (${undoStack.length} available, Ctrl+Z)`
+              : "Undo (nothing to undo, Ctrl+Z)"
+          }
           disabled={undoStack.length === 0}
-          onClick={() => MenuBarController.executeUndo()}
+          onClick={() => {
+            setIsMoreMenuOpen(false);
+            MenuBarController.executeUndo();
+          }}
           style={MenuBarUISupport.getHistoryPillStyle({
             active: undoStack.length > 0,
             accentColor: "#92400E",
@@ -1932,8 +1941,17 @@ export const DraftingToolbar: React.FC<DraftingToolbarProps> = ({
         </button>
 
         <button
+          type="button"
+          aria-label={
+            redoStack.length > 0
+              ? `Redo ${redoStack[redoStack.length - 1].label} (${redoStack.length} available, Ctrl+Y)`
+              : "Redo (nothing to redo, Ctrl+Y)"
+          }
           disabled={redoStack.length === 0}
-          onClick={() => MenuBarController.executeRedo()}
+          onClick={() => {
+            setIsMoreMenuOpen(false);
+            MenuBarController.executeRedo();
+          }}
           style={MenuBarUISupport.getHistoryPillStyle({
             active: redoStack.length > 0,
             accentColor: "#0F766E",

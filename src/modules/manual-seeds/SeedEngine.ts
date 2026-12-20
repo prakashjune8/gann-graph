@@ -15,7 +15,7 @@ import {
  * prefixed symbols (MCX_GOLD), ETFs (GOLDBEES, SILVERBEES), and FX pairs (XAUUSD, XAGUSD).
  */
 export const BULLION_BLOCKLIST_RE =
-  /(GOLD(?:M|MINI|GUINEA|PETAL|TEN|BEES)?|SILVER(?:M|MIC|MINI|BEES)?|BULLION|BULLDEX|MCXBULLDEX|PLATINUM|PALLADIUM|XAU(?:USD|INR|FUT|[0-9])?|XAG(?:USD|INR|FUT|[0-9])?)/i;
+  /(GOLD(?:M|MINI|GUINEA|PETAL|TEN|BEES)?|SILVER(?:M|MIC|MINI|BEES)?|BULLION|BULLDEX|MCXBULLDEX|PLATINUM|PALLADIUM|XAU(?:USD|INR|FUT|[0-9])?|XAG(?:USD|INR|FUT|[0-9])?|XPT(?:USD|INR|FUT|[0-9])?|XPD(?:USD|INR|FUT|[0-9])?)/i;
 
 const MONTH_ABBR = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
 const candleMsCache = new WeakMap<readonly CandleData[], number[]>();

@@ -88,6 +88,90 @@ function roundTickPrice(price: number): number {
   return Math.round(price * 10000) / 10000;
 }
 
+const VALID_ANGLE_LATCH_TYPES = new Set<AngleLatchType>([
+  "HIGH",
+  "LOW",
+  "FREE",
+  "GRID",
+  "SEED_LOW",
+  "SEED_HIGH",
+]);
+
+/**
+ * Sanitizes a raw CustomGannAngle strictly into Quadrant I (+x >= 0, +y >= 0)
+ * with finite coordinates and validated ratio/trend fields (P0-5).
+ */
+export function sanitizeCustomAngle(raw: unknown): CustomGannAngle | null {
+  if (!raw || typeof raw !== "object") return null;
+  const r = raw as Record<string, unknown>;
+  const id = typeof r.id === "string" && r.id.trim().length > 0 ? r.id.trim() : "";
+  if (!id) return null;
+
+  const rawRatio = typeof r.ratioKey === "string" && r.ratioKey.trim() ? r.ratioKey.trim() : "1*1";
+  const spec = parseRatioSpec(rawRatio);
+  const priceMult =
+    typeof r.priceMult === "number" && Number.isFinite(r.priceMult) && r.priceMult > 0
+      ? r.priceMult
+      : spec.priceMult;
+  const timeMult =
+    typeof r.timeMult === "number" && Number.isFinite(r.timeMult) && r.timeMult > 0
+      ? r.timeMult
+      : spec.timeMult;
+  const trend: CustomAngleTrend = r.trend === "SELL" ? "SELL" : "BUY";
+  const anchorCol =
+    typeof r.anchorCol === "number" && Number.isFinite(r.anchorCol) && r.anchorCol >= 0
+      ? Math.round(r.anchorCol * 100) / 100
+      : 0;
+  const anchorPrice =
+    typeof r.anchorPrice === "number" && Number.isFinite(r.anchorPrice) && r.anchorPrice >= 0
+      ? roundTickPrice(r.anchorPrice)
+      : 0;
+  const anchorDate =
+    typeof r.anchorDate === "string" && r.anchorDate.trim().length > 0
+      ? r.anchorDate.trim()
+      : `T+${anchorCol.toFixed(1)}`;
+  const latchType: AngleLatchType = VALID_ANGLE_LATCH_TYPES.has(r.latchType as AngleLatchType)
+    ? (r.latchType as AngleLatchType)
+    : "FREE";
+  const color =
+    typeof r.color === "string" && r.color.trim().length > 0
+      ? r.color.trim()
+      : getAngleColor(spec.key);
+  const label =
+    typeof r.label === "string" && r.label.trim().length > 0
+      ? r.label.trim()
+      : formatAngleLabel(trend, spec.key);
+
+  return {
+    id,
+    ratioKey: spec.key,
+    priceMult,
+    timeMult,
+    trend,
+    color,
+    label,
+    anchorCol,
+    anchorPrice,
+    anchorDate,
+    latchType,
+    visible: r.visible !== false,
+  };
+}
+
+export function sanitizeCustomAnglesList(raw: unknown): CustomGannAngle[] {
+  if (!Array.isArray(raw)) return [];
+  const seen = new Set<string>();
+  const out: CustomGannAngle[] = [];
+  for (const item of raw) {
+    const clean = sanitizeCustomAngle(item);
+    if (clean && !seen.has(clean.id)) {
+      seen.add(clean.id);
+      out.push(clean);
+    }
+  }
+  return out;
+}
+
 /**
  * Parses YYYY-MM-DD or YYYY-MM-DD HH:mm(:ss) as timezone-agnostic wall-clock milliseconds
  * so IST timestamps never drift across local timezone boundaries.

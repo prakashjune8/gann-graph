@@ -13,6 +13,7 @@ import {
   getChartModeForSymbol,
   onWorkspacesHydrated,
   markScaleTouchedForSymbol,
+  markCustomAnglesTouchedForSymbol,
 } from "../utils/scriptWorkspacePersistence";
 import {
   CustomGannAngle,
@@ -22,6 +23,7 @@ import {
   formatAngleLabel,
   getAngleColor,
   parseRatioSpec,
+  sanitizeCustomAnglesList,
   resolveAngleDisplayCol,
 } from "../modules/custom-angles";
 import {
@@ -49,6 +51,7 @@ const userTouchedCircleAnchorSymbols = new Set<string>();
 const userTouchedMonthlyImportantSymbols = new Set<string>();
 const userTouchedSeedSymbols = new Set<string>();
 const userTouchedScaleSymbols = new Set<string>();
+const userTouchedCustomAnglesSymbols = new Set<string>();
 let overlaySaveDebounceTimer: ReturnType<typeof setTimeout> | null = null;
 function cancelPendingOverlayWorkspaceSave(): void {
   if (overlaySaveDebounceTimer) {
@@ -378,6 +381,7 @@ export interface GridState {
   monthlyZoneToggles: MonthlyZoneToggles;
   undoStack: DraftingUndoSnapshot[];
   redoStack: DraftingUndoSnapshot[];
+  historyRevision: number;
   undoLastChange: () => string | null;
   redoLastChange: () => string | null;
 
@@ -815,9 +819,16 @@ export const useGridState = create<GridState>((set, get) => ({
       if (!moved) return s;
       // Record a single atomic Undo snapshot containing the pre-drag line state & persist to disk
       LineDiskBridge.saveLinesForSymbol(s.activeSymbol, s.lineDrawings);
+      const safeBeforeLine: IndependentLineDrawing = {
+        ...beforeLine,
+        startCol: safeNonNeg(beforeLine.startCol, 0),
+        startPrice: safeNonNeg(beforeLine.startPrice, 0),
+        endCol: safeNonNeg(beforeLine.endCol, 0),
+        endPrice: safeNonNeg(beforeLine.endPrice, 0),
+      };
       const preDragState: GridState = {
         ...s,
-        lineDrawings: s.lineDrawings.map((l) => (l.id === id ? { ...beforeLine } : l)),
+        lineDrawings: s.lineDrawings.map((l) => (l.id === id ? safeBeforeLine : l)),
       };
       return {
         undoStack: captureUndoSnapshot(preDragState, `Adjust ${getLineToolLabel(afterLine.type)}`),
@@ -868,6 +879,7 @@ export const useGridState = create<GridState>((set, get) => ({
   monthlyZoneToggles: { ...DEFAULT_MONTHLY_ZONE_TOGGLES },
   undoStack: [],
   redoStack: [],
+  historyRevision: 0,
   undoLastChange: () => {
     const state = get();
     const stack = state.undoStack;
@@ -875,17 +887,29 @@ export const useGridState = create<GridState>((set, get) => ({
     const prev = stack[stack.length - 1];
     const redoSnap = buildDraftingSnapshot(state, prev.label);
     const nextRedo = [...state.redoStack, redoSnap];
-    const restoredSeeds = prev.tieredSeeds || [];
-    const restoredLines = prev.lineDrawings || [];
+    const restoredSeeds = sanitizeTieredSeedsList(prev.tieredSeeds || []);
+    const restoredLines = sanitizeLineDrawingsList(prev.lineDrawings || []);
+    const restoredAngles = sanitizeCustomAnglesList(prev.customAngles || []);
+    const seedsChanged = JSON.stringify(restoredSeeds) !== JSON.stringify(state.tieredSeeds);
+    const linesChanged = JSON.stringify(restoredLines) !== JSON.stringify(state.lineDrawings);
+    const anglesChanged = JSON.stringify(restoredAngles) !== JSON.stringify(state.customAngles);
+    const linkedMissing =
+      Boolean(state.timeByDegrees.linkedSeedId) &&
+      !restoredSeeds.some((ts) => ts.id === state.timeByDegrees.linkedSeedId);
+    const reconciledTbd = linkedMissing
+      ? sanitizeTimeByDegreesConfig({ ...state.timeByDegrees, linkedSeedId: null })
+      : state.timeByDegrees;
     set({
       undoStack: stack.slice(0, -1),
       redoStack: nextRedo.length > 40 ? nextRedo.slice(nextRedo.length - 40) : nextRedo,
+      historyRevision: state.historyRevision + 1,
       lowestSeed: prev.lowestSeed,
       highestSeed: prev.highestSeed,
       customSeeds: prev.customSeeds,
-      customAngles: prev.customAngles,
+      customAngles: restoredAngles,
       lineDrawings: restoredLines,
       tieredSeeds: restoredSeeds,
+      timeByDegrees: reconciledTbd,
       activeSeedTool: "NONE",
       activeCustomSeedPick: null,
       activeTieredSeedPick: null,
@@ -898,11 +922,22 @@ export const useGridState = create<GridState>((set, get) => ({
       hoveredAngleId: null,
       editingAngleId: null,
     });
-    if (restoredSeeds !== state.tieredSeeds) {
+    const symKey = (state.activeSymbol || "NIFTY 50").trim().toUpperCase();
+    if (seedsChanged) {
+      userTouchedSeedSymbols.add(symKey);
       SeedDiskBridge.saveSeedsForSymbol(state.activeSymbol, restoredSeeds);
     }
-    if (restoredLines !== state.lineDrawings) {
+    if (linesChanged) {
       LineDiskBridge.saveLinesForSymbol(state.activeSymbol, restoredLines);
+    }
+    if (reconciledTbd !== state.timeByDegrees) {
+      TimeByDegreesDiskBridge.saveConfigForSymbol(state.activeSymbol, reconciledTbd);
+    }
+    if (anglesChanged) {
+      userTouchedCustomAnglesSymbols.add(symKey);
+      markCustomAnglesTouchedForSymbol(symKey);
+      const after = get();
+      after.saveCurrentScriptWorkspace(after.activeSymbol, after.timePerUnit);
     }
     return prev.label;
   },
@@ -913,17 +948,29 @@ export const useGridState = create<GridState>((set, get) => ({
     const nextState = stack[stack.length - 1];
     const undoSnap = buildDraftingSnapshot(state, nextState.label);
     const nextUndo = [...state.undoStack, undoSnap];
-    const restoredSeeds = nextState.tieredSeeds || [];
-    const restoredLines = nextState.lineDrawings || [];
+    const restoredSeeds = sanitizeTieredSeedsList(nextState.tieredSeeds || []);
+    const restoredLines = sanitizeLineDrawingsList(nextState.lineDrawings || []);
+    const restoredAngles = sanitizeCustomAnglesList(nextState.customAngles || []);
+    const seedsChanged = JSON.stringify(restoredSeeds) !== JSON.stringify(state.tieredSeeds);
+    const linesChanged = JSON.stringify(restoredLines) !== JSON.stringify(state.lineDrawings);
+    const anglesChanged = JSON.stringify(restoredAngles) !== JSON.stringify(state.customAngles);
+    const linkedMissing =
+      Boolean(state.timeByDegrees.linkedSeedId) &&
+      !restoredSeeds.some((ts) => ts.id === state.timeByDegrees.linkedSeedId);
+    const reconciledTbd = linkedMissing
+      ? sanitizeTimeByDegreesConfig({ ...state.timeByDegrees, linkedSeedId: null })
+      : state.timeByDegrees;
     set({
       redoStack: stack.slice(0, -1),
       undoStack: nextUndo.length > 40 ? nextUndo.slice(nextUndo.length - 40) : nextUndo,
+      historyRevision: state.historyRevision + 1,
       lowestSeed: nextState.lowestSeed,
       highestSeed: nextState.highestSeed,
       customSeeds: nextState.customSeeds,
-      customAngles: nextState.customAngles,
+      customAngles: restoredAngles,
       lineDrawings: restoredLines,
       tieredSeeds: restoredSeeds,
+      timeByDegrees: reconciledTbd,
       activeSeedTool: "NONE",
       activeCustomSeedPick: null,
       activeTieredSeedPick: null,
@@ -936,11 +983,22 @@ export const useGridState = create<GridState>((set, get) => ({
       hoveredAngleId: null,
       editingAngleId: null,
     });
-    if (restoredSeeds !== state.tieredSeeds) {
+    const symKey = (state.activeSymbol || "NIFTY 50").trim().toUpperCase();
+    if (seedsChanged) {
+      userTouchedSeedSymbols.add(symKey);
       SeedDiskBridge.saveSeedsForSymbol(state.activeSymbol, restoredSeeds);
     }
-    if (restoredLines !== state.lineDrawings) {
+    if (linesChanged) {
       LineDiskBridge.saveLinesForSymbol(state.activeSymbol, restoredLines);
+    }
+    if (reconciledTbd !== state.timeByDegrees) {
+      TimeByDegreesDiskBridge.saveConfigForSymbol(state.activeSymbol, reconciledTbd);
+    }
+    if (anglesChanged) {
+      userTouchedCustomAnglesSymbols.add(symKey);
+      markCustomAnglesTouchedForSymbol(symKey);
+      const after = get();
+      after.saveCurrentScriptWorkspace(after.activeSymbol, after.timePerUnit);
     }
     return nextState.label;
   },
@@ -1127,39 +1185,70 @@ export const useGridState = create<GridState>((set, get) => ({
       redoStack: [],
       customAngles: [...s.customAngles, newAngle],
     }));
+    const after = get();
+    const symKey = (after.activeSymbol || "NIFTY 50").trim().toUpperCase();
+    userTouchedCustomAnglesSymbols.add(symKey);
+    markCustomAnglesTouchedForSymbol(symKey);
+    after.saveCurrentScriptWorkspace(after.activeSymbol, after.timePerUnit);
   },
 
-  toggleCustomAngleVisibility: (id) =>
+  toggleCustomAngleVisibility: (id) => {
+    const prev = get().customAngles.find((a) => a.id === id);
+    if (!prev) return;
     set((s) => ({
+      undoStack: captureUndoSnapshot(s, `${prev.visible ? "Hide" : "Show"} Gann Angle (${prev.label})`),
+      redoStack: [],
       customAngles: s.customAngles.map((a) =>
         a.id === id ? { ...a, visible: !a.visible } : a
       ),
-    })),
+    }));
+    const after = get();
+    const symKey = (after.activeSymbol || "NIFTY 50").trim().toUpperCase();
+    userTouchedCustomAnglesSymbols.add(symKey);
+    markCustomAnglesTouchedForSymbol(symKey);
+    after.saveCurrentScriptWorkspace(after.activeSymbol, after.timePerUnit);
+  },
 
-  updateCustomAngleAnchor: (id, anchorCol, anchorPrice, anchorDate) =>
+  updateCustomAngleAnchor: (id, anchorCol, anchorPrice, anchorDate) => {
+    const target = get().customAngles.find((a) => a.id === id);
+    if (!target) return;
+    const safeCol =
+      Number.isFinite(anchorCol) && anchorCol >= 0
+        ? Math.round(anchorCol * 100) / 100
+        : 0;
+    const safePrice =
+      Number.isFinite(anchorPrice) && anchorPrice >= 0
+        ? Math.round(anchorPrice * 10000) / 10000
+        : 0;
+    const nextDate = anchorDate !== undefined ? anchorDate : `T+${safeCol.toFixed(1)}`;
+    const moved =
+      Math.abs(target.anchorCol - safeCol) > 1e-4 ||
+      Math.abs(target.anchorPrice - safePrice) > 1e-4 ||
+      target.anchorDate !== nextDate;
+    if (!moved) return;
     set((s) => ({
       undoStack: captureUndoSnapshot(s, "Move Gann Angle Anchor"),
       redoStack: [],
-      customAngles: s.customAngles.map((a) => {
-        if (a.id !== id) return a;
-        const safeCol =
-          Number.isFinite(anchorCol) && anchorCol >= 0
-            ? Math.round(anchorCol * 100) / 100
-            : 0;
-        const safePrice =
-          Number.isFinite(anchorPrice) && anchorPrice >= 0
-            ? Math.round(anchorPrice * 10000) / 10000
-            : 0;
-        return {
-          ...a,
-          anchorCol: safeCol,
-          anchorPrice: safePrice,
-          anchorDate: anchorDate !== undefined ? anchorDate : `T+${safeCol.toFixed(1)}`,
-        };
-      }),
-    })),
+      customAngles: s.customAngles.map((a) =>
+        a.id === id
+          ? {
+              ...a,
+              anchorCol: safeCol,
+              anchorPrice: safePrice,
+              anchorDate: nextDate,
+            }
+          : a
+      ),
+    }));
+    const after = get();
+    const symKey = (after.activeSymbol || "NIFTY 50").trim().toUpperCase();
+    userTouchedCustomAnglesSymbols.add(symKey);
+    markCustomAnglesTouchedForSymbol(symKey);
+    after.saveCurrentScriptWorkspace(after.activeSymbol, after.timePerUnit);
+  },
 
-  deleteCustomAngle: (id) =>
+  deleteCustomAngle: (id) => {
+    if (!get().customAngles.some((a) => a.id === id)) return;
     set((s) => ({
       undoStack: captureUndoSnapshot(s, "Delete Gann Angle"),
       redoStack: [],
@@ -1167,9 +1256,16 @@ export const useGridState = create<GridState>((set, get) => ({
       selectedAngleId: s.selectedAngleId === id ? null : s.selectedAngleId,
       hoveredAngleId: s.hoveredAngleId === id ? null : s.hoveredAngleId,
       editingAngleId: s.editingAngleId === id ? null : s.editingAngleId,
-    })),
+    }));
+    const after = get();
+    const symKey = (after.activeSymbol || "NIFTY 50").trim().toUpperCase();
+    userTouchedCustomAnglesSymbols.add(symKey);
+    markCustomAnglesTouchedForSymbol(symKey);
+    after.saveCurrentScriptWorkspace(after.activeSymbol, after.timePerUnit);
+  },
 
-  clearAllCustomAngles: () =>
+  clearAllCustomAngles: () => {
+    if (get().customAngles.length === 0) return;
     set((s) => ({
       undoStack: captureUndoSnapshot(s, "Clear All Angles"),
       redoStack: [],
@@ -1177,7 +1273,13 @@ export const useGridState = create<GridState>((set, get) => ({
       selectedAngleId: null,
       hoveredAngleId: null,
       editingAngleId: null,
-    })),
+    }));
+    const after = get();
+    const symKey = (after.activeSymbol || "NIFTY 50").trim().toUpperCase();
+    userTouchedCustomAnglesSymbols.add(symKey);
+    markCustomAnglesTouchedForSymbol(symKey);
+    after.saveCurrentScriptWorkspace(after.activeSymbol, after.timePerUnit);
+  },
 
   setCustomScale: (scale: number) => {
     if (!Number.isFinite(scale) || scale <= 0) return;
@@ -1353,10 +1455,12 @@ export const useGridState = create<GridState>((set, get) => ({
     const norm = (symbol || "NIFTY 50").trim().toUpperCase();
     if (isBullionOrExcluded(norm)) return;
     cancelPendingOverlayWorkspaceSave();
+    const prevSym = (get().activeSymbol || "NIFTY 50").trim().toUpperCase();
     const savedTbd = TimeByDegreesDiskBridge.getConfigForSymbol(norm);
     set({
       activeSymbol: norm,
       timeByDegrees: savedTbd ?? createDefaultTbdConfigForSymbol(norm),
+      ...(norm !== prevSym ? { undoStack: [], redoStack: [] } : {}),
     });
   },
   timeByDegrees: { ...DEFAULT_TIME_BY_DEGREES_CONFIG },
@@ -1443,7 +1547,7 @@ export const useGridState = create<GridState>((set, get) => ({
       // ALWAYS persist under the active chart symbol — never overwrite foreign originSymbol!
       SeedDiskBridge.saveSeedsForSymbol(s.activeSymbol, nextSeeds);
       return {
-        undoStack: captureUndoSnapshot(s, `Add ${clean.tier} ${clean.polarity} Seed`),
+        undoStack: captureUndoSnapshot(s, `Add [${clean.lane}] ${clean.tier} ${clean.polarity} Seed`),
         redoStack: [],
         tieredSeeds: nextSeeds,
         ...anchors,
@@ -1455,15 +1559,15 @@ export const useGridState = create<GridState>((set, get) => ({
     set((s) => {
       const target = s.tieredSeeds.find((ts) => ts.id === id);
       if (!target) return s;
-      const nextSeeds = s.tieredSeeds.map((ts) =>
-        ts.id === id ? sanitizeTieredSeed({ ...ts, ...partial, id: ts.id }) : ts
-      );
+      const updatedSeed = sanitizeTieredSeed({ ...target, ...partial, id: target.id });
+      if (JSON.stringify(updatedSeed) === JSON.stringify(target)) return s;
+      const nextSeeds = s.tieredSeeds.map((ts) => (ts.id === id ? updatedSeed : ts));
       const anchors = deriveLegacyAnchorsFromTieredSeeds(nextSeeds);
       SeedDiskBridge.saveSeedsForSymbol(s.activeSymbol, nextSeeds);
       const shouldRecordUndo = options?.recordUndo !== false;
       return {
         ...(shouldRecordUndo
-          ? { undoStack: captureUndoSnapshot(s, `Edit ${target.tier} Seed`), redoStack: [] }
+          ? { undoStack: captureUndoSnapshot(s, `Edit [${target.lane}] ${target.tier} Seed`), redoStack: [] }
           : {}),
         tieredSeeds: nextSeeds,
         ...anchors,
@@ -1479,7 +1583,7 @@ export const useGridState = create<GridState>((set, get) => ({
       const anchors = deriveLegacyAnchorsFromTieredSeeds(nextSeeds);
       SeedDiskBridge.saveSeedsForSymbol(s.activeSymbol, nextSeeds);
       return {
-        undoStack: captureUndoSnapshot(s, `${target.active ? "Deactivate" : "Activate"} Seed`),
+        undoStack: captureUndoSnapshot(s, `${target.active ? "Deactivate" : "Activate"} [${target.lane}] Seed`),
         redoStack: [],
         tieredSeeds: nextSeeds,
         ...anchors,
@@ -1487,7 +1591,11 @@ export const useGridState = create<GridState>((set, get) => ({
     }),
   setTieredSeedTimeframeVisibility: (id, timeframe, visible) =>
     set((s) => {
+      const target = s.tieredSeeds.find((ts) => ts.id === id);
+      if (!target) return s;
       const tf = normalizeTimeframeKey(timeframe);
+      const nextVis = Boolean(visible);
+      if (!target.showOnAllTimeframes && target.visibilityByTimeframe[tf] === nextVis) return s;
       const nextSeeds = s.tieredSeeds.map((ts) =>
         ts.id === id
           ? {
@@ -1495,29 +1603,47 @@ export const useGridState = create<GridState>((set, get) => ({
               showOnAllTimeframes: false,
               visibilityByTimeframe: {
                 ...ts.visibilityByTimeframe,
-                [tf]: Boolean(visible),
+                [tf]: nextVis,
               },
             }
           : ts
       );
       SeedDiskBridge.saveSeedsForSymbol(s.activeSymbol, nextSeeds);
-      return { tieredSeeds: nextSeeds };
+      return {
+        undoStack: captureUndoSnapshot(s, `Toggle [${target.lane}] Seed TF (${tf})`),
+        redoStack: [],
+        tieredSeeds: nextSeeds,
+      };
     }),
   setTieredSeedAllTimeframes: (id, showAll) =>
     set((s) => {
+      const target = s.tieredSeeds.find((ts) => ts.id === id);
+      const nextAll = Boolean(showAll);
+      if (!target || target.showOnAllTimeframes === nextAll) return s;
       const nextSeeds = s.tieredSeeds.map((ts) =>
-        ts.id === id ? { ...ts, showOnAllTimeframes: Boolean(showAll) } : ts
+        ts.id === id ? { ...ts, showOnAllTimeframes: nextAll } : ts
       );
       SeedDiskBridge.saveSeedsForSymbol(s.activeSymbol, nextSeeds);
-      return { tieredSeeds: nextSeeds };
+      return {
+        undoStack: captureUndoSnapshot(s, `${nextAll ? "Show" : "Limit"} [${target.lane}] Seed All TFs`),
+        redoStack: [],
+        tieredSeeds: nextSeeds,
+      };
     }),
   resetTieredSeedTimeframeVisibility: (id) =>
     set((s) => {
+      const target = s.tieredSeeds.find((ts) => ts.id === id);
+      if (!target) return s;
+      if (!target.showOnAllTimeframes && Object.keys(target.visibilityByTimeframe || {}).length === 0) return s;
       const nextSeeds = s.tieredSeeds.map((ts) =>
         ts.id === id ? { ...ts, showOnAllTimeframes: false, visibilityByTimeframe: {} } : ts
       );
       SeedDiskBridge.saveSeedsForSymbol(s.activeSymbol, nextSeeds);
-      return { tieredSeeds: nextSeeds };
+      return {
+        undoStack: captureUndoSnapshot(s, `Reset [${target.lane}] Seed TF Visibility`),
+        redoStack: [],
+        tieredSeeds: nextSeeds,
+      };
     }),
   removeTieredSeed: (id) =>
     set((s) => {
@@ -1535,7 +1661,7 @@ export const useGridState = create<GridState>((set, get) => ({
         TimeByDegreesDiskBridge.saveConfigForSymbol(s.activeSymbol, clearedLinkedTbd);
       }
       return {
-        undoStack: captureUndoSnapshot(s, `Delete ${target.tier} Seed`),
+        undoStack: captureUndoSnapshot(s, `Delete [${target.lane}] ${target.tier} Seed`),
         redoStack: [],
         tieredSeeds: nextSeeds,
         timeByDegrees: clearedLinkedTbd,
@@ -1548,6 +1674,7 @@ export const useGridState = create<GridState>((set, get) => ({
       if (!hasIntraday) return s;
       const nextSeeds = s.tieredSeeds.filter((ts) => ts.tier !== "INTRADAY");
       const anchors = deriveLegacyAnchorsFromTieredSeeds(nextSeeds);
+      userTouchedSeedSymbols.add((s.activeSymbol || "NIFTY 50").trim().toUpperCase());
       SeedDiskBridge.saveSeedsForSymbol(s.activeSymbol, nextSeeds);
       const linkedRemoved =
         Boolean(s.timeByDegrees.linkedSeedId) &&
@@ -1865,7 +1992,7 @@ export const useGridState = create<GridState>((set, get) => ({
       customSeeds: anchors.customSeeds.map((cs) => resyncSeed(cs) || cs),
       activeTieredSeedPick: null,
       seedPlacementBanner: null,
-      customAngles: snap.customAngles || [],
+      customAngles: sanitizeCustomAnglesList(snap.customAngles),
       lineDrawings: sanitizeLineDrawingsList(snap.lineDrawings).map((l) => {
         const activeTf = snap.timeframe || get().timePerUnit || "1D";
         const resyncCol = (dateStr: string | undefined, fallbackCol: number): number => {
@@ -2455,18 +2582,7 @@ LineDiskBridge.onHydrated(() => {
   }
 
   if (Object.keys(updates).length > 0) {
-    const hydratedCustomScale = updates.customScaleLocked === true && updates.pricePerUnit !== undefined;
     useGridState.setState(updates);
-    // Re-center viewport after hydrating a locked CUSTOM scale on cold start so candles stay visible (P1-1)
-    if (hydratedCustomScale) {
-      const post = useGridState.getState();
-      if (post.candles.length > 0) {
-        post.jumpToLatest(
-          post.screenWidth || (typeof window !== "undefined" ? window.innerWidth : 1440),
-          post.screenHeight || (typeof window !== "undefined" ? window.innerHeight : 900)
-        );
-      }
-    }
   }
 });
 
@@ -2494,8 +2610,8 @@ onWorkspacesHydrated(() => {
     if (snap.transparentOverlay?.enabled && !s.transparentOverlay.enabled && !userTouchedTransparentOverlaySymbols.has(sym)) {
       updates.transparentOverlay = sanitizeTransparentOverlayConfig(snap.transparentOverlay);
     }
-    if (snap.customAngles && snap.customAngles.length > 0 && s.customAngles.length === 0) {
-      updates.customAngles = snap.customAngles;
+    if (snap.customAngles && snap.customAngles.length > 0 && s.customAngles.length === 0 && !userTouchedCustomAnglesSymbols.has(sym)) {
+      updates.customAngles = sanitizeCustomAnglesList(snap.customAngles);
     }
     if (snap.master360Circle?.enabled && !s.master360Circle.enabled && !userTouchedMaster360Symbols.has(sym)) {
       updates.master360Circle = sanitizeMaster360CircleConfig(snap.master360Circle);
@@ -2555,18 +2671,7 @@ onWorkspacesHydrated(() => {
     }
   }
   if (Object.keys(updates).length > 0) {
-    const hydratedCustomScale = updates.customScaleLocked === true && updates.pricePerUnit !== undefined;
     useGridState.setState(updates);
-    // Re-center viewport after hydrating a locked CUSTOM scale on cold start so candles stay visible (P1-1)
-    if (hydratedCustomScale) {
-      const post = useGridState.getState();
-      if (post.candles.length > 0) {
-        post.jumpToLatest(
-          post.screenWidth || (typeof window !== "undefined" ? window.innerWidth : 1440),
-          post.screenHeight || (typeof window !== "undefined" ? window.innerHeight : 900)
-        );
-      }
-    }
   }
 });
 
