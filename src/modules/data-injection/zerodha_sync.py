@@ -17,23 +17,31 @@ Institutional Filtering:
 """
 
 import os
+import re
 import sys
 import time
+import random
 import shutil
+import hashlib
 import argparse
 import logging
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Dict, List, Optional, Tuple, Any
 
+import numpy as np
 import pandas as pd
 import duckdb
 from dotenv import load_dotenv
 
 try:
     from kiteconnect import KiteConnect
+    from kiteconnect import exceptions as kite_exceptions
 except ImportError:
     KiteConnect = None  # Handled with graceful error message
+    kite_exceptions = None
+
+IST_TZ = timezone(timedelta(hours=5, minutes=30))
 
 # Setup structured logging
 logging.basicConfig(
@@ -54,34 +62,314 @@ DEFAULT_ARCHIVE_DIR = DEFAULT_VAULT_ROOT / "02_PROCESSED_ARCHIVE"
 DEFAULT_FAILED_DIR = DEFAULT_VAULT_ROOT / "03_FAILED_OR_SKIPPED"
 DEFAULT_BACKUP_DIR = DEFAULT_VAULT_ROOT / "05_BACKUPS"
 
-# Strict Bullion Blacklist (Never ingested, backtested, or stored)
-BULLION_BLACKLIST = ("GOLD", "SILVER", "BULLION", "GOLDPETAL", "GOLDM", "SILVERM", "SILVERMIC", "XAU", "XAG")
+# Strict Bullion Blacklist — aligned with vault_manager.py & indianInstrumentFilter.ts (P0-4)
+BULLION_BLACKLIST = (
+    "GOLD", "SILVER", "BULLION", "GOLDPETAL", "GOLDM", "SILVERM", "SILVERMIC",
+    "BULLDEX", "MCXBULLDEX", "XAU", "XAG", "PLATINUM", "PALLADIUM",
+)
 
-import hashlib
+_BULLION_FORBIDDEN_RE = re.compile(
+    r"(GOLD(?:M|MINI|GUINEA|PETAL|TEN|BEES)?|SILVER(?:M|MIC|MINI|BEES)?|"
+    r"BULLION|BULLDEX|MCXBULLDEX|XAU(?:USD|INR|FUT|[0-9])?|XAG(?:USD|INR|FUT|[0-9])?|PLATINUM|PALLADIUM)",
+    re.IGNORECASE,
+)
+
+# Permitted MCX Energy & Base Metal Underlyings — aligned with vault_manager.py (P1-9)
+PERMITTED_MCX_UNDERLYINGS = (
+    "CRUDEOIL",
+    "CRUDEOILM",
+    "NATURALGAS",
+    "NATGASMINI",
+    "COPPER",
+    "ZINC",
+    "ZINCMINI",
+    "ALUMINIUM",
+    "ALUMINUM",
+    "ALUMINI",
+    "LEAD",
+    "LEADMINI",
+    "NICKEL",
+)
+
+KITE_INTERVAL_TO_TF = {
+    "minute": "1m",
+    "2minute": "2m",
+    "3minute": "3m",
+    "4minute": "4m",
+    "5minute": "5m",
+    "6minute": "6m",
+    "8minute": "8m",
+    "10minute": "10m",
+    "15minute": "15m",
+    "30minute": "30m",
+    "60minute": "60m",
+    "day": "1D",
+    "week": "1W",
+    "month": "1M",
+}
+
+
+def is_bullion_symbol(symbol: str, segment: str = "", name: str = "") -> bool:
+    """Canonical bullion exclusion guard across all write paths (P0-4)."""
+    combined = f"{symbol or ''} {segment or ''} {name or ''}".strip()
+    if not combined:
+        return True
+    return bool(_BULLION_FORBIDDEN_RE.search(combined))
+
 
 def _deterministic_token(prefix: str, sym: str) -> int:
     raw = f"{prefix}_{str(sym).strip().upper()}".encode("utf-8")
     return int(hashlib.blake2b(raw, digest_size=4).hexdigest(), 16) % 2147483647
 
-def _normalize_zero_ohl_df(df):
+
+def _resolve_or_generate_token(
+    conn: Optional[duckdb.DuckDBPyConnection],
+    prefix: str,
+    symbol: str,
+    exchange: str,
+    cache: Optional[Dict[Tuple[str, str], int]] = None,
+) -> int:
+    """Reuses existing instrument_token for (symbol, exchange) to prevent cross-source duplicates (P1-2)."""
+    key = (str(symbol).strip().upper(), str(exchange).strip().upper())
+    if cache is not None and key in cache:
+        return cache[key]
+    if conn is not None:
+        try:
+            row = conn.execute(
+                "SELECT instrument_token FROM instruments_meta WHERE UPPER(tradingsymbol) = ? AND UPPER(exchange) = ? LIMIT 1",
+                [key[0], key[1]],
+            ).fetchone()
+            if not row:
+                row = conn.execute(
+                    "SELECT instrument_token FROM market_data WHERE UPPER(symbol) = ? AND UPPER(exchange) = ? LIMIT 1",
+                    [key[0], key[1]],
+                ).fetchone()
+            if row and row[0] is not None:
+                tok = int(row[0])
+                if cache is not None:
+                    cache[key] = tok
+                return tok
+        except Exception:
+            pass
+    tok = _deterministic_token(prefix, key[0])
+    if cache is not None:
+        cache[key] = tok
+    return tok
+
+
+def _read_csv_resilient(file_path: Path) -> pd.DataFrame:
+    """Reads CSV with UTF-8-SIG / CP1252 / Latin-1 encoding fallback & bad-line resilience (P1-8)."""
+    last_err = None
+    for enc in ("utf-8-sig", "cp1252", "latin-1"):
+        try:
+            return pd.read_csv(file_path, encoding=enc, on_bad_lines="skip", low_memory=False)
+        except UnicodeDecodeError as e:
+            last_err = e
+            continue
+    if last_err:
+        raise last_err
+    return pd.read_csv(file_path, encoding="latin-1", on_bad_lines="skip", low_memory=False)
+
+
+def _clean_numeric_series(df: pd.DataFrame, col_name: Optional[str], default: float = 0.0) -> pd.Series:
+    """Always returns a finite float64 Series, stripping commas and never crashing on None column (P1-8, P1-9)."""
+    if not col_name or col_name not in df.columns:
+        return pd.Series(default, index=df.index, dtype="float64")
+    cleaned = df[col_name].astype(str).str.replace(",", "", regex=False).str.replace(r"[^0-9.eE+-]+", "", regex=True)
+    nums = pd.to_numeric(cleaned, errors="coerce").astype("float64")
+    nums = nums.replace([np.inf, -np.inf], np.nan).fillna(default)
+    return nums
+
+
+def _build_contract_symbol(
+    base_sym: str,
+    expiry_val: Any = None,
+    strike_val: Any = None,
+    opt_type_val: Any = None,
+) -> Tuple[str, bool]:
+    """Constructs canonical contract tradingsymbol including expiry/strike/option-type to prevent PK collisions (P0-3)."""
+    base = re.sub(r"\s+", "", str(base_sym or "").strip().upper())
+    exp_str = ""
+    if expiry_val is not None and str(expiry_val).strip() not in ("", "nan", "NaT", "None"):
+        try:
+            dt = pd.to_datetime(str(expiry_val).strip(), dayfirst=True, errors="coerce")
+            if pd.notna(dt):
+                exp_str = dt.strftime("%y%b%d").upper()
+            else:
+                exp_str = re.sub(r"[^0-9A-Z]", "", str(expiry_val).strip().upper())[:9]
+        except Exception:
+            exp_str = re.sub(r"[^0-9A-Z]", "", str(expiry_val).strip().upper())[:9]
+
+    opt = str(opt_type_val or "").strip().upper()
+    is_opt = opt in ("CE", "PE", "CA", "PA")
+    if opt == "CA":
+        opt = "CE"
+    elif opt == "PA":
+        opt = "PE"
+
+    strike_str = ""
+    if is_opt and strike_val is not None:
+        try:
+            sf = float(str(strike_val).replace(",", "").strip())
+            if np.isfinite(sf) and sf > 0:
+                strike_str = str(int(sf)) if sf == int(sf) else f"{sf:.2f}".rstrip("0").rstrip(".")
+        except (TypeError, ValueError):
+            pass
+
+    if is_opt and strike_str:
+        return f"{base}{exp_str}{strike_str}{opt}", True
+    if exp_str:
+        return f"{base}{exp_str}FUT", False
+    return base, False
+
+
+def _normalize_zero_ohl_df(df: pd.DataFrame) -> pd.DataFrame:
+    """Enforces finite positive Close, repairs Zero/NaN/Inf OHL from Close, and clamps High >= max(O,C) / Low <= min(O,C) (P1-9)."""
     df = df.copy()
+    for col in ("open", "high", "low", "close"):
+        df[col] = pd.to_numeric(df[col], errors="coerce").astype("float64").replace([np.inf, -np.inf], np.nan)
+    df = df[df["close"].notna() & (df["close"] > 0)].copy()
+    if df.empty:
+        return df
     c = df["close"]
-    df.loc[df["open"] <= 0, "open"] = c[df["open"] <= 0]
-    df.loc[df["high"] <= 0, "high"] = c[df["high"] <= 0]
-    df.loc[df["low"] <= 0, "low"] = c[df["low"] <= 0]
+    for col in ("open", "high", "low"):
+        bad = df[col].isna() | (df[col] <= 0)
+        if bad.any():
+            df.loc[bad, col] = c[bad]
     df["high"] = df[["high", "open", "close"]].max(axis=1)
     df["low"] = df[["low", "open", "close"]].min(axis=1)
     return df
 
-# Permitted MCX Energy & Base Metal Underlyings
-PERMITTED_MCX_UNDERLYINGS = (
-    "CRUDEOIL",
-    "NATURALGAS",
-    "COPPER",
-    "ZINC",
-    "ALUMINIUM",
-    "LEAD",
-)
+
+def _normalize_ist_timestamps(ts_series: pd.Series) -> pd.Series:
+    """Converts tz-aware timestamps cleanly to Asia/Kolkata before stripping tz; preserves naive IST (P1-6)."""
+    if ts_series.empty:
+        return ts_series
+    if isinstance(ts_series.dtype, pd.DatetimeTZDtype):
+        return ts_series.dt.tz_convert("Asia/Kolkata").dt.tz_localize(None)
+    # Handle object series containing mixed tz-aware Python datetime objects
+    first_valid = ts_series.dropna().iloc[0] if not ts_series.dropna().empty else None
+    if hasattr(first_valid, "tzinfo") and first_valid.tzinfo is not None:
+        return pd.to_datetime(ts_series, utc=True, errors="coerce").dt.tz_convert("Asia/Kolkata").dt.tz_localize(None)
+    return pd.to_datetime(ts_series, errors="coerce")
+
+
+def _filter_ist_session(df: pd.DataFrame, exchange: str, timeframe: str) -> pd.DataFrame:
+    """Enforces exchange IST session bounds on intraday bars: 09:15-15:30 NSE/NFO/BSE, 09:00-23:55 MCX (P1-6)."""
+    if df.empty or timeframe in ("1D", "1W", "1M"):
+        return df
+    ex = (exchange or "").upper()
+    mins = df["timestamp"].dt.hour * 60 + df["timestamp"].dt.minute
+    if "MCX" in ex:
+        mask = (mins >= 9 * 60) & (mins <= 23 * 60 + 55)
+    else:
+        mask = (mins >= 9 * 60 + 15) & (mins <= 15 * 60 + 30)
+    return df[mask].copy()
+
+
+def _upsert_market_data_atomic(
+    conn: duckdb.DuckDBPyConnection,
+    df: pd.DataFrame,
+    stage_name: str,
+) -> int:
+    """Deduplicates on (instrument_token, timestamp, timeframe) and upserts atomically with ROLLBACK & unregister in finally (P0-3, P1-1)."""
+    if df is None or df.empty:
+        return 0
+    clean_df = df.drop_duplicates(subset=["instrument_token", "timestamp", "timeframe"], keep="last").copy()
+    if clean_df.empty:
+        return 0
+    registered = False
+    try:
+        conn.register(stage_name, clean_df)
+        registered = True
+        conn.execute("BEGIN TRANSACTION")
+        conn.execute(f"""
+            INSERT OR REPLACE INTO market_data (
+                symbol, exchange, instrument_token, timestamp,
+                open, high, low, close, volume, oi, asset_class, segment, timeframe
+            )
+            SELECT
+                symbol, exchange, instrument_token, timestamp,
+                open, high, low, close, volume, oi, asset_class, segment, timeframe
+            FROM {stage_name}
+        """)
+        conn.execute("COMMIT")
+        return len(clean_df)
+    except Exception:
+        try:
+            conn.execute("ROLLBACK")
+        except Exception:
+            pass
+        raise
+    finally:
+        if registered:
+            try:
+                conn.unregister(stage_name)
+            except Exception:
+                pass
+
+
+def ensure_duckdb_schema(conn: duckdb.DuckDBPyConnection) -> None:
+    """Bootstraps market_data and instruments_meta tables idempotently (P0-1, P1-5)."""
+    conn.execute("""
+        CREATE TABLE IF NOT EXISTS market_data (
+            symbol VARCHAR,
+            exchange VARCHAR,
+            instrument_token BIGINT,
+            timestamp TIMESTAMP,
+            open DOUBLE CHECK (open > 0),
+            high DOUBLE CHECK (high > 0),
+            low DOUBLE CHECK (low > 0),
+            close DOUBLE CHECK (close > 0),
+            volume BIGINT,
+            oi BIGINT DEFAULT 0,
+            asset_class VARCHAR DEFAULT 'INDEX',
+            segment VARCHAR DEFAULT 'INDICES',
+            timeframe VARCHAR DEFAULT '1D',
+            CHECK (high >= low),
+            PRIMARY KEY (instrument_token, timestamp, timeframe)
+        );
+    """)
+    conn.execute("""
+        CREATE INDEX IF NOT EXISTS idx_market_symbol_time
+        ON market_data(symbol, timestamp);
+    """)
+    try:
+        cols = [r[0].lower() for r in conn.execute("DESCRIBE market_data").fetchall()]
+        if "asset_class" not in cols:
+            conn.execute("ALTER TABLE market_data ADD COLUMN asset_class VARCHAR DEFAULT 'INDEX'")
+        if "segment" not in cols:
+            conn.execute("ALTER TABLE market_data ADD COLUMN segment VARCHAR DEFAULT 'INDICES'")
+        if "timeframe" not in cols:
+            conn.execute("ALTER TABLE market_data ADD COLUMN timeframe VARCHAR DEFAULT '1D'")
+            # Classify pre-existing rows accurately by timestamp time-of-day instead of blindly stamping '1D' (P1-5)
+            conn.execute("""
+                UPDATE market_data
+                SET timeframe = CASE
+                    WHEN EXTRACT(HOUR FROM timestamp) != 0 OR EXTRACT(MINUTE FROM timestamp) != 0 THEN '1m'
+                    ELSE '1D'
+                END
+                WHERE timeframe IS NULL
+            """)
+    except Exception:
+        pass
+
+    conn.execute("""
+        CREATE TABLE IF NOT EXISTS instruments_meta (
+            instrument_token BIGINT PRIMARY KEY,
+            exchange_token VARCHAR,
+            tradingsymbol VARCHAR,
+            name VARCHAR,
+            exchange VARCHAR,
+            segment VARCHAR,
+            instrument_type VARCHAR,
+            expiry DATE,
+            strike DOUBLE,
+            tick_size DOUBLE,
+            lot_size INTEGER,
+            last_synced_at TIMESTAMP
+        );
+    """)
 
 KITE_HISTORICAL_CHUNK_DAYS = 30  # Kite allows max 60 days for 1-minute historical data
 
@@ -132,70 +420,15 @@ def init_duckdb(db_path: Optional[str] = None, max_retries: int = 5) -> duckdb.D
             conn = duckdb.connect(str(db_file))
             break
         except Exception as e:
-            if attempt < max_retries and "used by another process" in str(e):
+            err_low = str(e).lower()
+            if attempt < max_retries and any(k in err_low for k in ("used by another process", "different configuration", "lock")):
                 backoff = 0.5 * attempt
                 logger.warning(f"File locked by scanner/process; retrying in {backoff:.1f}s (Attempt {attempt}/{max_retries})...")
                 time.sleep(backoff)
             else:
                 raise e
 
-    # Time-Series Market Data Table Schema with asset_class & segment
-    conn.execute("""
-        CREATE TABLE IF NOT EXISTS market_data (
-            symbol VARCHAR,
-            exchange VARCHAR,
-            instrument_token BIGINT,
-            timestamp TIMESTAMP,
-            open DOUBLE,
-            high DOUBLE,
-            low DOUBLE,
-            close DOUBLE,
-            volume BIGINT,
-            oi BIGINT DEFAULT 0,
-            asset_class VARCHAR DEFAULT 'INDEX',
-            segment VARCHAR DEFAULT 'INDICES',
-            timeframe VARCHAR DEFAULT '1D',
-            PRIMARY KEY (instrument_token, timestamp, timeframe)
-        );
-    """)
-
-    # Fast symbol + timestamp query index
-    conn.execute("""
-        CREATE INDEX IF NOT EXISTS idx_market_symbol_time 
-        ON market_data(symbol, timestamp);
-    """)
-
-    # Schema migration guard for existing databases
-    try:
-        cols = [r[0] for r in conn.execute("DESCRIBE market_data").fetchall()]
-        if "asset_class" not in cols:
-            conn.execute("ALTER TABLE market_data ADD COLUMN asset_class VARCHAR DEFAULT 'INDEX'")
-        if "segment" not in cols:
-            conn.execute("ALTER TABLE market_data ADD COLUMN segment VARCHAR DEFAULT 'INDICES'")
-        if "timeframe" not in cols:
-            conn.execute("ALTER TABLE market_data ADD COLUMN timeframe VARCHAR DEFAULT '1D'")
-            conn.execute("UPDATE market_data SET timeframe = '1D' WHERE timeframe IS NULL")
-    except Exception:
-        pass
-
-    # Instrument Metadata Vault
-    conn.execute("""
-        CREATE TABLE IF NOT EXISTS instruments_meta (
-            instrument_token BIGINT PRIMARY KEY,
-            exchange_token VARCHAR,
-            tradingsymbol VARCHAR,
-            name VARCHAR,
-            exchange VARCHAR,
-            segment VARCHAR,
-            instrument_type VARCHAR,
-            expiry DATE,
-            strike DOUBLE,
-            tick_size DOUBLE,
-            lot_size INTEGER,
-            last_synced_at TIMESTAMP
-        );
-    """)
-
+    ensure_duckdb_schema(conn)
     return conn
 
 
@@ -224,9 +457,10 @@ def create_backup(db_path: Path, backup_dir: Path = DEFAULT_BACKUP_DIR) -> Optio
         return None
 
 
-def init_kite_client() -> KiteConnect:
+def init_kite_client(require_token: bool = False) -> KiteConnect:
     """
-    Loads Zerodha Kite Connect credentials from environment and authenticates client.
+    Loads Zerodha Kite Connect credentials from environment, rejects placeholders,
+    sets explicit network timeout (15s), and authenticates client (P0-6, P1-7).
     """
     if KiteConnect is None:
         raise RuntimeError("kiteconnect package is not installed. Run: pip install kiteconnect")
@@ -239,19 +473,23 @@ def init_kite_client() -> KiteConnect:
         load_dotenv()
         logger.warning("No specific .env file found; utilizing process environment variables.")
 
-    api_key = os.getenv("KITE_API_KEY") or os.getenv("ZERODHA_API_KEY") or os.getenv("API_KEY")
-    access_token = os.getenv("KITE_ACCESS_TOKEN") or os.getenv("ZERODHA_ACCESS_TOKEN") or os.getenv("ACCESS_TOKEN")
+    api_key = (os.getenv("KITE_API_KEY") or os.getenv("ZERODHA_API_KEY") or os.getenv("API_KEY") or "").strip()
+    access_token = (os.getenv("KITE_ACCESS_TOKEN") or os.getenv("ZERODHA_ACCESS_TOKEN") or os.getenv("ACCESS_TOKEN") or "").strip()
 
-    if not api_key:
+    if not api_key or "your_api_key" in api_key.lower() or "placeholder" in api_key.lower():
         raise ValueError(
-            "Missing KITE_API_KEY. Please specify it in .env (see .env.example) or environment."
+            "Missing or placeholder KITE_API_KEY. Please configure a valid key in .env."
         )
 
-    kite = KiteConnect(api_key=api_key)
+    kite = KiteConnect(api_key=api_key, timeout=15)
 
-    if access_token:
+    if access_token and "your_access_token" not in access_token.lower() and "placeholder" not in access_token.lower():
         kite.set_access_token(access_token)
         logger.info("Zerodha Kite client initialized with access_token.")
+    elif require_token:
+        raise ValueError(
+            "Missing or placeholder KITE_ACCESS_TOKEN. Historical sync requires an active Kite session token."
+        )
     else:
         logger.warning(
             "No KITE_ACCESS_TOKEN supplied. Historical data requests require an authenticated access_token."
@@ -272,10 +510,9 @@ def is_instrument_eligible(inst: Dict[str, Any]) -> Tuple[bool, str]:
     inst_type = (inst.get("instrument_type") or "").upper()
     segment = (inst.get("segment") or "").upper()
 
-    # CRITICAL HARD EXCLUSION: Bullion Reject Sentinel
-    for blacklist_token in BULLION_BLACKLIST:
-        if blacklist_token in tradingsymbol or blacklist_token in name:
-            return False, f"Hard Bullion Exclusion: {blacklist_token}"
+    # CRITICAL HARD EXCLUSION: Canonical Bullion Reject Sentinel (P0-4)
+    if is_bullion_symbol(tradingsymbol, segment, name):
+        return False, f"Hard Bullion Exclusion: {tradingsymbol or name}"
 
     # 1. NSE Broad Index: Nifty 50
     if exchange == "NSE":
@@ -334,6 +571,12 @@ def store_instruments_metadata(conn: duckdb.DuckDBPyConnection, instruments: Lis
     records = []
     now = datetime.now()
     for inst in instruments:
+        tsym = inst.get("tradingsymbol") or ""
+        iname = inst.get("name") or ""
+        iseg = inst.get("segment") or ""
+        # Write-boundary bullion guard (P0-4)
+        if is_bullion_symbol(tsym, iseg, iname):
+            continue
         expiry = inst.get("expiry")
         if isinstance(expiry, datetime):
             expiry_date = expiry.date()
@@ -348,10 +591,10 @@ def store_instruments_metadata(conn: duckdb.DuckDBPyConnection, instruments: Lis
         records.append({
             "instrument_token": inst.get("instrument_token"),
             "exchange_token": str(inst.get("exchange_token") or ""),
-            "tradingsymbol": inst.get("tradingsymbol") or "",
-            "name": inst.get("name") or "",
+            "tradingsymbol": tsym,
+            "name": iname,
             "exchange": inst.get("exchange") or "",
-            "segment": inst.get("segment") or "",
+            "segment": iseg,
             "instrument_type": inst.get("instrument_type") or "",
             "expiry": expiry_date,
             "strike": float(inst.get("strike") or 0.0),
@@ -360,14 +603,39 @@ def store_instruments_metadata(conn: duckdb.DuckDBPyConnection, instruments: Lis
             "last_synced_at": now,
         })
 
-    df_meta = pd.DataFrame(records)
-    conn.register("df_meta_stage", df_meta)
-    conn.execute("""
-        INSERT OR REPLACE INTO instruments_meta 
-        SELECT * FROM df_meta_stage
-    """)
-    conn.unregister("df_meta_stage")
-    logger.info(f"Updated {len(records)} metadata records in DuckDB instruments_meta.")
+    if not records:
+        return
+
+    df_meta = pd.DataFrame(records).drop_duplicates(subset=["instrument_token"], keep="last")
+    registered = False
+    try:
+        conn.register("df_meta_stage", df_meta)
+        registered = True
+        conn.execute("BEGIN TRANSACTION")
+        conn.execute("""
+            INSERT OR REPLACE INTO instruments_meta (
+                instrument_token, exchange_token, tradingsymbol, name, exchange,
+                segment, instrument_type, expiry, strike, tick_size, lot_size, last_synced_at
+            )
+            SELECT
+                instrument_token, exchange_token, tradingsymbol, name, exchange,
+                segment, instrument_type, expiry, strike, tick_size, lot_size, last_synced_at
+            FROM df_meta_stage
+        """)
+        conn.execute("COMMIT")
+    except Exception:
+        try:
+            conn.execute("ROLLBACK")
+        except Exception:
+            pass
+        raise
+    finally:
+        if registered:
+            try:
+                conn.unregister("df_meta_stage")
+            except Exception:
+                pass
+    logger.info(f"Updated {len(df_meta)} metadata records in DuckDB instruments_meta.")
 
 
 def fetch_historical_chunk(
@@ -375,26 +643,57 @@ def fetch_historical_chunk(
     instrument_token: int,
     from_date: datetime,
     to_date: datetime,
-    interval: str = "minute"
+    interval: str = "minute",
+    max_retries: int = 4,
 ) -> List[Dict[str, Any]]:
-    """Executes a single historical_data API call to Zerodha with rate-limit defense."""
-    try:
-        time.sleep(0.35)
-        candles = kite.historical_data(
-            instrument_token=instrument_token,
-            from_date=from_date,
-            to_date=to_date,
-            interval=interval,
-            continuous=False,
-            oi=True
-        )
-        return candles or []
-    except Exception as e:
-        logger.error(
-            f"Kite API historical_data call failed for token {instrument_token} "
-            f"({from_date.strftime('%Y-%m-%d')} to {to_date.strftime('%Y-%m-%d')}): {e}"
-        )
-        return []
+    """Executes a single historical_data API call with rate-limit pacing, TokenException abort, and bounded retry/backoff (P0-6)."""
+    auth_exc_types = tuple(
+        t for t in (
+            getattr(kite_exceptions, "TokenException", None),
+            getattr(kite_exceptions, "PermissionException", None),
+        ) if t is not None
+    )
+
+    for attempt in range(1, max_retries + 1):
+        try:
+            time.sleep(0.35)
+            candles = kite.historical_data(
+                instrument_token=instrument_token,
+                from_date=from_date,
+                to_date=to_date,
+                interval=interval,
+                continuous=False,
+                oi=True
+            )
+            return candles or []
+        except Exception as e:
+            err_msg = str(e)
+            err_low = err_msg.lower()
+            # Abort immediately on expired/invalid session token (never hammer Kite) (P0-6)
+            if (auth_exc_types and isinstance(e, auth_exc_types)) or any(
+                k in err_low for k in ("invalid `api_key`", "access_token", "tokenexception", "incorrect `api_key`", "session expired")
+            ):
+                logger.error(f"Kite authentication/permission error — aborting sync: {err_msg}")
+                raise
+
+            is_retryable = any(
+                k in err_low for k in ("429", "too many", "rate", "timeout", "timed out", "connection", "500", "502", "503", "504", "network")
+            )
+            if attempt < max_retries and is_retryable:
+                backoff = min(15.0, (0.8 * (2 ** (attempt - 1))) + random.uniform(0.05, 0.35))
+                logger.warning(
+                    f"Transient Kite API error on token {instrument_token} (attempt {attempt}/{max_retries}); "
+                    f"retrying in {backoff:.2f}s: {err_msg}"
+                )
+                time.sleep(backoff)
+                continue
+
+            logger.error(
+                f"Kite API historical_data failed for token {instrument_token} "
+                f"({from_date.strftime('%Y-%m-%d %H:%M')} to {to_date.strftime('%Y-%m-%d %H:%M')}): {err_msg}"
+            )
+            raise
+    return []
 
 
 def sync_instrument_data(
@@ -405,20 +704,34 @@ def sync_instrument_data(
     to_date: datetime,
     interval: str = "minute"
 ) -> int:
-    """Iteratively fetches 1-minute historical OHLCV data in chunks and ingests to DuckDB."""
+    """Iteratively fetches historical OHLCV data in chunks, applies IST & Zero-OHL hygiene, and upserts atomically (P0-4, P0-6, P1-5, P1-6)."""
     token = instrument["instrument_token"]
     symbol = instrument["tradingsymbol"]
     exchange = instrument["exchange"]
     segment = instrument.get("segment", "INDICES")
+    name = instrument.get("name", "")
+
+    # Write-boundary bullion guard (P0-4)
+    if is_bullion_symbol(symbol, segment, name):
+        logger.warning(f"[BLOCKED] Bullion symbol '{symbol}' rejected at sync_instrument_data boundary.")
+        return 0
+
+    if interval not in KITE_INTERVAL_TO_TF:
+        raise ValueError(f"Unsupported Kite interval '{interval}'. Allowed: {sorted(KITE_INTERVAL_TO_TF.keys())}")
+    canonical_tf = KITE_INTERVAL_TO_TF[interval]
     asset_class = "INDEX" if exchange == "NSE" else "COMMODITY" if exchange == "MCX" else "DERIVATIVE"
 
-    total_inserted = 0
-    curr_from = from_date
+    # Align boundaries to :00 seconds to prevent off-by-one 1-minute gaps at chunk seams (P1-6)
+    aligned_from = from_date.replace(second=0, microsecond=0)
+    aligned_to = to_date.replace(second=0, microsecond=0)
 
-    while curr_from < to_date:
-        curr_to = min(to_date, curr_from + timedelta(days=KITE_HISTORICAL_CHUNK_DAYS))
+    total_inserted = 0
+    curr_from = aligned_from
+
+    while curr_from < aligned_to:
+        curr_to = min(aligned_to, curr_from + timedelta(days=KITE_HISTORICAL_CHUNK_DAYS))
         logger.info(
-            f"  --> Fetching {symbol} ({exchange}:{token}) "
+            f"  --> Fetching {symbol} ({exchange}:{token}) [{canonical_tf}] "
             f"from {curr_from.strftime('%Y-%m-%d %H:%M')} to {curr_to.strftime('%Y-%m-%d %H:%M')}..."
         )
 
@@ -429,43 +742,32 @@ def sync_instrument_data(
             if "date" in df.columns:
                 df.rename(columns={"date": "timestamp"}, inplace=True)
 
-            if isinstance(df["timestamp"].dtype, pd.DatetimeTZDtype):
-                df["timestamp"] = df["timestamp"].dt.tz_localize(None)
+            df["timestamp"] = _normalize_ist_timestamps(df["timestamp"])
+            df = df[df["timestamp"].notna()].copy()
+            df = _normalize_zero_ohl_df(df)
+            df = _filter_ist_session(df, exchange, canonical_tf)
 
-            df["symbol"] = symbol
-            df["exchange"] = exchange
-            df["instrument_token"] = token
-            df["asset_class"] = asset_class
-            df["segment"] = segment
-            tf_map = {
-                "minute": "1m",
-                "5minute": "5m",
-                "15minute": "15m",
-                "60minute": "60m",
-                "day": "1D",
-            }
-            df["timeframe"] = tf_map.get(interval, "1m")
+            if not df.empty:
+                df["symbol"] = symbol
+                df["exchange"] = exchange
+                df["instrument_token"] = int(token)
+                df["asset_class"] = asset_class
+                df["segment"] = segment
+                df["timeframe"] = canonical_tf
+                if "volume" not in df.columns:
+                    df["volume"] = 0
+                df["volume"] = _clean_numeric_series(df, "volume", 0.0).clip(lower=0).astype("int64")
+                if "oi" not in df.columns:
+                    df["oi"] = 0
+                df["oi"] = _clean_numeric_series(df, "oi", 0.0).clip(lower=0).astype("int64")
 
-            if "oi" not in df.columns:
-                df["oi"] = 0
+                inserted = _upsert_market_data_atomic(conn, df, "df_stage")
+                total_inserted += inserted
+                logger.info(f"      [✓] Inserted/Updated {inserted} {canonical_tf} candles for {symbol}.")
 
-            conn.register("df_stage", df)
-            conn.execute("""
-                INSERT OR REPLACE INTO market_data (
-                    symbol, exchange, instrument_token, timestamp,
-                    open, high, low, close, volume, oi, asset_class, segment, timeframe
-                )
-                SELECT 
-                    symbol, exchange, instrument_token, timestamp,
-                    open, high, low, close, volume, oi, asset_class, segment, timeframe
-                FROM df_stage
-            """)
-            conn.unregister("df_stage")
-
-            total_inserted += len(df)
-            logger.info(f"      [✓] Inserted/Updated {len(df)} 1-minute candles for {symbol}.")
-
-        curr_from = curr_to + timedelta(minutes=1)
+        if curr_to >= aligned_to:
+            break
+        curr_from = curr_to
 
     return total_inserted
 
@@ -492,6 +794,10 @@ def import_nifty_dir(
       4. Deduplication & Persistence: Deduplicates on (instrument_token, timestamp) with native INSERT OR REPLACE.
       5. File Archival: Moves processed files to 02_PROCESSED_ARCHIVE\\nifty_index\\ (and failed to 03_FAILED_OR_SKIPPED\\).
     """
+    if is_bullion_symbol(symbol, segment):
+        logger.warning(f"[BLOCKED] Bullion symbol '{symbol}' rejected in import_nifty_dir.")
+        return {"processed": 0, "skipped": 0, "rows": 0}
+
     target_dir = Path(dir_path) if (dir_path and dir_path.strip()) else (DEFAULT_DROP_INBOX / "nifty_index")
     target_archive = archive_dir if archive_dir else (DEFAULT_ARCHIVE_DIR / "nifty_index")
     target_failed = failed_dir if failed_dir else DEFAULT_FAILED_DIR
@@ -511,19 +817,21 @@ def import_nifty_dir(
         logger.info(f"No pending files found in drop inbox: {target_dir}")
         return {"processed": 0, "skipped": 0, "rows": 0}
 
-    logger.info(f"Found {len(csv_files)} files in {target_dir}. Commencing batch normalization...")
+    logger.info(f"Found {len(csv_files)} files in {target_dir}. Commencing per-file normalization...")
 
-    all_dfs: List[pd.DataFrame] = []
-    successful_files: List[Path] = []
-    failed_files: List[Tuple[Path, str]] = []
+    successful_count = 0
+    failed_count = 0
+    total_rows_inserted = 0
     total_zero_ohl_fixed = 0
+    min_date_overall = None
+    max_date_overall = None
+    meta_registered = False
 
     for file_path in csv_files:
         try:
-            df = pd.read_csv(file_path, encoding="utf-8-sig")
+            df = _read_csv_resilient(file_path)
             if df.empty:
-                failed_files.append((file_path, "File is empty"))
-                continue
+                raise ValueError("File is empty")
 
             df.columns = [str(c).strip() for c in df.columns]
             cols_lower = {c.lower(): c for c in df.columns}
@@ -536,11 +844,8 @@ def import_nifty_dir(
             vol_col = next((cols_lower[k] for k in cols_lower if "shares" in k or "vol" in k or "qty" in k), None)
 
             if not date_col or not close_col:
-                err_msg = f"Missing essential Date or Close columns (Columns: {list(df.columns)})"
-                failed_files.append((file_path, err_msg))
-                continue
+                raise ValueError(f"Missing essential Date or Close columns (Columns: {list(df.columns)})")
 
-            # Multi-format date parser: DD-MMM-YYYY, DD-MM-YYYY, YYYY-MM-DD
             parsed_dates = pd.to_datetime(df[date_col].astype(str).str.strip(), format="%d-%b-%Y", errors="coerce")
             unparsed = parsed_dates.isna()
             if unparsed.any():
@@ -549,26 +854,17 @@ def import_nifty_dir(
                     dayfirst=True,
                     errors="coerce"
                 )
+            parsed_dates = _normalize_ist_timestamps(parsed_dates)
 
-            if isinstance(parsed_dates.dtype, pd.DatetimeTZDtype):
-                parsed_dates = parsed_dates.dt.tz_localize(None)
-
-            def clean_numeric(series: Optional[pd.Series], default_val: float = 0.0) -> pd.Series:
-                if series is None:
-                    return pd.Series(default_val, index=df.index, dtype="float64")
-                cleaned = series.astype(str).str.replace(r"[^0-9.-]+", "", regex=True)
-                return pd.to_numeric(cleaned, errors="coerce").fillna(default_val)
-
-            close_vals = clean_numeric(df[close_col], 0.0)
-            open_vals = clean_numeric(df[open_col] if open_col else None, 0.0)
-            high_vals = clean_numeric(df[high_col] if high_col else None, 0.0)
-            low_vals = clean_numeric(df[low_col] if low_col else None, 0.0)
-            vol_vals = clean_numeric(df[vol_col] if vol_col else None, 0.0).astype("int64")
+            close_vals = _clean_numeric_series(df, close_col, 0.0)
+            open_vals = _clean_numeric_series(df, open_col, 0.0)
+            high_vals = _clean_numeric_series(df, high_col, 0.0)
+            low_vals = _clean_numeric_series(df, low_col, 0.0)
+            vol_vals = _clean_numeric_series(df, vol_col, 0.0).clip(lower=0).astype("int64")
 
             valid_mask = parsed_dates.notna() & (close_vals > 0)
             if not valid_mask.any():
-                failed_files.append((file_path, "No valid records with positive Close found"))
-                continue
+                raise ValueError("No valid records with positive Close found")
 
             parsed_dates = parsed_dates[valid_mask]
             close_vals = close_vals[valid_mask]
@@ -577,22 +873,26 @@ def import_nifty_dir(
             low_vals = low_vals[valid_mask]
             vol_vals = vol_vals[valid_mask]
 
-            # Zero-OHL Close-Only Handling for early years (1990-1995)
-            zero_ohl_mask = (open_vals <= 0) | (high_vals <= 0) | (low_vals <= 0)
-            zero_count = zero_ohl_mask.sum()
-            if zero_count > 0:
-                total_zero_ohl_fixed += int(zero_count)
-                open_vals = open_vals.mask(open_vals <= 0, close_vals)
-                high_vals = high_vals.mask(high_vals <= 0, close_vals)
-                low_vals = low_vals.mask(low_vals <= 0, close_vals)
+            # Detect intraday vs daily granularity to prevent HTF/INTRADAY lane contamination (P1-5)
+            has_nonzero_time = bool(((parsed_dates.dt.hour != 0) | (parsed_dates.dt.minute != 0)).any())
+            detected_tf = "1D"
+            if has_nonzero_time:
+                sorted_ts = parsed_dates.sort_values().drop_duplicates()
+                diffs_min = sorted_ts.diff().dropna().dt.total_seconds() / 60.0
+                pos_diffs = diffs_min[(diffs_min >= 1) & (diffs_min < 1440)]
+                if not pos_diffs.empty:
+                    med_min = int(round(float(pos_diffs.median())))
+                    detected_tf = f"{max(1, min(60, med_min))}m"
+                else:
+                    detected_tf = "1m"
 
-            high_vals = pd.concat([high_vals, open_vals, close_vals], axis=1).max(axis=1)
-            low_vals = pd.concat([low_vals, open_vals, close_vals], axis=1).min(axis=1)
+            zero_ohl_mask = (open_vals <= 0) | (high_vals <= 0) | (low_vals <= 0)
+            total_zero_ohl_fixed += int(zero_ohl_mask.sum())
 
             norm_df = pd.DataFrame({
                 "symbol": symbol,
                 "exchange": exchange,
-                "instrument_token": instrument_token,
+                "instrument_token": int(instrument_token),
                 "timestamp": parsed_dates,
                 "open": open_vals,
                 "high": high_vals,
@@ -602,88 +902,68 @@ def import_nifty_dir(
                 "oi": 0,
                 "asset_class": asset_class,
                 "segment": segment,
+                "timeframe": detected_tf,
             })
+            norm_df = _normalize_zero_ohl_df(norm_df)
+            norm_df = _filter_ist_session(norm_df, exchange, detected_tf)
+            if norm_df.empty:
+                raise ValueError("No valid rows remained after normalization/session filtering")
 
-            all_dfs.append(norm_df)
-            successful_files.append(file_path)
+            norm_df.sort_values(by="timestamp", ascending=True, inplace=True)
 
-        except Exception as e:
-            failed_files.append((file_path, str(e)))
+            if not meta_registered:
+                now = datetime.now()
+                conn.execute("""
+                    INSERT OR REPLACE INTO instruments_meta (
+                        instrument_token, exchange_token, tradingsymbol, name, exchange,
+                        segment, instrument_type, tick_size, lot_size, last_synced_at
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                """, [
+                    instrument_token, str(instrument_token), symbol, symbol,
+                    exchange, segment, "INDEX", 0.05, 50, now
+                ])
+                meta_registered = True
 
-    # Move failed/skipped files to 03_FAILED_OR_SKIPPED
-    for fpath, reason in failed_files:
-        dest = target_failed / fpath.name
-        log_dest = target_failed / f"{fpath.stem}_error.log"
-        logger.warning(f"[SKIPPED] {fpath.name}: {reason} -> Moved to 03_FAILED_OR_SKIPPED")
-        try:
-            shutil.move(str(fpath), str(dest))
-            with open(log_dest, "w", encoding="utf-8") as lfp:
-                lfp.write(f"Timestamp: {datetime.now().isoformat()}\nFile: {fpath.name}\nError: {reason}\n")
-        except Exception as move_err:
-            logger.error(f"Could not move failed file {fpath.name}: {move_err}")
+            inserted = _upsert_market_data_atomic(conn, norm_df, "df_nifty_stage")
+            total_rows_inserted += inserted
+            successful_count += 1
 
-    if not all_dfs:
-        logger.warning("No valid records extracted from input files.")
-        return {"processed": 0, "skipped": len(failed_files), "rows": 0}
+            f_min = norm_df["timestamp"].min()
+            f_max = norm_df["timestamp"].max()
+            if min_date_overall is None or f_min < min_date_overall:
+                min_date_overall = f_min
+            if max_date_overall is None or f_max > max_date_overall:
+                max_date_overall = f_max
 
-    combined_df = pd.concat(all_dfs, ignore_index=True)
-    combined_df.sort_values(by="timestamp", ascending=True, inplace=True)
-
-    initial_len = len(combined_df)
-    combined_df.drop_duplicates(subset=["instrument_token", "timestamp"], keep="last", inplace=True)
-    dedup_count = initial_len - len(combined_df)
-
-    # Register metadata for NIFTY 50
-    now = datetime.now()
-    conn.execute("""
-        INSERT OR REPLACE INTO instruments_meta (
-            instrument_token, exchange_token, tradingsymbol, name, exchange,
-            segment, instrument_type, tick_size, lot_size, last_synced_at
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-    """, [
-        instrument_token, str(instrument_token), symbol, symbol,
-        exchange, segment, "INDEX", 0.05, 50, now
-    ])
-
-    conn.register("df_nifty_stage", combined_df)
-    conn.execute("""
-        INSERT OR REPLACE INTO market_data (
-            symbol, exchange, instrument_token, timestamp,
-            open, high, low, close, volume, oi, asset_class, segment
-        )
-        SELECT 
-            symbol, exchange, instrument_token, timestamp,
-            open, high, low, close, volume, oi, asset_class, segment
-        FROM df_nifty_stage
-    """)
-    conn.unregister("df_nifty_stage")
-
-    # Move successfully processed files to archive
-    for fpath in successful_files:
-        dest = target_archive / fpath.name
-        try:
+            dest = target_archive / file_path.name
             if dest.exists():
                 dest.unlink()
-            shutil.move(str(fpath), str(dest))
-        except Exception as move_err:
-            logger.error(f"Error archiving processed file {fpath.name}: {move_err}")
+            shutil.move(str(file_path), str(dest))
 
-    min_date = combined_df["timestamp"].min()
-    max_date = combined_df["timestamp"].max()
+        except Exception as err:
+            failed_count += 1
+            dest = target_failed / file_path.name
+            log_dest = target_failed / f"{file_path.stem}_error.log"
+            logger.warning(f"[SKIPPED] {file_path.name}: {err} -> Moved to 03_FAILED_OR_SKIPPED")
+            try:
+                shutil.move(str(file_path), str(dest))
+                with open(log_dest, "w", encoding="utf-8") as lfp:
+                    lfp.write(f"Timestamp: {datetime.now().isoformat()}\nFile: {file_path.name}\nError: {err}\n")
+            except Exception as move_err:
+                logger.error(f"Could not move failed file {file_path.name}: {move_err}")
 
-    logger.info(
-        f"[SUCCESS] Ingested {len(combined_df):,} distinct records across {len(successful_files)} files "
-        f"({total_zero_ohl_fixed:,} zero-OHL rows normalized, {dedup_count:,} duplicate dates resolved)."
-    )
-    logger.info(f"          Date Span: {min_date.strftime('%Y-%m-%d')} to {max_date.strftime('%Y-%m-%d')}.")
-    logger.info(f"          Archived files moved to: {target_archive}")
+    if successful_count > 0:
+        logger.info(
+            f"[SUCCESS] Ingested {total_rows_inserted:,} distinct records across {successful_count} files "
+            f"({total_zero_ohl_fixed:,} zero-OHL rows normalized)."
+        )
 
     return {
-        "processed": len(successful_files),
-        "skipped": len(failed_files),
-        "rows": len(combined_df),
-        "min_date": min_date,
-        "max_date": max_date,
+        "processed": successful_count,
+        "skipped": failed_count,
+        "rows": total_rows_inserted,
+        "min_date": min_date_overall,
+        "max_date": max_date_overall,
     }
 
 
@@ -729,17 +1009,81 @@ def import_nse_bhavcopy(
     failed_count = 0
     total_rows_inserted = 0
 
+    token_cache: Dict[Tuple[str, str], int] = {}
     for file_path in files:
         try:
-            df = pd.read_csv(file_path, encoding="utf-8-sig")
+            df = _read_csv_resilient(file_path)
             if df.empty:
                 raise ValueError("Bhavcopy file is empty")
 
             df.columns = [str(c).strip() for c in df.columns]
             cols_map = {c.upper(): c for c in df.columns}
 
+            # Layout 3: Modern Post-2024 NSE UDiFF Bhavcopy (CM & F&O) (P0-2)
+            if "TRADDT" in cols_map and "TCKRSYMB" in cols_map and "CLSPRIC" in cols_map:
+                sym_col = cols_map["TCKRSYMB"]
+                time_col = cols_map["TRADDT"]
+                open_col = cols_map.get("OPNPRIC")
+                high_col = cols_map.get("HGHPRIC")
+                low_col = cols_map.get("LWPRIC")
+                close_col = cols_map["CLSPRIC"]
+                vol_col = cols_map.get("TTLTRADGVOL")
+                oi_col = cols_map.get("OPNINTRST")
+                exp_col = cols_map.get("XPRYDT")
+                strk_col = cols_map.get("STRKPRIC")
+                opt_col = cols_map.get("OPTNTP")
+                inst_col = cols_map.get("FININSTRMTP")
+                srs_col = cols_map.get("SCTYSRS")
+
+                is_fo = bool(exp_col and df[exp_col].dropna().astype(str).str.strip().ne("").any())
+                work_df = df.copy()
+                if not is_fo and srs_col:
+                    eq_mask = work_df[srs_col].astype(str).str.strip().str.upper().isin(["EQ", "BE", "SM"])
+                    if eq_mask.any():
+                        work_df = work_df[eq_mask].copy()
+
+                parsed_dates = pd.to_datetime(work_df[time_col].astype(str).str.strip(), errors="coerce")
+                parsed_dates = _normalize_ist_timestamps(parsed_dates)
+
+                if is_fo:
+                    canon_syms = []
+                    segs = []
+                    for _, row in work_df.iterrows():
+                        csym, is_opt = _build_contract_symbol(
+                            row[sym_col],
+                            row[exp_col] if exp_col else None,
+                            row[strk_col] if strk_col else None,
+                            row[opt_col] if opt_col else None,
+                        )
+                        canon_syms.append(csym)
+                        segs.append("NFO-OPT" if is_opt else "NFO-FUT")
+                    exch_val = "NFO"
+                    ac_val = "DERIVATIVE"
+                else:
+                    canon_syms = work_df[sym_col].astype(str).str.strip().str.upper().tolist()
+                    segs = ["NSE-EQ"] * len(work_df)
+                    exch_val = "NSE"
+                    ac_val = "EQUITY"
+
+                tokens = [_resolve_or_generate_token(conn, exch_val, s, exch_val, token_cache) for s in canon_syms]
+
+                norm_df = pd.DataFrame({
+                    "symbol": canon_syms,
+                    "exchange": exch_val,
+                    "instrument_token": tokens,
+                    "timestamp": parsed_dates.values,
+                    "open": _clean_numeric_series(work_df, open_col, 0.0).values,
+                    "high": _clean_numeric_series(work_df, high_col, 0.0).values,
+                    "low": _clean_numeric_series(work_df, low_col, 0.0).values,
+                    "close": _clean_numeric_series(work_df, close_col, 0.0).values,
+                    "volume": _clean_numeric_series(work_df, vol_col, 0.0).clip(lower=0).astype("int64").values,
+                    "oi": _clean_numeric_series(work_df, oi_col, 0.0).clip(lower=0).astype("int64").values,
+                    "asset_class": ac_val,
+                    "segment": segs,
+                })
+
             # Layout 1: Classic NSE CM Equity Bhavcopy
-            if "SYMBOL" in cols_map and "SERIES" in cols_map and "CLOSE" in cols_map and "TIMESTAMP" in cols_map:
+            elif "SYMBOL" in cols_map and "SERIES" in cols_map and "CLOSE" in cols_map and "TIMESTAMP" in cols_map:
                 series_col = cols_map["SERIES"]
                 df_eq = df[df[series_col].astype(str).str.strip().isin(["EQ", "BE", "SM"])].copy()
                 if df_eq.empty:
@@ -747,93 +1091,97 @@ def import_nse_bhavcopy(
 
                 sym_col = cols_map["SYMBOL"]
                 time_col = cols_map["TIMESTAMP"]
-                open_col = cols_map["OPEN"]
-                high_col = cols_map["HIGH"]
-                low_col = cols_map["LOW"]
+                open_col = cols_map.get("OPEN")
+                high_col = cols_map.get("HIGH")
+                low_col = cols_map.get("LOW")
                 close_col = cols_map["CLOSE"]
                 vol_col = cols_map.get("TOTTRDQTY", cols_map.get("VOLUME"))
 
                 parsed_dates = pd.to_datetime(df_eq[time_col].astype(str).str.strip(), dayfirst=True, errors="coerce")
-                tokens = df_eq[sym_col].apply(lambda s: _deterministic_token("NSE", s))
+                canon_syms = df_eq[sym_col].astype(str).str.strip().str.upper().tolist()
+                tokens = [_resolve_or_generate_token(conn, "NSE", s, "NSE", token_cache) for s in canon_syms]
 
                 norm_df = pd.DataFrame({
-                    "symbol": df_eq[sym_col].astype(str).str.strip(),
+                    "symbol": canon_syms,
                     "exchange": "NSE",
                     "instrument_token": tokens,
-                    "timestamp": parsed_dates,
-                    "open": pd.to_numeric(df_eq[open_col], errors="coerce").fillna(0.0),
-                    "high": pd.to_numeric(df_eq[high_col], errors="coerce").fillna(0.0),
-                    "low": pd.to_numeric(df_eq[low_col], errors="coerce").fillna(0.0),
-                    "close": pd.to_numeric(df_eq[close_col], errors="coerce").fillna(0.0),
-                    "volume": pd.to_numeric(df_eq[vol_col] if vol_col else 0, errors="coerce").fillna(0).astype("int64"),
+                    "timestamp": parsed_dates.values,
+                    "open": _clean_numeric_series(df_eq, open_col, 0.0).values,
+                    "high": _clean_numeric_series(df_eq, high_col, 0.0).values,
+                    "low": _clean_numeric_series(df_eq, low_col, 0.0).values,
+                    "close": _clean_numeric_series(df_eq, close_col, 0.0).values,
+                    "volume": _clean_numeric_series(df_eq, vol_col, 0.0).clip(lower=0).astype("int64").values,
                     "oi": 0,
                     "asset_class": "EQUITY",
                     "segment": "NSE-EQ"
                 })
 
-            # Layout 2: Classic NSE F&O Bhavcopy
-            elif "INSTRUMENT" in cols_map and "SYMBOL" in cols_map and "EXPIRY_DT" in cols_map:
+            # Layout 2: Classic NSE F&O Bhavcopy (Canonical contract PKs — P0-3)
+            elif "INSTRUMENT" in cols_map and "SYMBOL" in cols_map and "EXPIRY_DT" in cols_map and "CLOSE" in cols_map:
                 sym_col = cols_map["SYMBOL"]
-                time_col = cols_map["TIMESTAMP"]
-                open_col = cols_map["OPEN"]
-                high_col = cols_map["HIGH"]
-                low_col = cols_map["LOW"]
+                time_col = cols_map.get("TIMESTAMP", cols_map.get("DATE"))
+                if not time_col:
+                    raise ValueError("Missing TIMESTAMP/DATE column in NSE F&O Bhavcopy")
+                open_col = cols_map.get("OPEN")
+                high_col = cols_map.get("HIGH")
+                low_col = cols_map.get("LOW")
                 close_col = cols_map["CLOSE"]
+                exp_col = cols_map["EXPIRY_DT"]
+                strk_col = cols_map.get("STRIKE_PR")
+                opt_col = cols_map.get("OPTION_TYP")
                 vol_col = cols_map.get("CONTRACTS", cols_map.get("TOTTRDQTY"))
                 oi_col = cols_map.get("OPEN_INT")
 
                 parsed_dates = pd.to_datetime(df[time_col].astype(str).str.strip(), dayfirst=True, errors="coerce")
-                tokens = df[sym_col].apply(lambda s: _deterministic_token("NFO", s))
+                canon_syms = []
+                segs = []
+                for _, row in df.iterrows():
+                    csym, is_opt = _build_contract_symbol(
+                        row[sym_col],
+                        row[exp_col],
+                        row[strk_col] if strk_col else None,
+                        row[opt_col] if opt_col else None,
+                    )
+                    canon_syms.append(csym)
+                    segs.append("NFO-OPT" if is_opt else "NFO-FUT")
+                tokens = [_resolve_or_generate_token(conn, "NFO", s, "NFO", token_cache) for s in canon_syms]
 
                 norm_df = pd.DataFrame({
-                    "symbol": df[sym_col].astype(str).str.strip(),
+                    "symbol": canon_syms,
                     "exchange": "NFO",
                     "instrument_token": tokens,
-                    "timestamp": parsed_dates,
-                    "open": pd.to_numeric(df[open_col], errors="coerce").fillna(0.0),
-                    "high": pd.to_numeric(df[high_col], errors="coerce").fillna(0.0),
-                    "low": pd.to_numeric(df[low_col], errors="coerce").fillna(0.0),
-                    "close": pd.to_numeric(df[close_col], errors="coerce").fillna(0.0),
-                    "volume": pd.to_numeric(df[vol_col] if vol_col else 0, errors="coerce").fillna(0).astype("int64"),
-                    "oi": pd.to_numeric(df[oi_col] if oi_col else 0, errors="coerce").fillna(0).astype("int64"),
+                    "timestamp": parsed_dates.values,
+                    "open": _clean_numeric_series(df, open_col, 0.0).values,
+                    "high": _clean_numeric_series(df, high_col, 0.0).values,
+                    "low": _clean_numeric_series(df, low_col, 0.0).values,
+                    "close": _clean_numeric_series(df, close_col, 0.0).values,
+                    "volume": _clean_numeric_series(df, vol_col, 0.0).clip(lower=0).astype("int64").values,
+                    "oi": _clean_numeric_series(df, oi_col, 0.0).clip(lower=0).astype("int64").values,
                     "asset_class": "DERIVATIVE",
-                    "segment": "NFO-FUT"
+                    "segment": segs
                 })
 
             else:
                 raise ValueError(f"Unrecognized NSE Bhavcopy layout headers: {list(df.columns[:6])}")
 
-            # Strict Bullion Exclusion on NSE Equities/ETFs/Derivatives (GOLDBEES, SILVERBEES, XAU, XAG, etc.)
-            bullion_mask = norm_df["symbol"].astype(str).str.upper().apply(
-                lambda s: any(b in s for b in BULLION_BLACKLIST)
-            )
-            norm_df = norm_df[~bullion_mask]
-            norm_df = norm_df[norm_df["timestamp"].notna() & (norm_df["close"] > 0)]
+            # Strict Canonical Bullion Exclusion (GOLD*, SILVER*, BULLION, BULLDEX, MCXBULLDEX, XAU*, XAG*, PLATINUM, PALLADIUM) (P0-4)
+            bullion_mask = norm_df["symbol"].astype(str).apply(lambda s: is_bullion_symbol(s))
+            norm_df = norm_df[~bullion_mask].copy()
+            norm_df = norm_df[norm_df["timestamp"].notna()].copy()
+            norm_df = _normalize_zero_ohl_df(norm_df)
             if norm_df.empty:
                 raise ValueError("No valid rows after normalization")
-            norm_df = _normalize_zero_ohl_df(norm_df)
             norm_df["timeframe"] = "1D"
 
-            conn.register("df_nse_stage", norm_df)
-            conn.execute("""
-                INSERT OR REPLACE INTO market_data (
-                    symbol, exchange, instrument_token, timestamp,
-                    open, high, low, close, volume, oi, asset_class, segment, timeframe
-                )
-                SELECT 
-                    symbol, exchange, instrument_token, timestamp,
-                    open, high, low, close, volume, oi, asset_class, segment, timeframe
-                FROM df_nse_stage
-            """)
-            conn.unregister("df_nse_stage")
+            inserted = _upsert_market_data_atomic(conn, norm_df, "df_nse_stage")
 
             dest = target_archive / file_path.name
             if dest.exists():
                 dest.unlink()
             shutil.move(str(file_path), str(dest))
             successful_count += 1
-            total_rows_inserted += len(norm_df)
-            logger.info(f"[SUCCESS] Ingested {len(norm_df):,} rows from {file_path.name} -> Archived.")
+            total_rows_inserted += inserted
+            logger.info(f"[SUCCESS] Ingested {inserted:,} rows from {file_path.name} -> Archived.")
 
         except Exception as err:
             failed_count += 1
@@ -895,9 +1243,10 @@ def import_mcx_bhavcopy(
     failed_count = 0
     total_rows_inserted = 0
 
+    token_cache: Dict[Tuple[str, str], int] = {}
     for file_path in files:
         try:
-            df = pd.read_csv(file_path, encoding="utf-8-sig")
+            df = _read_csv_resilient(file_path)
             if df.empty:
                 raise ValueError("MCX Bhavcopy file is empty")
 
@@ -910,19 +1259,20 @@ def import_mcx_bhavcopy(
             high_col = cols_map.get("HIGH", cols_map.get("HIGH PRICE"))
             low_col = cols_map.get("LOW", cols_map.get("LOW PRICE"))
             close_col = cols_map.get("CLOSE", cols_map.get("CLOSE PRICE"))
+            exp_col = cols_map.get("EXPIRY DATE", cols_map.get("EXPIRY_DT", cols_map.get("EXPIRY")))
+            strk_col = cols_map.get("STRIKE PRICE", cols_map.get("STRIKE_PR", cols_map.get("STRIKE")))
+            opt_col = cols_map.get("OPTION TYPE", cols_map.get("OPTION_TYP", cols_map.get("OPT_TYPE")))
             vol_col = cols_map.get("VOLUME (LOTS)", cols_map.get("VOLUME", cols_map.get("VOLUME (IN LOTS)")))
             oi_col = cols_map.get("OPEN INTEREST", cols_map.get("OPEN INTEREST (LOTS)", cols_map.get("OI")))
 
             if not sym_col or not date_col or not close_col:
                 raise ValueError(f"Unrecognized MCX Bhavcopy layout headers: {list(df.columns[:6])}")
 
-            # INSTITUTIONAL BULLION EXCLUSION FILTER:
-            # Strictly drop any record matching GOLD, SILVER, or BULLION
+            # INSTITUTIONAL BULLION EXCLUSION FILTER (Canonical — P0-4, P1-9)
             def is_mcx_eligible(symbol_str: str) -> bool:
-                s = str(symbol_str).upper()
-                for b in BULLION_BLACKLIST:
-                    if b in s:
-                        return False
+                s = str(symbol_str).strip().upper()
+                if is_bullion_symbol(s):
+                    return False
                 for u in PERMITTED_MCX_UNDERLYINGS:
                     if s.startswith(u) or u in s:
                         return True
@@ -941,48 +1291,49 @@ def import_mcx_bhavcopy(
                 continue
 
             parsed_dates = pd.to_datetime(filtered_df[date_col].astype(str).str.strip(), dayfirst=True, errors="coerce")
-            tokens = filtered_df[sym_col].apply(lambda s: _deterministic_token("MCX", s))
+            canon_syms = []
+            segs = []
+            for _, row in filtered_df.iterrows():
+                csym, is_opt = _build_contract_symbol(
+                    row[sym_col],
+                    row[exp_col] if exp_col else None,
+                    row[strk_col] if strk_col else None,
+                    row[opt_col] if opt_col else None,
+                )
+                canon_syms.append(csym)
+                segs.append("MCX-OPT" if is_opt else "MCX-FUT")
+            tokens = [_resolve_or_generate_token(conn, "MCX", s, "MCX", token_cache) for s in canon_syms]
 
             norm_df = pd.DataFrame({
-                "symbol": filtered_df[sym_col].astype(str).str.strip(),
+                "symbol": canon_syms,
                 "exchange": "MCX",
                 "instrument_token": tokens,
-                "timestamp": parsed_dates,
-                "open": pd.to_numeric(filtered_df[open_col] if open_col else 0, errors="coerce").fillna(0.0),
-                "high": pd.to_numeric(filtered_df[high_col] if high_col else 0, errors="coerce").fillna(0.0),
-                "low": pd.to_numeric(filtered_df[low_col] if low_col else 0, errors="coerce").fillna(0.0),
-                "close": pd.to_numeric(filtered_df[close_col], errors="coerce").fillna(0.0),
-                "volume": pd.to_numeric(filtered_df[vol_col] if vol_col else 0, errors="coerce").fillna(0).astype("int64"),
-                "oi": pd.to_numeric(filtered_df[oi_col] if oi_col else 0, errors="coerce").fillna(0).astype("int64"),
+                "timestamp": parsed_dates.values,
+                "open": _clean_numeric_series(filtered_df, open_col, 0.0).values,
+                "high": _clean_numeric_series(filtered_df, high_col, 0.0).values,
+                "low": _clean_numeric_series(filtered_df, low_col, 0.0).values,
+                "close": _clean_numeric_series(filtered_df, close_col, 0.0).values,
+                "volume": _clean_numeric_series(filtered_df, vol_col, 0.0).clip(lower=0).astype("int64").values,
+                "oi": _clean_numeric_series(filtered_df, oi_col, 0.0).clip(lower=0).astype("int64").values,
                 "asset_class": "COMMODITY",
-                "segment": "MCX-FUT"
+                "segment": segs
             })
 
-            norm_df = norm_df[norm_df["timestamp"].notna() & (norm_df["close"] > 0)]
+            norm_df = norm_df[norm_df["timestamp"].notna()].copy()
+            norm_df = _normalize_zero_ohl_df(norm_df)
 
+            inserted = 0
             if not norm_df.empty:
-                norm_df = _normalize_zero_ohl_df(norm_df)
                 norm_df["timeframe"] = "1D"
-                conn.register("df_mcx_stage", norm_df)
-                conn.execute("""
-                    INSERT OR REPLACE INTO market_data (
-                        symbol, exchange, instrument_token, timestamp,
-                        open, high, low, close, volume, oi, asset_class, segment, timeframe
-                    )
-                    SELECT 
-                        symbol, exchange, instrument_token, timestamp,
-                        open, high, low, close, volume, oi, asset_class, segment, timeframe
-                    FROM df_mcx_stage
-                """)
-                conn.unregister("df_mcx_stage")
-                total_rows_inserted += len(norm_df)
+                inserted = _upsert_market_data_atomic(conn, norm_df, "df_mcx_stage")
+                total_rows_inserted += inserted
 
             dest = target_archive / file_path.name
             if dest.exists():
                 dest.unlink()
             shutil.move(str(file_path), str(dest))
             successful_count += 1
-            logger.info(f"[SUCCESS] Ingested {len(norm_df):,} rows from {file_path.name} -> Archived.")
+            logger.info(f"[SUCCESS] Ingested {inserted:,} rows from {file_path.name} -> Archived.")
 
         except Exception as err:
             failed_count += 1
@@ -1018,11 +1369,12 @@ def print_database_summary(conn: duckdb.DuckDBPyConnection) -> None:
                     symbol, 
                     exchange, 
                     asset_class,
+                    COALESCE(timeframe, '1D') AS timeframe,
                     MIN(timestamp) AS earliest, 
                     MAX(timestamp) AS latest, 
                     COUNT(*) AS count 
                 FROM market_data 
-                GROUP BY symbol, exchange, asset_class 
+                GROUP BY symbol, exchange, asset_class, COALESCE(timeframe, '1D')
                 ORDER BY count DESC 
                 LIMIT 15
             """).fetchdf()
@@ -1119,92 +1471,109 @@ def main():
     if args.backup:
         create_backup(target_db_path)
 
-    # Initialize DuckDB connection
+    # Initialize DuckDB connection with guaranteed cleanup in finally (P1-1)
     conn = init_duckdb(str(target_db_path))
+    try:
+        if args.db_info:
+            print_database_summary(conn)
+            return
 
-    if args.db_info:
+        # 1. Batch Nifty 50 import
+        if args.import_nifty_dir is not None:
+            import_nifty_dir(conn, args.import_nifty_dir)
+            print_database_summary(conn)
+            return
+
+        # 2. Batch NSE Bhavcopy import
+        if args.import_nse_bhavcopy is not None:
+            import_nse_bhavcopy(conn, args.import_nse_bhavcopy)
+            print_database_summary(conn)
+            return
+
+        # 3. Batch MCX Bhavcopy import
+        if args.import_mcx_bhavcopy is not None:
+            import_mcx_bhavcopy(conn, args.import_mcx_bhavcopy)
+            print_database_summary(conn)
+            return
+
+        # 4. Kite Connect authentication check
+        if args.check_auth:
+            try:
+                kite = init_kite_client(require_token=True)
+                profile = kite.profile()
+                user_name = profile.get("user_name", "Unknown")
+                user_id = profile.get("user_id", "Unknown")
+                logger.info(f"[SUCCESS] Kite Connect Authenticated as: {user_name} ({user_id})")
+            except Exception as e:
+                logger.error(f"[FAILED] Kite Connect authentication failed: {e}")
+                logger.info("Ensure KITE_API_KEY and KITE_ACCESS_TOKEN are properly configured in .env")
+                sys.exit(1)
+            return
+
+        # 5. Kite Connect instrument listing
+        if args.list_instruments:
+            try:
+                kite = init_kite_client(require_token=False)
+                filtered = fetch_and_filter_instruments(kite)
+                store_instruments_metadata(conn, filtered)
+                logger.info(f"Displaying first 15 eligible instruments:")
+                for inst in filtered[:15]:
+                    logger.info(f"  * {inst['exchange']}: {inst['tradingsymbol']} (Token: {inst['instrument_token']})")
+            except Exception as e:
+                logger.error(f"[FAILED] Instrument listing error: {e}")
+                sys.exit(1)
+            return
+
+        # 6. Kite Connect API sync (Upfront profile validation + IST clock — P1-6, P1-7)
+        if args.sync:
+            try:
+                kite = init_kite_client(require_token=True)
+                profile = kite.profile()
+                logger.info(f"Authenticated Kite session: {profile.get('user_name', 'OK')}")
+                filtered = fetch_and_filter_instruments(kite)
+                store_instruments_metadata(conn, filtered)
+
+                if args.symbol:
+                    filtered = [
+                        inst for inst in filtered
+                        if args.symbol.upper() in inst["tradingsymbol"].upper()
+                    ]
+                    logger.info(f"Filtered for symbol matching '{args.symbol}': {len(filtered)} instruments")
+
+                if args.limit:
+                    filtered = filtered[:args.limit]
+                    logger.info(f"Applied limit: syncing top {len(filtered)} instruments only.")
+
+                to_date = datetime.now(IST_TZ).replace(tzinfo=None, second=0, microsecond=0)
+                from_date = to_date - timedelta(days=args.days)
+                logger.info(
+                    f"Commencing historical data sync for {len(filtered)} instruments "
+                    f"over past {args.days} days ({from_date.strftime('%Y-%m-%d %H:%M')} to {to_date.strftime('%Y-%m-%d %H:%M')} IST)..."
+                )
+
+                grand_total = 0
+                for i, inst in enumerate(filtered, start=1):
+                    logger.info(f"[{i}/{len(filtered)}] Processing {inst['tradingsymbol']}...")
+                    inserted = sync_instrument_data(kite, conn, inst, from_date, to_date, interval="minute")
+                    grand_total += inserted
+
+                logger.info(f"[COMPLETED] Historical sync complete. Grand Total Inserted: {grand_total:,} rows.")
+                print_database_summary(conn)
+            except Exception as e:
+                logger.error(f"[SYNC ABORTED] {e}")
+                sys.exit(1)
+            return
+
+        # Default action if no flags provided: Print status
+        logger.info("No specific action flag supplied. Displaying DuckDB vault status.")
         print_database_summary(conn)
-        return
-
-    # 1. Batch Nifty 50 import
-    if args.import_nifty_dir is not None:
-        import_nifty_dir(conn, args.import_nifty_dir)
-        print_database_summary(conn)
-        return
-
-    # 2. Batch NSE Bhavcopy import
-    if args.import_nse_bhavcopy is not None:
-        import_nse_bhavcopy(conn, args.import_nse_bhavcopy)
-        print_database_summary(conn)
-        return
-
-    # 3. Batch MCX Bhavcopy import
-    if args.import_mcx_bhavcopy is not None:
-        import_mcx_bhavcopy(conn, args.import_mcx_bhavcopy)
-        print_database_summary(conn)
-        return
-
-    # 4. Kite Connect authentication check
-    if args.check_auth:
-        try:
-            kite = init_kite_client()
-            profile = kite.profile()
-            user_name = profile.get("user_name", "Unknown")
-            user_id = profile.get("user_id", "Unknown")
-            logger.info(f"[SUCCESS] Kite Connect Authenticated as: {user_name} ({user_id})")
-        except Exception as e:
-            logger.error(f"[FAILED] Kite Connect authentication failed: {e}")
-            logger.info("Ensure KITE_API_KEY and KITE_ACCESS_TOKEN are properly configured in .env")
-        return
-
-    # 5. Kite Connect instrument listing
-    if args.list_instruments:
-        kite = init_kite_client()
-        filtered = fetch_and_filter_instruments(kite)
-        store_instruments_metadata(conn, filtered)
-        logger.info(f"Displaying first 15 eligible instruments:")
-        for inst in filtered[:15]:
-            logger.info(f"  * {inst['exchange']}: {inst['tradingsymbol']} (Token: {inst['instrument_token']})")
-        return
-
-    # 6. Kite Connect API sync
-    if args.sync:
-        kite = init_kite_client()
-        filtered = fetch_and_filter_instruments(kite)
-        store_instruments_metadata(conn, filtered)
-
-        if args.symbol:
-            filtered = [
-                inst for inst in filtered 
-                if args.symbol.upper() in inst["tradingsymbol"].upper()
-            ]
-            logger.info(f"Filtered for symbol matching '{args.symbol}': {len(filtered)} instruments")
-
-        if args.limit:
-            filtered = filtered[:args.limit]
-            logger.info(f"Applied limit: syncing top {len(filtered)} instruments only.")
-
-        to_date = datetime.now()
-        from_date = to_date - timedelta(days=args.days)
-        logger.info(
-            f"Commencing historical data sync for {len(filtered)} instruments "
-            f"over past {args.days} days ({from_date.strftime('%Y-%m-%d')} to {to_date.strftime('%Y-%m-%d')})..."
-        )
-
-        grand_total = 0
-        for i, inst in enumerate(filtered, start=1):
-            logger.info(f"[{i}/{len(filtered)}] Processing {inst['tradingsymbol']}...")
-            inserted = sync_instrument_data(kite, conn, inst, from_date, to_date, interval="minute")
-            grand_total += inserted
-
-        logger.info(f"[COMPLETED] Historical sync complete. Grand Total Inserted: {grand_total:,} rows.")
-        print_database_summary(conn)
-        return
-
-    # Default action if no flags provided: Print status
-    logger.info("No specific action flag supplied. Displaying DuckDB vault status.")
-    print_database_summary(conn)
-    logger.info("Run with --help to see all available CLI execution options.")
+        logger.info("Run with --help to see all available CLI execution options.")
+    finally:
+        if conn is not None:
+            try:
+                conn.close()
+            except Exception:
+                pass
 
 
 if __name__ == "__main__":

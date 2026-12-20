@@ -1427,11 +1427,16 @@ class VaultJsApi:
                 return {"success": False, "path": path, "message": str(e)}
 
 
-def perform_startup_sync():
+_shutdown_event = threading.Event()
+_close_sync_lock = threading.Lock()
+_has_performed_close_sync = False
+
+
+def perform_startup_sync(window_ref=None):
     """
-    1/3: App Opening / Startup Sync
-    Scans 01_DROP_INBOX on launch, ingests any new market data into DuckDB,
-    and ensures clean zero-OHL normalization & bullion exclusion.
+    1/3: App Opening / Startup Sync (Non-blocking background worker — P1-3)
+    Scans 01_DROP_INBOX after window creation, ingests new market data into DuckDB,
+    and notifies the frontend if new rows arrived.
     """
     if not vault_manager:
         return
@@ -1439,6 +1444,13 @@ def perform_startup_sync():
         print("[VAULT-SCHEDULE] Point 1/3: App Opening Sync starting...", flush=True)
         res = vault_manager.process_drop_inbox()
         print(f"[VAULT-SCHEDULE] App Opening Sync completed: {res.get('message', '')}", flush=True)
+        if res.get("rows", 0) > 0 and window_ref and window_ref[0] and not _shutdown_event.is_set():
+            try:
+                window_ref[0].evaluate_js(
+                    "if (window.DataDisplayCoordinator) { window.DataDisplayCoordinator.pollVaultUpdates(); }"
+                )
+            except Exception:
+                pass
     except Exception as e:
         print(f"[VAULT-SCHEDULE] Error during startup sync: {e}", flush=True)
 
@@ -1446,21 +1458,19 @@ def perform_startup_sync():
 def start_3hour_scheduler(window_ref):
     """
     2/3: Every 3 Hours Scheduled Sync
-    Runs a low-resource background daemon that waits 3 hours (10,800 seconds)
-    between checks, keeping CPU and RAM consumption minimal.
+    Runs a low-resource background daemon using shutdown_event.wait(10800) so it
+    terminates cleanly on app exit without touching a closing window (P2-1).
     """
     THREE_HOURS_SECONDS = 3 * 60 * 60
 
     def _3hour_worker():
-        while True:
+        while not _shutdown_event.wait(THREE_HOURS_SECONDS):
             try:
-                time.sleep(THREE_HOURS_SECONDS)
                 print("[VAULT-SCHEDULE] Point 2/3: 3-Hour Scheduled Vault Sync commencing...", flush=True)
                 if vault_manager:
                     res = vault_manager.process_drop_inbox()
                     print(f"[VAULT-SCHEDULE] 3-Hour Sync completed: {res.get('message', '')}", flush=True)
-                    # Notify frontend if window is open
-                    if window_ref and window_ref[0]:
+                    if window_ref and window_ref[0] and not _shutdown_event.is_set():
                         try:
                             window_ref[0].evaluate_js(
                                 "if (window.DataDisplayCoordinator) { window.DataDisplayCoordinator.pollVaultUpdates(); }"
@@ -1474,18 +1484,18 @@ def start_3hour_scheduler(window_ref):
     t.start()
 
 
-_has_performed_close_sync = False
-
 def perform_close_sync():
     """
     3/3: App Closing / Shutdown Sync
     Runs a final sync on 01_DROP_INBOX when the application is closing,
-    persisting any pending data before clean exit.
+    persisting any pending data before clean exit (lock-guarded — P2-1).
     """
     global _has_performed_close_sync
-    if _has_performed_close_sync:
-        return
-    _has_performed_close_sync = True
+    _shutdown_event.set()
+    with _close_sync_lock:
+        if _has_performed_close_sync:
+            return
+        _has_performed_close_sync = True
 
     if not vault_manager:
         return
@@ -1525,9 +1535,6 @@ def get_entry_url():
 
 
 def main():
-    # 1/3: App Opening / Startup Sync
-    perform_startup_sync()
-
     # Register 3/3: App Closing / Shutdown Sync
     atexit.register(perform_close_sync)
 
@@ -1547,12 +1554,22 @@ def main():
 
     # Window closing hook for clean shutdown
     def on_window_closing():
+        _shutdown_event.set()
         perform_close_sync()
 
     window.events.closing += on_window_closing
 
-    # 2/3: Start 3-Hour Scheduled Sync Daemon
     window_container = [window]
+
+    # 1/3: Non-blocking App Opening / Startup Sync (P1-3)
+    threading.Thread(
+        target=perform_startup_sync,
+        args=(window_container,),
+        daemon=True,
+        name="StartupVaultSync",
+    ).start()
+
+    # 2/3: Start 3-Hour Scheduled Sync Daemon
     start_3hour_scheduler(window_container)
 
     webview.start(gui="edgechromium")

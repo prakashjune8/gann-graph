@@ -29,32 +29,42 @@ export const App: React.FC = () => {
   // Startup Check & Initial Vault Market Series Ingestion
   useEffect(() => {
     let isMounted = true;
-    const checkStartupVaultHealth = async () => {
+    let startupInFlight = false;
+    let startupCompletedNative = false;
+
+    const checkStartupVaultHealth = async (fromPyWebViewReady = false) => {
+      // Deduplicate parallel mount + pywebviewready startup probes (P0-8)
+      if (startupInFlight || (fromPyWebViewReady && startupCompletedNative)) return;
+      startupInFlight = true;
       try {
         const status = await getVaultStatus();
         if (!isMounted) return;
+        if (typeof window !== "undefined" && typeof window.pywebview?.api?.query_vault_candles === "function") {
+          startupCompletedNative = true;
+        }
         if (status.status === "MISSING_VAULT" || status.status === "MISSING_DB") {
           setMissingVaultStatus(status);
         } else {
-          // Master Vault is healthy: Wire real vault data into graph immediately
           await DataDisplayCoordinator.initializeStartupData();
         }
       } catch (err) {
         console.warn("[App] Initial vault status probe:", err);
-        // Fallback startup attempt
         await DataDisplayCoordinator.initializeStartupData();
+      } finally {
+        startupInFlight = false;
       }
     };
 
     const handlePyWebViewReady = () => {
       if (isMounted) {
         console.info("[App] pywebviewready fired! Re-synchronizing native master vault series.");
-        checkStartupVaultHealth();
+        checkStartupVaultHealth(true);
       }
     };
 
     const handleBeforeUnload = () => {
-      // Save active script's workspace snapshot cleanly on app close so it resumes where left off
+      // Save active script's workspace snapshot cleanly on app close so it resumes where left off.
+      // (Python window.events.closing / atexit handles Point 3/3 inbox close-sync cleanly — P2-1.)
       try {
         const coord = DataDisplayCoordinator.getState();
         if (coord.activeSymbol) {
@@ -65,10 +75,6 @@ export const App: React.FC = () => {
       } catch {
         // Ignore shutdown save errors
       }
-      // 3/3: App Closing / Shutdown Hook
-      if (typeof window !== "undefined" && window.pywebview?.api?.process_drop_inbox) {
-        window.pywebview.api.process_drop_inbox().catch(() => {});
-      }
     };
 
     if (typeof window !== "undefined") {
@@ -77,9 +83,10 @@ export const App: React.FC = () => {
       window.addEventListener("pagehide", handleBeforeUnload);
     }
 
-    checkStartupVaultHealth();
+    checkStartupVaultHealth(false);
     return () => {
       isMounted = false;
+      DataDisplayCoordinator.stopScheduledSync();
       if (typeof window !== "undefined") {
         window.removeEventListener("pywebviewready", handlePyWebViewReady);
         window.removeEventListener("beforeunload", handleBeforeUnload);

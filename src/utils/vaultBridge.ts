@@ -191,6 +191,7 @@ export async function getVaultStatus(): Promise<VaultStatus> {
  * Clones the full vault layout to an external USB pendrive or HDD.
  */
 export async function exportFullVault(targetDir?: string): Promise<VaultActionResult> {
+  if (!hasNativeApi()) await waitForNativeVaultBridge(2500);
   if (hasNativeApi()) {
     try {
       return await window.pywebview!.api.export_full_vault(targetDir || null);
@@ -215,6 +216,7 @@ export async function exportFullVault(targetDir?: string): Promise<VaultActionRe
  * Exports a compressed mail bundle (.zip) with 25 MB email limit warning.
  */
 export async function exportMailBundle(targetDir?: string): Promise<VaultActionResult> {
+  if (!hasNativeApi()) await waitForNativeVaultBridge(2500);
   if (hasNativeApi()) {
     try {
       return await window.pywebview!.api.export_mail_bundle(targetDir || null);
@@ -241,6 +243,7 @@ export async function exportMailBundle(targetDir?: string): Promise<VaultActionR
  * Restores vault from a selected file (.zip bundle or .duckdb database).
  */
 export async function restoreVaultFromFile(sourcePath?: string): Promise<VaultActionResult> {
+  if (!hasNativeApi()) await waitForNativeVaultBridge(2500);
   if (hasNativeApi()) {
     try {
       return await window.pywebview!.api.restore_vault(sourcePath || null);
@@ -266,6 +269,7 @@ export async function restoreVaultFromFile(sourcePath?: string): Promise<VaultAc
  * Restores vault from a selected folder (e.g., on a pendrive or external HDD).
  */
 export async function restoreVaultFromFolder(folderPath?: string): Promise<VaultActionResult> {
+  if (!hasNativeApi()) await waitForNativeVaultBridge(2500);
   if (hasNativeApi()) {
     try {
       return await window.pywebview!.api.restore_vault_from_folder(folderPath || null);
@@ -291,6 +295,7 @@ export async function restoreVaultFromFolder(folderPath?: string): Promise<Vault
  * Bootstraps a fresh empty vault directory and database schema.
  */
 export async function initializeFreshVault(): Promise<VaultActionResult> {
+  if (!hasNativeApi()) await waitForNativeVaultBridge(2500);
   if (hasNativeApi()) {
     try {
       return await window.pywebview!.api.initialize_fresh_vault();

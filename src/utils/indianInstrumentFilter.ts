@@ -58,8 +58,8 @@ export function parseTimeframeSpec(timeframe: string): ParsedTimeframeSpec {
     }
   }
   // Minute intraday (e.g. "1m", "2m", "4m", "5m", "6m", "8m", "10m", "15m", "60m", "5min")
-  // Note: "1M" was already handled above, so case-insensitive minute matching is safe for >1 or explicit min
-  const minMatch = raw.match(/^(\d+)\s*(m|min|mins|minute|minutes)$/i);
+  // Case-sensitive 'm' so multi-month strings like "2M"/"3M" are never misclassified as minutes (P2-3)
+  const minMatch = raw.match(/^(\d+)\s*(?:m|[mM][iI][nN](?:[sS]|[uU][tT][eE][sS]?)?)$/);
   if (minMatch) {
     const mins = parseInt(minMatch[1], 10);
     if (Number.isFinite(mins) && mins >= 1 && mins < 1440) {

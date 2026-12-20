@@ -265,10 +265,11 @@ class DataDisplayCoordinatorEngine {
         timeframe
       );
 
-      // Abort stale async response if user already switched symbol or timeframe
+      // Abort stale async response if user already switched symbol or timeframe (P0-8)
       if (reqId !== this.requestSeq) {
         return {
           success: false,
+          superseded: true,
           symbol,
           timeframe,
           candleCount: 0,
@@ -456,7 +457,8 @@ class DataDisplayCoordinatorEngine {
     useGridState.getState().setActiveSymbol(symbol);
 
     const res = await this.displayVaultSeries({ symbol, timeframe });
-    if (this.state.activeSymbol !== symbol || this.state.activeTimeframe !== timeframe) {
+    // Guard against superseded same-symbol startup race (e.g., mount + pywebviewready) so active chart/workspace/Undo is never wiped (P0-8)
+    if (res.superseded || this.state.activeSymbol !== symbol || this.state.activeTimeframe !== timeframe) {
       return res;
     }
     // Re-read workspace after async vault load so disk-hydrated lines/seeds/measurementScaleMode are never wiped
@@ -547,8 +549,8 @@ class DataDisplayCoordinatorEngine {
     }
 
     const res = await this.displayVaultSeries({ symbol, timeframe: targetTf });
-    // Guard against rapid A -> B symbol or timeframe switch: discard superseded response so it never wipes active view
-    if (this.state.activeSymbol !== symbol || this.state.activeTimeframe !== targetTf) {
+    // Guard against rapid A -> B -> A symbol/timeframe switch: discard superseded response so it never wipes active view/Undo (P0-8)
+    if (res.superseded || this.state.activeSymbol !== symbol || this.state.activeTimeframe !== targetTf) {
       return res;
     }
     const latestWorkspace = loadScriptWorkspace(symbol) || savedWorkspace;
@@ -718,16 +720,22 @@ class DataDisplayCoordinatorEngine {
     _extremePrice?: number,
     _seedType: "PICK_LOWEST" | "PICK_HIGHEST" | "NONE" = "NONE"
   ): Promise<DisplayDispatchResult> {
-    const laneKey = makeScriptLaneKey(this.state.activeSymbol, "1D");
+    const drillSymbol = this.state.activeSymbol;
+    const laneKey = makeScriptLaneKey(drillSymbol, "1D");
     const cachedHtf = this.laneCache.get(laneKey);
     const res =
       cachedHtf && cachedHtf.lane === "HTF" && cachedHtf.rawBars.length > 0
         ? this.setTimeframe("1D")
         : await this.displayVaultSeries({
-            symbol: this.state.activeSymbol,
+            symbol: drillSymbol,
             timeframe: "1D",
             autoJumpToLatest: false,
           });
+
+    // Guard against symbol/timeframe switch during async drill-down (P1-11)
+    if (!res.success || res.superseded || this.state.activeSymbol !== drillSymbol || this.state.activeTimeframe !== "1D") {
+      return res;
+    }
 
     const gridStore = useGridState.getState();
     const candles1D = gridStore.candles;
@@ -766,6 +774,8 @@ class DataDisplayCoordinatorEngine {
    * Resets chart to the built-in rich Japanese candlestick sample dataset.
    */
   public displaySampleSeries(): DisplayDispatchResult {
+    // Advance requestSeq so any in-flight vault query cannot overwrite the sample dataset (P1-11)
+    ++this.requestSeq;
     const gridStore = useGridState.getState();
     gridStore.loadSampleDataset();
     gridStore.jumpToLatest(
@@ -793,6 +803,10 @@ class DataDisplayCoordinatorEngine {
    * Completely eradicates continuous short-interval polling to preserve RAM and CPU.
    */
   public startScheduledSync(intervalMs: number = 3 * 60 * 60 * 1000): void {
+    // In native PyWebView mode, Python's 3HourVaultSyncDaemon is the single 3-hour sync driver (P2-1)
+    if (typeof window !== "undefined" && typeof window.pywebview?.api?.process_drop_inbox === "function") {
+      return;
+    }
     if (this.autoSyncTimer) return;
     this.autoSyncTimer = setInterval(() => {
       console.info("[DataDisplayCoordinator] Triggering scheduled 3-hour vault sync...");
@@ -817,6 +831,10 @@ class DataDisplayCoordinatorEngine {
       clearInterval(this.autoSyncTimer);
       this.autoSyncTimer = null;
     }
+    if (this.badgeDismissTimer) {
+      clearTimeout(this.badgeDismissTimer);
+      this.badgeDismissTimer = null;
+    }
   }
 
   public stopAutoSyncPolling(): void {
@@ -835,7 +853,11 @@ class DataDisplayCoordinatorEngine {
     const expectedTf = this.state.activeTimeframe;
     const expectedSeq = this.requestSeq;
     const currentCount = this.state.rawBars.length;
-    const currentLatestTs = this.state.metadata?.endDate;
+    // Compare against latest RAW bar timestamp so 1W/1M period-start dates never trigger spurious 3-hour reloads (P1-12)
+    const lastRawBar = this.state.rawBars[this.state.rawBars.length - 1];
+    const currentLatestTs =
+      (lastRawBar && typeof lastRawBar.timestamp === "string" ? lastRawBar.timestamp : undefined) ||
+      this.state.metadata?.endDate;
 
     try {
       this.isSyncing = true;
@@ -925,17 +947,21 @@ class DataDisplayCoordinatorEngine {
     };
     this.notify();
 
-    // 6. Show subtle status badge
+    // 6. Show subtle status badge (guarded by timestamp so newer Undo/Redo or canvas toasts are never clobbered — P1-12)
     const newBarsText = updateInfo.newBarsCount > 0 ? `+${updateInfo.newBarsCount} new bars` : "New Data Loaded";
+    const badgeTs = Date.now();
     gridStore.setVaultSyncBadge({
       visible: true,
       text: `⚡ Vault Synced: ${newBarsText} (${updateInfo.latestTimestamp || endDate})`,
-      timestamp: Date.now(),
+      timestamp: badgeTs,
     });
 
     if (this.badgeDismissTimer) clearTimeout(this.badgeDismissTimer);
     this.badgeDismissTimer = setTimeout(() => {
-      gridStore.setVaultSyncBadge({ visible: false, text: "", timestamp: 0 });
+      const currBadge = useGridState.getState().vaultSyncBadge;
+      if (currBadge.timestamp === badgeTs) {
+        useGridState.getState().setVaultSyncBadge({ visible: false, text: "", timestamp: 0 });
+      }
     }, 4500);
 
     // 7. Refresh series list in background in case new symbols were dropped

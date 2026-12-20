@@ -95,7 +95,72 @@ HTF_TIMEFRAMES = ("1M", "1W", "1D")
 INTRADAY_TIMEFRAMES = ("60m", "30m", "15m", "10m", "8m", "6m", "5m", "4m", "2m", "1m")
 
 _TF_HOUR_RE = re.compile(r"^(\d+)\s*(?:h|hr|hrs|hour|hours)$", re.IGNORECASE)
-_TF_MIN_RE = re.compile(r"^(\d+)\s*(?:m|min|mins|minute|minutes)$", re.IGNORECASE)
+# Case-sensitive 'm' so uppercase '2M'/'3M' months are never misclassified as minutes (P2-3)
+_TF_MIN_RE = re.compile(r"^(\d+)\s*(?:m|[mM][iI][nN](?:[sS]|[uU][tT][eE][sS]?)?)$")
+_INBOX_SYNC_LOCK = threading.Lock()
+
+
+def _connect_duckdb_with_retry(db_file: Path, read_only: bool = False, attempts: int = 5):
+    """Connects to DuckDB with transient Windows file-lock retry (P1-4)."""
+    last_err = None
+    for attempt in range(1, max(1, attempts) + 1):
+        try:
+            return duckdb.connect(str(db_file), read_only=read_only)
+        except Exception as lock_err:
+            last_err = lock_err
+            err_low = str(lock_err).lower()
+            if attempt < attempts and any(k in err_low for k in ("used by another process", "different configuration", "lock")):
+                time.sleep(0.35 * attempt)
+            else:
+                raise
+    raise last_err
+
+
+def _checkpoint_duckdb(db_file: Path) -> None:
+    """Flushes WAL to main .duckdb file cleanly before backup/export (P0-5)."""
+    if duckdb is None or not db_file.exists():
+        return
+    conn = None
+    try:
+        conn = _connect_duckdb_with_retry(db_file, read_only=False, attempts=3)
+        conn.execute("CHECKPOINT")
+    except Exception as e:
+        logger.debug(f"Non-fatal CHECKPOINT skip on {db_file}: {e}")
+    finally:
+        if conn is not None:
+            try:
+                conn.close()
+            except Exception:
+                pass
+
+
+def _safe_extract_inbox_zips(inbox: Path, archive_root: Path) -> int:
+    """Safely extracts .zip Bhavcopy archives in 01_DROP_INBOX with zip-slip validation (P0-2)."""
+    extracted_count = 0
+    zips = sorted({p.resolve() for p in list(inbox.rglob("*.zip")) + list(inbox.rglob("*.ZIP")) if p.is_file()})
+    for zp in zips:
+        target_dir = zp.parent.resolve()
+        try:
+            with zipfile.ZipFile(zp, "r") as zf:
+                for info in zf.infolist():
+                    if info.is_dir():
+                        continue
+                    fname = Path(info.filename).name
+                    if not fname or not fname.lower().endswith((".csv", ".txt")):
+                        continue
+                    dest_path = (target_dir / fname).resolve()
+                    # Zip-slip guard: must stay strictly inside target_dir
+                    if target_dir not in dest_path.parents:
+                        continue
+                    with zf.open(info, "r") as src_f, open(dest_path, "wb") as dst_f:
+                        shutil.copyfileobj(src_f, dst_f)
+                    extracted_count += 1
+            arch_dir = archive_root / "zips"
+            arch_dir.mkdir(parents=True, exist_ok=True)
+            shutil.move(str(zp), str(arch_dir / zp.name))
+        except Exception as e:
+            logger.error(f"[DROP_INBOX] Failed to extract zip archive {zp.name}: {e}")
+    return extracted_count
 
 
 def parse_timeframe_spec(timeframe: str) -> Tuple[str, str, int]:
@@ -326,18 +391,27 @@ def check_vault_status(vault_root: Path = DEFAULT_VAULT_ROOT) -> Dict[str, Any]:
     conn = None
     _DUCKDB_LOCK.acquire()
     try:
-        conn = duckdb.connect(str(db_file), read_only=True)
-        # Check table
+        conn = _connect_duckdb_with_retry(db_file, read_only=True)
+        # Check table(s) including dedicated lane tables if present (P2-4)
         tables = conn.execute("SHOW TABLES").fetchall()
         table_names = [t[0].lower() for t in tables]
-        if "market_data" in table_names:
-            row = conn.execute(
-                "SELECT count(*), min(timestamp), max(timestamp) FROM market_data"
-            ).fetchone()
-            if row and row[0] is not None:
-                record_count = row[0]
-                earliest = str(row[1])[:10] if row[1] else "?"
-                latest = str(row[2])[:10] if row[2] else "?"
+        query_tables = [t for t in ("market_data", "market_data_htf", "market_data_intraday") if t in table_names]
+        if query_tables:
+            total_rec = 0
+            min_ts = None
+            max_ts = None
+            for tbl in query_tables:
+                row = conn.execute(f"SELECT count(*), min(timestamp), max(timestamp) FROM {tbl}").fetchone()
+                if row and row[0]:
+                    total_rec += int(row[0])
+                    if row[1] and (min_ts is None or row[1] < min_ts):
+                        min_ts = row[1]
+                    if row[2] and (max_ts is None or row[2] > max_ts):
+                        max_ts = row[2]
+            record_count = total_rec
+            if total_rec > 0:
+                earliest = str(min_ts)[:10] if min_ts else "?"
+                latest = str(max_ts)[:10] if max_ts else "?"
                 date_span = f"{earliest} to {latest}"
     except Exception as e:
         logger.warning(f"Error querying DuckDB at {db_file}: {e}")
@@ -454,21 +528,23 @@ def export_full_vault(
     files_copied = 0
     total_bytes = 0
 
-    # Folders to copy
-    for item in root.iterdir():
-        dest_item = dest_vault / item.name
-        try:
-            if item.is_dir():
-                shutil.copytree(item, dest_item, dirs_exist_ok=True)
-                bytes_sub, count_sub = get_dir_size_and_count(dest_item)
-                files_copied += count_sub
-                total_bytes += bytes_sub
-            elif item.is_file():
-                shutil.copy2(item, dest_item)
-                files_copied += 1
-                total_bytes += item.stat().st_size
-        except Exception as e:
-            logger.error(f"Error copying {item} to {dest_item}: {e}")
+    # Lock DuckDB & checkpoint WAL before copying vault files to prevent WinError 32 / torn copies (P0-5)
+    with _DUCKDB_LOCK:
+        _checkpoint_duckdb(root / "04_VAULT_DB" / "gann_market_data.duckdb")
+        for item in root.iterdir():
+            dest_item = dest_vault / item.name
+            try:
+                if item.is_dir():
+                    shutil.copytree(item, dest_item, dirs_exist_ok=True)
+                    bytes_sub, count_sub = get_dir_size_and_count(dest_item)
+                    files_copied += count_sub
+                    total_bytes += bytes_sub
+                elif item.is_file():
+                    shutil.copy2(item, dest_item)
+                    files_copied += 1
+                    total_bytes += item.stat().st_size
+            except Exception as e:
+                logger.error(f"Error copying {item} to {dest_item}: {e}")
 
     # Write export manifest
     manifest = {
@@ -546,22 +622,24 @@ def export_mail_bundle(
     }
 
     try:
-        with zipfile.ZipFile(zip_path, "w", compression=zipfile.ZIP_DEFLATED, compresslevel=9) as zf:
-            # Add DuckDB database
-            zf.write(db_file, arcname="04_VAULT_DB/gann_market_data.duckdb")
+        with _DUCKDB_LOCK:
+            _checkpoint_duckdb(db_file)
+            with zipfile.ZipFile(zip_path, "w", compression=zipfile.ZIP_DEFLATED, compresslevel=9) as zf:
+                # Add DuckDB database
+                zf.write(db_file, arcname="04_VAULT_DB/gann_market_data.duckdb")
 
-            # Check if WAL file exists and add it
-            wal_file = root / "04_VAULT_DB" / "gann_market_data.duckdb.wal"
-            if wal_file.exists() and wal_file.stat().st_size > 0:
-                zf.write(wal_file, arcname="04_VAULT_DB/gann_market_data.duckdb.wal")
+                # Check if WAL file exists and add it
+                wal_file = root / "04_VAULT_DB" / "gann_market_data.duckdb.wal"
+                if wal_file.exists() and wal_file.stat().st_size > 0:
+                    zf.write(wal_file, arcname="04_VAULT_DB/gann_market_data.duckdb.wal")
 
-            # Add README if present
-            readme_file = root / "README.txt"
-            if readme_file.exists():
-                zf.write(readme_file, arcname="README.txt")
+                # Add README if present
+                readme_file = root / "README.txt"
+                if readme_file.exists():
+                    zf.write(readme_file, arcname="README.txt")
 
-            # Add manifest
-            zf.writestr("VAULT_MANIFEST.json", json.dumps(manifest, indent=2))
+                # Add manifest
+                zf.writestr("VAULT_MANIFEST.json", json.dumps(manifest, indent=2))
     except Exception as e:
         return {
             "success": False,
@@ -620,114 +698,127 @@ def restore_vault(
 
     create_vault_structure(root)
     db_dest = root / "04_VAULT_DB" / "gann_market_data.duckdb"
+    wal_dest = root / "04_VAULT_DB" / "gann_market_data.duckdb.wal"
 
-    # Temporary backup of existing DB if present
-    existing_db = db_dest if db_dest.exists() else None
-    temp_safety_backup = None
-    if existing_db:
-        temp_safety_backup = root / "05_BACKUPS" / f"safety_pre_restore_{int(time.time())}.duckdb"
+    with _DUCKDB_LOCK:
+        # Temporary backup of existing DB if present
+        existing_db = db_dest if db_dest.exists() else None
+        temp_safety_backup = None
+        if existing_db:
+            _checkpoint_duckdb(existing_db)
+            temp_safety_backup = root / "05_BACKUPS" / f"safety_pre_restore_{int(time.time())}.duckdb"
+            try:
+                shutil.copy2(existing_db, temp_safety_backup)
+            except Exception:
+                pass
+
+        # Remove any stale .wal file before restoring so DuckDB never replays old WAL onto restored DB (P0-5)
+        if wal_dest.exists():
+            try:
+                wal_dest.unlink()
+            except Exception:
+                pass
+
+        restored_db_found = False
+
         try:
-            shutil.copy2(existing_db, temp_safety_backup)
-        except Exception:
-            pass
+            # Case A: Source is a .zip file (Mail Bundle or compressed archive)
+            if src.is_file() and src.suffix.lower() == ".zip":
+                logger.info(f"Restoring vault from zip bundle: {src}")
+                with zipfile.ZipFile(src, "r") as zf:
+                    for member in zf.namelist():
+                        # Look for database file
+                        if member.endswith("gann_market_data.duckdb"):
+                            zf.extract(member, root)
+                            extracted = root / member
+                            if extracted != db_dest:
+                                shutil.move(extracted, db_dest)
+                            restored_db_found = True
+                        elif member.endswith("gann_market_data.duckdb.wal"):
+                            zf.extract(member, root)
+                            extracted_wal = root / member
+                            if extracted_wal != wal_dest:
+                                shutil.move(extracted_wal, wal_dest)
+                        elif member.startswith("01_DROP_INBOX") or member.startswith("02_PROCESSED_ARCHIVE"):
+                            zf.extract(member, root)
+                        elif member == "README.txt":
+                            zf.extract(member, root)
 
-    restored_db_found = False
-
-    try:
-        # Case A: Source is a .zip file (Mail Bundle or compressed archive)
-        if src.is_file() and src.suffix.lower() == ".zip":
-            logger.info(f"Restoring vault from zip bundle: {src}")
-            with zipfile.ZipFile(src, "r") as zf:
-                for member in zf.namelist():
-                    # Look for database file
-                    if member.endswith("gann_market_data.duckdb"):
-                        zf.extract(member, root)
-                        extracted = root / member
-                        if extracted != db_dest:
-                            shutil.move(extracted, db_dest)
-                        restored_db_found = True
-                    elif member.startswith("01_DROP_INBOX") or member.startswith("02_PROCESSED_ARCHIVE"):
-                        zf.extract(member, root)
-                    elif member == "README.txt":
-                        zf.extract(member, root)
-
-        # Case B: Source is a single .duckdb file
-        elif src.is_file() and (src.suffix.lower() == ".duckdb" or src.name.endswith(".db")):
-            logger.info(f"Restoring master vault directly from database file: {src}")
-            shutil.copy2(src, db_dest)
-            restored_db_found = True
-
-        # Case C: Source is a directory (Folder backup from Pendrive/HDD)
-        elif src.is_dir():
-            logger.info(f"Restoring vault from directory tree: {src}")
-            # Look for 04_VAULT_DB or gann_market_data.duckdb within src
-            nested_db = src / "04_VAULT_DB" / "gann_market_data.duckdb"
-            direct_db = src / "gann_market_data.duckdb"
-            any_duckdbs = list(src.rglob("*.duckdb"))
-
-            target_db_source = None
-            if nested_db.exists():
-                target_db_source = nested_db
-            elif direct_db.exists():
-                target_db_source = direct_db
-            elif any_duckdbs:
-                target_db_source = any_duckdbs[0]
-
-            if target_db_source and target_db_source.exists():
-                shutil.copy2(target_db_source, db_dest)
+            # Case B: Source is a single .duckdb file
+            elif src.is_file() and (src.suffix.lower() == ".duckdb" or src.name.endswith(".db")):
+                logger.info(f"Restoring master vault directly from database file: {src}")
+                shutil.copy2(src, db_dest)
                 restored_db_found = True
 
-            # Also copy archives and inboxes if present
-            for sub in ["01_DROP_INBOX", "02_PROCESSED_ARCHIVE", "03_FAILED_OR_SKIPPED"]:
-                sub_src = src / sub
-                if sub_src.exists():
-                    shutil.copytree(sub_src, root / sub, dirs_exist_ok=True)
+            # Case C: Source is a directory (Folder backup from Pendrive/HDD)
+            elif src.is_dir():
+                logger.info(f"Restoring vault from directory tree: {src}")
+                nested_db = src / "04_VAULT_DB" / "gann_market_data.duckdb"
+                direct_db = src / "gann_market_data.duckdb"
+                any_duckdbs = list(src.rglob("*.duckdb"))
 
-        if not restored_db_found or not db_dest.exists():
-            # Revert to safety backup if restore failed
-            if temp_safety_backup and temp_safety_backup.exists():
-                shutil.copy2(temp_safety_backup, db_dest)
+                target_db_source = None
+                if nested_db.exists():
+                    target_db_source = nested_db
+                elif direct_db.exists():
+                    target_db_source = direct_db
+                elif any_duckdbs:
+                    target_db_source = any_duckdbs[0]
+
+                if target_db_source and target_db_source.exists():
+                    shutil.copy2(target_db_source, db_dest)
+                    restored_db_found = True
+
+                # Also copy archives and inboxes if present
+                for sub in ["01_DROP_INBOX", "02_PROCESSED_ARCHIVE", "03_FAILED_OR_SKIPPED"]:
+                    sub_src = src / sub
+                    if sub_src.exists():
+                        shutil.copytree(sub_src, root / sub, dirs_exist_ok=True)
+
+            if not restored_db_found or not db_dest.exists():
+                if temp_safety_backup and temp_safety_backup.exists():
+                    shutil.copy2(temp_safety_backup, db_dest)
+                return {
+                    "success": False,
+                    "message": (
+                        f"Could not locate a valid 'gann_market_data.duckdb' file inside "
+                        f"the selected source ({src.name})."
+                    )
+                }
+
+            # Verify restored database
+            verification = check_vault_status(vault_root)
+            if not verification.get("isHealthy", False):
+                if temp_safety_backup and temp_safety_backup.exists():
+                    shutil.copy2(temp_safety_backup, db_dest)
+                return {
+                    "success": False,
+                    "message": f"Restored database could not be verified: {verification.get('message')}"
+                }
+
             return {
-                "success": False,
+                "success": True,
+                "vaultPath": str(root),
+                "recordCount": verification.get("recordCount", 0),
+                "dateSpan": verification.get("dateSpan", "N/A"),
+                "fileSizeFormatted": verification.get("fileSizeFormatted", "0 B"),
                 "message": (
-                    f"Could not locate a valid 'gann_market_data.duckdb' file inside "
-                    f"the selected source ({src.name})."
+                    f"Vault restored and verified successfully! Loaded {verification.get('recordCount', 0):,} "
+                    f"market records spanning {verification.get('dateSpan', 'N/A')}."
                 )
             }
 
-        # Verify restored database
-        verification = check_vault_status(vault_root)
-        if not verification.get("isHealthy", False):
+        except Exception as e:
+            logger.error(f"Failed to restore vault from {src}: {e}")
             if temp_safety_backup and temp_safety_backup.exists():
-                shutil.copy2(temp_safety_backup, db_dest)
+                try:
+                    shutil.copy2(temp_safety_backup, db_dest)
+                except Exception:
+                    pass
             return {
                 "success": False,
-                "message": f"Restored database could not be verified: {verification.get('message')}"
+                "message": f"Unexpected error while restoring vault: {e}"
             }
-
-        return {
-            "success": True,
-            "vaultPath": str(root),
-            "recordCount": verification.get("recordCount", 0),
-            "dateSpan": verification.get("dateSpan", "N/A"),
-            "fileSizeFormatted": verification.get("fileSizeFormatted", "0 B"),
-            "message": (
-                f"Vault restored and verified successfully! Loaded {verification.get('recordCount', 0):,} "
-                f"market records spanning {verification.get('dateSpan', 'N/A')}."
-            )
-        }
-
-    except Exception as e:
-        logger.error(f"Failed to restore vault from {src}: {e}")
-        if temp_safety_backup and temp_safety_backup.exists():
-            try:
-                shutil.copy2(temp_safety_backup, db_dest)
-            except Exception:
-                pass
-        return {
-            "success": False,
-            "message": f"Unexpected error while restoring vault: {e}"
-        }
 
 
 def initialize_fresh_vault(vault_root: Path = DEFAULT_VAULT_ROOT) -> Dict[str, Any]:
@@ -744,27 +835,28 @@ def initialize_fresh_vault(vault_root: Path = DEFAULT_VAULT_ROOT) -> Dict[str, A
             with _DUCKDB_LOCK:
                 conn = None
                 try:
-                    conn = duckdb.connect(str(db_file))
+                    conn = _connect_duckdb_with_retry(db_file, read_only=False)
                     conn.execute("""
                         CREATE TABLE IF NOT EXISTS market_data (
                             symbol VARCHAR NOT NULL,
                             exchange VARCHAR NOT NULL,
                             instrument_token BIGINT NOT NULL,
                             timestamp TIMESTAMP NOT NULL,
-                            open DOUBLE NOT NULL,
-                            high DOUBLE NOT NULL,
-                            low DOUBLE NOT NULL,
-                            close DOUBLE NOT NULL,
+                            open DOUBLE NOT NULL CHECK (open > 0),
+                            high DOUBLE NOT NULL CHECK (high > 0),
+                            low DOUBLE NOT NULL CHECK (low > 0),
+                            close DOUBLE NOT NULL CHECK (close > 0),
                             volume BIGINT DEFAULT 0,
                             oi BIGINT DEFAULT 0,
                             asset_class VARCHAR DEFAULT 'INDEX',
                             segment VARCHAR DEFAULT 'INDICES',
                             timeframe VARCHAR DEFAULT '1D',
+                            CHECK (high >= low),
                             PRIMARY KEY (instrument_token, timestamp, timeframe)
                         )
                     """)
                     conn.execute("""
-                        CREATE TABLE IF NOT EXISTS instruments_metadata (
+                        CREATE TABLE IF NOT EXISTS instruments_meta (
                             instrument_token BIGINT PRIMARY KEY,
                             exchange_token VARCHAR,
                             tradingsymbol VARCHAR NOT NULL,
@@ -772,6 +864,8 @@ def initialize_fresh_vault(vault_root: Path = DEFAULT_VAULT_ROOT) -> Dict[str, A
                             exchange VARCHAR NOT NULL,
                             segment VARCHAR,
                             instrument_type VARCHAR,
+                            expiry DATE,
+                            strike DOUBLE DEFAULT 0.0,
                             lot_size INTEGER DEFAULT 1,
                             tick_size DOUBLE DEFAULT 0.05,
                             last_synced_at TIMESTAMP,
@@ -860,7 +954,7 @@ def query_vault_candles(
     conn = None
     _DUCKDB_LOCK.acquire()
     try:
-        conn = duckdb.connect(str(db_file), read_only=True)
+        conn = _connect_duckdb_with_retry(db_file, read_only=True)
         target_table = _resolve_lane_table(conn, is_intraday_req)
 
         cols = [r[0].lower() for r in conn.execute(f"DESCRIBE {target_table}").fetchall()]
@@ -892,7 +986,7 @@ def query_vault_candles(
                     "message": f"No {req_tf} ({lane}) data stored in vault for {symbol} (lane stored: {avail_str})."
                 }
 
-        query = [f"SELECT timestamp, open, high, low, close, volume FROM {target_table} WHERE symbol = ?"]
+        query = [f"SELECT timestamp, open, high, low, close, volume, exchange, symbol FROM {target_table} WHERE symbol = ?"]
         params: List[Any] = [symbol]
 
         if has_tf_col and selected_source_tf:
@@ -912,11 +1006,16 @@ def query_vault_candles(
             query.append("AND timestamp <= ?")
             params.append(end_date)
 
-        if limit and limit > 0:
+        try:
+            limit_int = int(limit) if limit is not None else 0
+        except (TypeError, ValueError):
+            limit_int = 0
+
+        if limit_int > 0:
             # Fetch the LATEST N bars (DESC LIMIT) then re-sort ascending for chart rendering
             inner_sql = " ".join(query) + " ORDER BY timestamp DESC LIMIT ?"
             sql = f"SELECT * FROM ({inner_sql}) sub ORDER BY timestamp ASC"
-            params.append(limit)
+            params.append(limit_int)
         else:
             query.append("ORDER BY timestamp ASC")
             sql = " ".join(query)
@@ -969,7 +1068,9 @@ def query_vault_candles(
                 "high": h,
                 "low": l,
                 "close": c,
-                "volume": v
+                "volume": v,
+                "exchange": str(r[6]) if len(r) > 6 and r[6] else "",
+                "symbol": str(r[7]) if len(r) > 7 and r[7] else symbol,
             })
 
         return {
@@ -1028,7 +1129,7 @@ def list_vault_series(vault_root: Path = DEFAULT_VAULT_ROOT) -> Dict[str, Any]:
     conn = None
     _DUCKDB_LOCK.acquire()
     try:
-        conn = duckdb.connect(str(db_file), read_only=True)
+        conn = _connect_duckdb_with_retry(db_file, read_only=True)
         tables = [t[0].lower() for t in conn.execute("SHOW TABLES").fetchall()]
         if "market_data" not in tables:
             return {
@@ -1149,104 +1250,118 @@ def process_drop_inbox(vault_root: Path = DEFAULT_VAULT_ROOT) -> Dict[str, Any]:
     """
     root = Path(vault_root)
     inbox = root / "01_DROP_INBOX"
+    archive_root = root / "02_PROCESSED_ARCHIVE"
     db_file = root / "04_VAULT_DB" / "gann_market_data.duckdb"
 
+    if duckdb is None:
+        return {"success": False, "processed": 0, "skipped": 0, "rows": 0, "message": "DuckDB driver not loaded in Python environment."}
     if not inbox.exists():
-        return {"success": False, "processed": 0, "rows": 0, "message": f"Inbox not found at {inbox}"}
+        return {"success": False, "processed": 0, "skipped": 0, "rows": 0, "message": f"Inbox not found at {inbox}"}
     if not db_file.exists():
-        return {"success": False, "processed": 0, "rows": 0, "message": f"Database file not found at {db_file}"}
+        return {"success": False, "processed": 0, "skipped": 0, "rows": 0, "message": f"Database file not found at {db_file}"}
 
-    # Find pending files
-    raw_files = list(inbox.rglob("*.csv")) + list(inbox.rglob("*.CSV")) + \
-                list(inbox.rglob("*.txt")) + list(inbox.rglob("*.TXT"))
-    pending_files = sorted(list({p.resolve() for p in raw_files if p.is_file()}))
+    # Prevent overlapping inbox scans / moves across startup, 3-hour, close, and manual triggers (P1-3)
+    if not _INBOX_SYNC_LOCK.acquire(blocking=False):
+        return {"success": True, "processed": 0, "skipped": 0, "rows": 0, "message": "Vault sync already in progress."}
 
-    if not pending_files:
-        return {"success": True, "processed": 0, "rows": 0, "message": "No pending files found in inbox."}
-
-    logger.info(f"[DROP_INBOX] Found {len(pending_files)} files in inbox. Commencing automated ingestion...")
-
-    # Route loose files placed directly in 01_DROP_INBOX root to appropriate subfolders
-    for pf in list(pending_files):
-        if pf.parent.resolve() == inbox.resolve():
-            dest_subfolder = "nifty_index"
-            try:
-                with open(pf, "r", encoding="utf-8-sig", errors="ignore") as f:
-                    first_line = (f.readline() or "").upper()
-                if "TRADGS" in first_line or "INSTRUMENT" in first_line or ("SYMBOL" in first_line and "SERIES" in first_line):
-                    dest_subfolder = "nse_bhavcopy"
-                elif "MCX" in first_line or any(u in first_line for u in ["CRUDEOIL", "NATURALGAS", "COPPER", "ZINC", "LEAD", "ALUMINIUM"]):
-                    dest_subfolder = "mcx_bhavcopy"
-                elif "DATE" in first_line and ("CLOSE" in first_line or "SHARES" in first_line or "TURNOVER" in first_line):
-                    dest_subfolder = "nifty_index"
-            except Exception:
-                pass
-            target_sub = inbox / dest_subfolder
-            target_sub.mkdir(parents=True, exist_ok=True)
-            new_path = target_sub / pf.name
-            try:
-                shutil.move(str(pf), str(new_path))
-                logger.info(f"[DROP_INBOX] Routed loose file {pf.name} -> {dest_subfolder}/")
-            except Exception as e:
-                logger.error(f"[DROP_INBOX] Could not route loose file {pf.name}: {e}")
-
-    # Import zerodha_sync engine
-    try:
-        import zerodha_sync
-    except ImportError:
-        try:
-            from . import zerodha_sync
-        except ImportError:
-            sys.path.insert(0, str(Path(__file__).resolve().parent))
-            import zerodha_sync
-
-    # Connect to DuckDB with process-wide RLock + retry to avoid lock contention
+    total_processed = 0
+    total_skipped = 0
+    total_rows = 0
     conn = None
-    _DUCKDB_LOCK.acquire()
     try:
-        for attempt in range(1, 6):
+        # Extract any .zip Bhavcopy archives safely before scanning CSV/TXT files (P0-2)
+        _safe_extract_inbox_zips(inbox, archive_root)
+
+        # Find pending files
+        raw_files = list(inbox.rglob("*.csv")) + list(inbox.rglob("*.CSV")) + \
+                    list(inbox.rglob("*.txt")) + list(inbox.rglob("*.TXT"))
+        pending_files = sorted(list({p.resolve() for p in raw_files if p.is_file()}))
+
+        if not pending_files:
+            return {"success": True, "processed": 0, "skipped": 0, "rows": 0, "message": "No pending files found in inbox."}
+
+        logger.info(f"[DROP_INBOX] Found {len(pending_files)} files in inbox. Commencing automated ingestion...")
+
+        # Route loose files placed directly in 01_DROP_INBOX root to appropriate subfolders
+        for pf in list(pending_files):
+            if pf.parent.resolve() == inbox.resolve():
+                dest_subfolder = "nifty_index"
+                try:
+                    with open(pf, "r", encoding="utf-8-sig", errors="ignore") as f:
+                        first_line = (f.readline() or "").upper()
+                    if (
+                        "TRADGS" in first_line
+                        or "TRADDT" in first_line
+                        or "TCKRSYMB" in first_line
+                        or "INSTRUMENT" in first_line
+                        or ("SYMBOL" in first_line and "SERIES" in first_line)
+                    ):
+                        dest_subfolder = "nse_bhavcopy"
+                    elif "MCX" in first_line or any(u in first_line for u in ["CRUDEOIL", "NATURALGAS", "COPPER", "ZINC", "LEAD", "ALUMINIUM"]):
+                        dest_subfolder = "mcx_bhavcopy"
+                    elif "DATE" in first_line and ("CLOSE" in first_line or "SHARES" in first_line or "TURNOVER" in first_line):
+                        dest_subfolder = "nifty_index"
+                except Exception:
+                    pass
+                target_sub = inbox / dest_subfolder
+                target_sub.mkdir(parents=True, exist_ok=True)
+                new_path = target_sub / pf.name
+                try:
+                    shutil.move(str(pf), str(new_path))
+                    logger.info(f"[DROP_INBOX] Routed loose file {pf.name} -> {dest_subfolder}/")
+                except Exception as e:
+                    logger.error(f"[DROP_INBOX] Could not route loose file {pf.name}: {e}")
+
+        # Import zerodha_sync engine
+        try:
+            import zerodha_sync
+        except ImportError:
             try:
-                conn = duckdb.connect(str(db_file))
-                break
+                from . import zerodha_sync
+            except ImportError:
+                sys.path.insert(0, str(Path(__file__).resolve().parent))
+                import zerodha_sync
+
+        # Connect to DuckDB with process-wide RLock + retry to avoid lock contention
+        with _DUCKDB_LOCK:
+            try:
+                conn = _connect_duckdb_with_retry(db_file, read_only=False, attempts=5)
             except Exception as lock_err:
-                err_low = str(lock_err).lower()
-                if attempt < 5 and any(k in err_low for k in ("used by another process", "different configuration", "lock")):
-                    time.sleep(0.4 * attempt)
-                else:
-                    return {
-                        "success": False,
-                        "processed": 0,
-                        "rows": 0,
-                        "message": f"Could not acquire write connection to DuckDB: {lock_err}"
-                    }
+                return {
+                    "success": False,
+                    "processed": 0,
+                    "skipped": 0,
+                    "rows": 0,
+                    "message": f"Could not acquire write connection to DuckDB: {lock_err}"
+                }
 
-        total_processed = 0
-        total_skipped = 0
-        total_rows = 0
+            # Ensure instruments_meta & market_data schema exist even on freshly initialized vaults (P0-1)
+            if hasattr(zerodha_sync, "ensure_duckdb_schema"):
+                zerodha_sync.ensure_duckdb_schema(conn)
 
-        # Ingest Nifty Index subfolder
-        nifty_sub = inbox / "nifty_index"
-        if nifty_sub.exists() and any(nifty_sub.iterdir()):
-            res = zerodha_sync.import_nifty_dir(conn, dir_path=str(nifty_sub))
-            total_processed += res.get("processed", 0)
-            total_skipped += res.get("skipped", 0)
-            total_rows += res.get("rows", 0)
+            # Ingest Nifty Index subfolder
+            nifty_sub = inbox / "nifty_index"
+            if nifty_sub.exists() and any(nifty_sub.iterdir()):
+                res = zerodha_sync.import_nifty_dir(conn, dir_path=str(nifty_sub))
+                total_processed += res.get("processed", 0)
+                total_skipped += res.get("skipped", 0)
+                total_rows += res.get("rows", 0)
 
-        # Ingest NSE Bhavcopy subfolder
-        nse_sub = inbox / "nse_bhavcopy"
-        if nse_sub.exists() and any(nse_sub.iterdir()):
-            res = zerodha_sync.import_nse_bhavcopy(conn, dir_path=str(nse_sub))
-            total_processed += res.get("processed", 0)
-            total_skipped += res.get("skipped", 0)
-            total_rows += res.get("rows", 0)
+            # Ingest NSE Bhavcopy subfolder
+            nse_sub = inbox / "nse_bhavcopy"
+            if nse_sub.exists() and any(nse_sub.iterdir()):
+                res = zerodha_sync.import_nse_bhavcopy(conn, dir_path=str(nse_sub))
+                total_processed += res.get("processed", 0)
+                total_skipped += res.get("skipped", 0)
+                total_rows += res.get("rows", 0)
 
-        # Ingest MCX Bhavcopy subfolder
-        mcx_sub = inbox / "mcx_bhavcopy"
-        if mcx_sub.exists() and any(mcx_sub.iterdir()):
-            res = zerodha_sync.import_mcx_bhavcopy(conn, dir_path=str(mcx_sub))
-            total_processed += res.get("processed", 0)
-            total_skipped += res.get("skipped", 0)
-            total_rows += res.get("rows", 0)
+            # Ingest MCX Bhavcopy subfolder
+            mcx_sub = inbox / "mcx_bhavcopy"
+            if mcx_sub.exists() and any(mcx_sub.iterdir()):
+                res = zerodha_sync.import_mcx_bhavcopy(conn, dir_path=str(mcx_sub))
+                total_processed += res.get("processed", 0)
+                total_skipped += res.get("skipped", 0)
+                total_rows += res.get("rows", 0)
 
     except Exception as e:
         logger.error(f"[DROP_INBOX] Error during batch ingestion: {e}")
@@ -1263,7 +1378,7 @@ def process_drop_inbox(vault_root: Path = DEFAULT_VAULT_ROOT) -> Dict[str, Any]:
                 conn.close()
             except Exception:
                 pass
-        _DUCKDB_LOCK.release()
+        _INBOX_SYNC_LOCK.release()
 
     logger.info(
         f"[DROP_INBOX] Ingestion Complete! Processed: {total_processed} files, "
@@ -1314,7 +1429,7 @@ def get_series_version(
     conn = None
     _DUCKDB_LOCK.acquire()
     try:
-        conn = duckdb.connect(str(db_file), read_only=True)
+        conn = _connect_duckdb_with_retry(db_file, read_only=True)
         target_table = _resolve_lane_table(conn, is_intraday)
         cols = [r[0].lower() for r in conn.execute(f"DESCRIBE {target_table}").fetchall()]
         has_tf_col = "timeframe" in cols
@@ -1413,8 +1528,11 @@ def check_vault_update(
     inbox = root / "01_DROP_INBOX"
     has_pending = False
     if inbox.exists():
-        raw_files = list(inbox.rglob("*.csv")) + list(inbox.rglob("*.CSV")) + \
-                    list(inbox.rglob("*.txt")) + list(inbox.rglob("*.TXT"))
+        raw_files = (
+            list(inbox.rglob("*.csv")) + list(inbox.rglob("*.CSV")) +
+            list(inbox.rglob("*.txt")) + list(inbox.rglob("*.TXT")) +
+            list(inbox.rglob("*.zip")) + list(inbox.rglob("*.ZIP"))
+        )
         if len(raw_files) > 0:
             has_pending = True
 

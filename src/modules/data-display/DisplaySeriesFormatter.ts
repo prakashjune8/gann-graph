@@ -12,7 +12,7 @@
 import { CandleData, SwingPoint } from "../../types/gann";
 import { RawMarketBar, DisplayTimeframe } from "./DisplayTypes";
 import { detectGannSwings } from "../autoscale-v2/SwingDetector";
-import { getTimeframeMinutes } from "../../utils/indianInstrumentFilter";
+import { getTimeframeMinutes, isBullionOrExcluded } from "../../utils/indianInstrumentFilter";
 
 const IST_OFFSET_MS = 330 * 60_000;
 
@@ -95,6 +95,9 @@ export function normalizeRawMarketBars(rawBars: RawMarketBar[]): RawMarketBar[] 
 
   for (let i = 0; i < rawBars.length; i++) {
     const b = rawBars[i];
+    if (!b || typeof b !== "object") continue;
+    // Defensive bullion exclusion even if formatter is invoked directly (P1-9)
+    if (b.symbol && isBullionOrExcluded(b.symbol)) continue;
     const epochMs = parseDateToEpochMs(b.timestamp);
     if (epochMs <= 0) continue;
 
@@ -107,10 +110,12 @@ export function normalizeRawMarketBars(rawBars: RawMarketBar[]): RawMarketBar[] 
 
     if (!Number.isFinite(close) || close <= 0) continue;
 
-    // Zero-OHL normalization (e.g. 1990-1995 Nifty close-only series)
+    // Zero-OHL normalization & positive inverted high < low envelope clamping (P1-9)
     if (!Number.isFinite(open) || open <= 0) open = close;
     if (!Number.isFinite(high) || high <= 0) high = Math.max(open, close);
     if (!Number.isFinite(low) || low <= 0) low = Math.min(open, close);
+    high = Math.max(high, open, close);
+    low = Math.min(low, open, close);
 
     parsedBars.push({
       ...b,

@@ -14,6 +14,38 @@ import {
   getTimeframeLane,
   TimeframeLane,
 } from "../../utils/indianInstrumentFilter";
+import { waitForNativeVaultBridge } from "../../utils/vaultBridge";
+
+export { waitForNativeVaultBridge };
+
+/**
+ * Guards any native PyWebView promise with a bounded timeout so hung Python calls
+ * never freeze UI loading/syncing states permanently (P1-10).
+ */
+function withBridgeTimeout<T>(promise: Promise<T>, timeoutMs: number = 25000, label: string = "Vault bridge call"): Promise<T> {
+  let timer: ReturnType<typeof setTimeout> | null = null;
+  const timeoutPromise = new Promise<never>((_, reject) => {
+    timer = setTimeout(() => reject(new Error(`${label} timed out after ${timeoutMs}ms`)), timeoutMs);
+  });
+  return Promise.race([promise, timeoutPromise]).finally(() => {
+    if (timer !== null) clearTimeout(timer);
+  });
+}
+
+function sanitizeNativeCandles(raw: unknown): RawMarketBar[] {
+  if (!Array.isArray(raw)) return [];
+  const clean: RawMarketBar[] = [];
+  for (let i = 0; i < raw.length; i++) {
+    const item = raw[i] as Record<string, unknown> | null;
+    if (!item || typeof item !== "object") continue;
+    const ts = item.timestamp;
+    if (typeof ts !== "string" || !ts.trim()) continue;
+    const close = Number(item.close);
+    if (!Number.isFinite(close) || close <= 0) continue;
+    clean.push(item as unknown as RawMarketBar);
+  }
+  return clean;
+}
 
 export interface VaultQueryResult {
   success: boolean;
@@ -40,43 +72,6 @@ export interface VaultSeriesListResult {
  */
 export function isNativeVaultQueryAvailable(): boolean {
   return typeof window !== "undefined" && typeof window.pywebview?.api?.query_vault_candles === "function";
-}
-
-/**
- * Asynchronously waits for PyWebView native bridge to become ready (up to timeoutMs).
- * Solves the race condition where the React component mounts before PyWebView injects window.pywebview.api.
- */
-export async function waitForNativeVaultBridge(timeoutMs = 3000): Promise<boolean> {
-  if (typeof window === "undefined") return false;
-  if (isNativeVaultQueryAvailable()) return true;
-
-  return new Promise((resolve) => {
-    let resolved = false;
-    let interval: ReturnType<typeof setInterval> | null = null;
-    let timeoutId: ReturnType<typeof setTimeout> | null = null;
-
-    const cleanupAndResolve = (value: boolean) => {
-      if (resolved) return;
-      resolved = true;
-      if (interval !== null) clearInterval(interval);
-      if (timeoutId !== null) clearTimeout(timeoutId);
-      window.removeEventListener("pywebviewready", onReady);
-      resolve(value);
-    };
-
-    const onReady = () => cleanupAndResolve(true);
-    window.addEventListener("pywebviewready", onReady);
-
-    interval = setInterval(() => {
-      if (isNativeVaultQueryAvailable()) {
-        cleanupAndResolve(true);
-      }
-    }, 35);
-
-    timeoutId = setTimeout(() => {
-      cleanupAndResolve(isNativeVaultQueryAvailable());
-    }, timeoutMs);
-  });
 }
 
 /**
@@ -117,7 +112,11 @@ export async function listVaultSeries(): Promise<VaultSeriesListResult> {
 
   if (typeof window !== "undefined" && typeof window.pywebview?.api?.list_vault_series === "function") {
     try {
-      const res = await window.pywebview.api.list_vault_series();
+      const res = await withBridgeTimeout(
+        window.pywebview.api.list_vault_series(),
+        20000,
+        "list_vault_series"
+      );
       if (res && typeof res === "object") {
         const rawList: AvailableSeriesInfo[] = Array.isArray(res.series) ? res.series : [];
         const filteredList = filterPermittedSeries(rawList);
@@ -128,6 +127,13 @@ export async function listVaultSeries(): Promise<VaultSeriesListResult> {
           message: res.message || "Vault series queried.",
         };
       }
+      // Never fall through to browser sample data when native PyWebView is active (P1-10)
+      return {
+        success: false,
+        series: [],
+        totalCount: 0,
+        message: "Malformed native vault series response.",
+      };
     } catch (err) {
       console.error("[VaultQueryBridge] Error listing series from native DuckDB vault:", err);
       return {
@@ -211,27 +217,45 @@ export async function queryVaultCandles(
 
   if (isNativeVaultQueryAvailable()) {
     try {
-      const res = await window.pywebview!.api.query_vault_candles!(
-        symbol,
-        startDate || null,
-        endDate || null,
-        limit || null,
-        timeframe
+      const res = await withBridgeTimeout(
+        window.pywebview!.api.query_vault_candles!(
+          symbol,
+          startDate || null,
+          endDate || null,
+          limit || null,
+          timeframe
+        ),
+        25000,
+        `query_vault_candles(${symbol}, ${timeframe})`
       );
       if (res && typeof res === "object") {
+        const cleanCandles = sanitizeNativeCandles(res.candles);
         return {
           success: Boolean(res.success),
           symbol: res.symbol || symbol,
           timeframe: res.timeframe || timeframe,
           lane: res.lane || lane,
           sourceTimeframe: res.sourceTimeframe ?? null,
-          candles: Array.isArray(res.candles) ? res.candles : [],
-          totalCount: typeof res.totalCount === "number" ? res.totalCount : (Array.isArray(res.candles) ? res.candles.length : 0),
+          candles: cleanCandles,
+          totalCount: typeof res.totalCount === "number" ? res.totalCount : cleanCandles.length,
           startDate: res.startDate || "N/A",
           endDate: res.endDate || "N/A",
           message: res.message || `No ${timeframe} (${lane}) data stored in vault for ${symbol}.`,
         };
       }
+      // Never fall through to fake browser sample data when native PyWebView is active (P1-10)
+      return {
+        success: false,
+        symbol,
+        timeframe,
+        lane,
+        sourceTimeframe: null,
+        candles: [],
+        totalCount: 0,
+        startDate: "N/A",
+        endDate: "N/A",
+        message: `Malformed native vault response for ${symbol} (${timeframe}).`,
+      };
     } catch (err) {
       console.error("[VaultQueryBridge] Error querying native DuckDB vault:", err);
       return {
@@ -247,9 +271,8 @@ export async function queryVaultCandles(
     }
   }
 
-  // Pure Web Browser Mode Fallback (Continuous Realistic Daily Series only; never leaks 1D into intraday)
-  const isIntraday = ["60m", "15m", "5m", "1m"].includes(timeframe);
-  if (isIntraday) {
+  // Pure Web Browser Mode Fallback (Continuous Realistic Daily Series only; never leaks 1D into any intraday TF — P1-11)
+  if (lane === "INTRADAY") {
     return {
       success: true,
       symbol,
@@ -315,11 +338,15 @@ export async function checkVaultUpdate(
 
   if (typeof window !== "undefined" && typeof window.pywebview?.api?.check_vault_update === "function") {
     try {
-      const res = await window.pywebview.api.check_vault_update(
-        symbol,
-        currentCount,
-        currentLatestTs || null,
-        timeframe
+      const res = await withBridgeTimeout(
+        window.pywebview.api.check_vault_update(
+          symbol,
+          currentCount,
+          currentLatestTs || null,
+          timeframe
+        ),
+        20000,
+        "check_vault_update"
       );
       if (res) return res;
     } catch (err) {

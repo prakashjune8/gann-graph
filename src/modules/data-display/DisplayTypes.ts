@@ -68,6 +68,7 @@ export interface DisplaySeriesMetadata {
 
 export interface DisplayDispatchResult {
   success: boolean;
+  superseded?: boolean;
   symbol: string;
   timeframe: DisplayTimeframe;
   candleCount: number;
