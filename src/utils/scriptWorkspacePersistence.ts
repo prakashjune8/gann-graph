@@ -103,6 +103,7 @@ export interface ScriptWorkspaceSnapshot {
   monthlyImportantMode?: MonthlyImportantMode;
   monthlyZoneToggles?: MonthlyZoneToggles;
   showSwingVisualizer?: boolean;
+  showMechanicalTrend1D?: boolean;
   showTopAxis?: boolean;
   showBottomAxis?: boolean;
   showLeftAxis?: boolean;
@@ -126,6 +127,7 @@ export function hasMeaningfulScriptWork(snap: ScriptWorkspaceSnapshot): boolean 
   if (snap.transparentOverlay?.enabled) return true;
   if (snap.master360Circle?.enabled) return true;
   if (snap.showSwingVisualizer) return true;
+  if (snap.showMechanicalTrend1D) return true;
   if (
     snap.showTopAxis === false ||
     snap.showBottomAxis === false ||
@@ -211,6 +213,7 @@ const wsTouchedLineDrawingsSymbols = new Set<string>();
 const wsTouchedMeasurementScaleSymbols = new Set<string>();
 const wsTouchedChartModeSymbols = new Set<string>();
 const wsTouchedSwingVisualizerSymbols = new Set<string>();
+const wsTouchedMechanicalTrendSymbols = new Set<string>();
 const wsTouchedAxisRulersSymbols = new Set<string>();
 const wsSessionResetSymbols = new Set<string>();
 
@@ -260,6 +263,13 @@ export function markSwingVisualizerTouchedForSymbol(symbol: string): void {
   const key = normalizeSymbol(symbol);
   if (key && !isExcludedSymbol(key) && !wsHydratedFromDesktop) {
     wsTouchedSwingVisualizerSymbols.add(key);
+  }
+}
+
+export function markMechanicalTrendTouchedForSymbol(symbol: string): void {
+  const key = normalizeSymbol(symbol);
+  if (key && !isExcludedSymbol(key) && !wsHydratedFromDesktop) {
+    wsTouchedMechanicalTrendSymbols.add(key);
   }
 }
 
@@ -477,6 +487,10 @@ async function hydrateWorkspacesFromDesktopDisk(): Promise<void> {
                 wsTouchedSwingVisualizerSymbols.has(dirtySym) || Boolean(loc.showSwingVisualizer)
                   ? Boolean(loc.showSwingVisualizer)
                   : Boolean(diskBase.showSwingVisualizer),
+              showMechanicalTrend1D:
+                wsTouchedMechanicalTrendSymbols.has(dirtySym) || loc.showMechanicalTrend1D === true
+                  ? loc.showMechanicalTrend1D === true
+                  : diskBase.showMechanicalTrend1D === true,
               showTopAxis:
                 wsTouchedAxisRulersSymbols.has(dirtySym) || loc.showTopAxis === false
                   ? loc.showTopAxis !== false
@@ -599,6 +613,7 @@ async function hydrateWorkspacesFromDesktopDisk(): Promise<void> {
       wsTouchedMeasurementScaleSymbols.clear();
       wsTouchedChartModeSymbols.clear();
       wsTouchedSwingVisualizerSymbols.clear();
+      wsTouchedMechanicalTrendSymbols.clear();
       wsTouchedAxisRulersSymbols.clear();
       wsHydratedFromDesktop = true;
       if (hadDirty) {
@@ -798,6 +813,7 @@ export function saveScriptWorkspace(symbol: string, snap: ScriptWorkspaceSnapsho
     wsTouchedScaleSymbols.has(key) ||
     wsTouchedCustomAnglesSymbols.has(key) ||
     wsTouchedSwingVisualizerSymbols.has(key) ||
+    wsTouchedMechanicalTrendSymbols.has(key) ||
     wsTouchedAxisRulersSymbols.has(key)
   ) {
     // Reserve wsClearedSymbols strictly for explicit clearScriptWorkspace so pre-hydration toggles never wipe unseen disk work (P0-4)
@@ -877,6 +893,7 @@ export function loadScriptWorkspace(symbol: string): ScriptWorkspaceSnapshot | n
         LONG_DURATION: false,
       },
       showSwingVisualizer: false,
+      showMechanicalTrend1D: false,
       showTopAxis: true,
       showBottomAxis: true,
       showLeftAxis: true,
@@ -888,6 +905,7 @@ export function loadScriptWorkspace(symbol: string): ScriptWorkspaceSnapshot | n
       scaleLockMode: "AUTO_FIT",
     }),
     chartMode: cleanChartMode,
+    showMechanicalTrend1D: snap?.showMechanicalTrend1D === true,
     showTopAxis: snap?.showTopAxis !== false,
     showBottomAxis: snap?.showBottomAxis !== false,
     showLeftAxis: snap?.showLeftAxis !== false,
@@ -944,6 +962,7 @@ export function clearScriptWorkspace(symbol: string): void {
     wsDirtyChartModeSymbols.add(key);
     wsTouchedChartModeSymbols.add(key);
     wsTouchedSwingVisualizerSymbols.add(key);
+    wsTouchedMechanicalTrendSymbols.add(key);
     wsTouchedAxisRulersSymbols.add(key);
     wsClearedSymbols.add(key);
     wsDirtySymbols.delete(key);

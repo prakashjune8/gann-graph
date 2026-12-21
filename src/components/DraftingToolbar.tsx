@@ -907,6 +907,8 @@ export const DraftingToolbar: React.FC<DraftingToolbarProps> = ({
   const chartMode = useGridState((s) => s.chartMode);
   const setChartMode = useGridState((s) => s.setChartMode);
   const showSwingVisualizer = useGridState((s) => s.showSwingVisualizer);
+  const showMechanicalTrend1D = useGridState((s) => s.showMechanicalTrend1D);
+  const setShowMechanicalTrend1D = useGridState((s) => s.setShowMechanicalTrend1D);
   const showTopAxis = useGridState((s) => s.showTopAxis);
   const showBottomAxis = useGridState((s) => s.showBottomAxis);
   const showLeftAxis = useGridState((s) => s.showLeftAxis);
@@ -1072,9 +1074,10 @@ export const DraftingToolbar: React.FC<DraftingToolbarProps> = ({
     (t) => !OVERLAY_TOOL_IDS.has(t.id) && !HIDDEN_DUPLICATE_TOOL_IDS.has(t.id)
   );
 
-  // Count active visual overlays for quick badge readout (reactively tracks Zustand showSwingVisualizer)
+  // Count active visual overlays for quick badge readout (reactively tracks showSwingVisualizer + showMechanicalTrend1D)
   const activeOverlayCount =
     (showSwingVisualizer ? 1 : 0) +
+    (showMechanicalTrend1D ? 1 : 0) +
     overlayModuleTools.filter(
       (t) => t.id !== "toggle-gann-swings-v2" && (t.isActive ? t.isActive(GridBridge) : false)
     ).length;
@@ -2227,6 +2230,59 @@ export const DraftingToolbar: React.FC<DraftingToolbarProps> = ({
                 );
               })}
 
+              {/* Sub-group B2: Trend line (Standalone W.D. Gann 1-Day Mechanical Trend Line) */}
+              <div
+                onContextMenu={onRenameContext("overlays.sec.TREND_LINE", "Trend line", "Trend line Section Header")}
+                title="Right-click to rename"
+                style={{
+                  fontSize: "9.5px",
+                  fontWeight: "bold",
+                  color: "#4A7866",
+                  borderBottom: "1px solid rgba(74, 120, 102, 0.22)",
+                  paddingBottom: "3px",
+                  marginTop: "4px",
+                }}
+              >
+                {getLabel("overlays.sec.TREND_LINE", "Trend line")}
+              </div>
+
+              <button
+                type="button"
+                aria-pressed={showMechanicalTrend1D}
+                aria-label="Toggle 1-Day Mechanical Trend Line"
+                onClick={() => {
+                  const next = !showMechanicalTrend1D;
+                  setShowMechanicalTrend1D(next);
+                  MenuBarController.showToast(
+                    next ? "📈 1-Day Mechanical Trend ON" : "📈 1-Day Mechanical Trend OFF"
+                  );
+                }}
+                onContextMenu={onRenameContext(
+                  "overlays.trend.MECHANICAL_1D",
+                  "1-Day Mechanical Trend",
+                  "1-Day Mechanical Trend Line Toggle"
+                )}
+                style={{
+                  ...buttonStyle,
+                  display: "flex",
+                  alignItems: "center",
+                  width: "100%",
+                  justifyContent: "space-between",
+                  padding: "5px 8px",
+                  backgroundColor: showMechanicalTrend1D ? "#E8F5E9" : "#FFFFFF",
+                  borderColor: showMechanicalTrend1D ? "#2E7D32" : "rgba(74, 120, 102, 0.35)",
+                  color: showMechanicalTrend1D ? "#1B5E20" : "#555",
+                  fontWeight: showMechanicalTrend1D ? "bold" : "normal",
+                }}
+                title="W.D. Gann 1-Day Mechanical Trend Line: continuous high/low-hugging single-bar polyline (Right-click to rename)"
+              >
+                <span>
+                  <span style={{ marginRight: 5 }}>〰</span>
+                  {getLabel("overlays.trend.MECHANICAL_1D", "1-Day Mechanical Trend")}
+                </span>
+                <span>{showMechanicalTrend1D ? "✓ ON" : "OFF"}</span>
+              </button>
+
               {activeOverlayCount > 0 && (
                 <button
                   type="button"
@@ -2235,6 +2291,9 @@ export const DraftingToolbar: React.FC<DraftingToolbarProps> = ({
                       if (tool.isActive && tool.isActive(GridBridge)) {
                         tool.onClick(GridBridge);
                       }
+                    }
+                    if (showMechanicalTrend1D) {
+                      setShowMechanicalTrend1D(false);
                     }
                     setOverlayVersion((v) => v + 1);
                     MenuBarController.showToast("🧹 Cleared active overlays");

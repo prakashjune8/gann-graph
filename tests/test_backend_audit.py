@@ -182,6 +182,21 @@ class TestDesktopAtomicJsonPersistence(unittest.TestCase):
         self.assertNotIn("evaluate_js", body)
         self.assertNotIn("perform_close_sync", body)
 
+    def test_workspace_sanitizer_coerces_show_mechanical_trend_1d_strictly(self):
+        api = desktop_app.VaultJsApi()
+        sanitized = api._sanitize_workspaces_map(
+            {
+                "NIFTY 50": {"showMechanicalTrend1D": True},
+                "CRUDEOIL": {"showMechanicalTrend1D": "true"},
+                "GOLD": {"showMechanicalTrend1D": True},
+            }
+        )
+        self.assertIn("NIFTY 50", sanitized)
+        self.assertIs(sanitized["NIFTY 50"]["showMechanicalTrend1D"], True)
+        self.assertIn("CRUDEOIL", sanitized)
+        self.assertIs(sanitized["CRUDEOIL"]["showMechanicalTrend1D"], False)
+        self.assertNotIn("GOLD", sanitized)
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

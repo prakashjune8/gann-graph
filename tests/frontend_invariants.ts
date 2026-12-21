@@ -13,6 +13,7 @@
 import assert from "node:assert/strict";
 import { isBullionOrExcluded, isPermittedIndianInstrument } from "../src/utils/indianInstrumentFilter";
 import { detectGannSwings, computeDynamicSwingLookback } from "../src/modules/autoscale-v2/SwingDetector";
+import { computeMechanicalTrend1D } from "../src/modules/autoscale-v2/MechanicalTrendEngine";
 import { countIntradaySessionBarsBetween, resolveDateForGridCol } from "../src/modules/time-cycles/TimeCycleEngine";
 import { formatInrPrice } from "../src/modules/line-tools/CoordinateReadoutFormatter";
 import { getTopRightHudRect } from "../src/utils/hudGeometry";
@@ -116,7 +117,58 @@ function runAllTests(): void {
   assert.ok((clean360.timeRepeat ?? 1) >= 1 && (clean360.timeRepeat ?? 1) <= 12);
   assert.ok((clean360.priceRepeat ?? 1) >= 1 && (clean360.priceRepeat ?? 1) <= 12);
 
-  console.log("ALL FRONTEND INVARIANT TESTS PASSED (6/6 groups).");
+  // 7. W.D. Gann 1-Day Mechanical Trend Line invariants
+  const trendCandles: CandleData[] = [
+    // Bar 0 & 1: UP leg tracking highs (105 -> 112)
+    { id: "t0", timestamp: "2025-02-03", open: 100, high: 105, low: 98, close: 104, volume: 10, gridCol: 0 },
+    { id: "t1", timestamp: "2025-02-04", open: 104, high: 112, low: 101, close: 110, volume: 10, gridCol: 1 },
+    // Bar 2: Inside bar (high 110 <= 112, low 103 >= 101) -> MUST hold flat at 112 without flipping leg
+    { id: "t2", timestamp: "2025-02-05", open: 108, high: 110, low: 103, close: 105, volume: 10, gridCol: 2 },
+    // Bar 3: 1-Bar Reversal Flip DOWN (low 99 < refLow 101) -> drops to 99
+    { id: "t3", timestamp: "2025-02-06", open: 105, high: 107, low: 99, close: 100, volume: 10, gridCol: 3 },
+    // Bar 4: DOWN continuation (low 94) -> tracks 94
+    { id: "t4", timestamp: "2025-02-07", open: 100, high: 102, low: 94, close: 95, volume: 10, gridCol: 4 },
+    // Bar 5: Outside bar (high 108 > 102 AND low 90 < 94) -> deterministic flip to UP at 108 (independent of close vs open)
+    { id: "t5", timestamp: "2025-02-10", open: 106, high: 108, low: 90, close: 92, volume: 10, gridCol: 5 },
+    // Bar 6: Invalid / zero / NaN OHLC bar -> MUST be rejected cleanly
+    { id: "t6", timestamp: "2025-02-11", open: 0, high: Number.NaN, low: -5, close: 0, volume: 0, gridCol: 6 },
+    // Bar 7: Negative gridCol -> MUST be rejected cleanly
+    { id: "t7", timestamp: "2025-02-12", open: 100, high: 110, low: 95, close: 105, volume: 10, gridCol: -1 },
+  ];
+  const trendRes = computeMechanicalTrend1D(trendCandles);
+  assert.equal(trendRes.vertices.length, 6, "Invalid OHLC & negative gridCol bars must be filtered out");
+  assert.equal(trendRes.vertices[0].leg, "UP");
+  assert.equal(trendRes.vertices[0].price, 105);
+  assert.equal(trendRes.vertices[1].leg, "UP");
+  assert.equal(trendRes.vertices[1].price, 112);
+  // Inside bar flat hold
+  assert.equal(trendRes.vertices[2].isInsideFlat, true);
+  assert.equal(trendRes.vertices[2].leg, "UP");
+  assert.equal(trendRes.vertices[2].price, 112);
+  assert.equal(trendRes.vertices[2].isReversalFlip, false);
+  // 1-bar reversal DOWN
+  assert.equal(trendRes.vertices[3].leg, "DOWN");
+  assert.equal(trendRes.vertices[3].anchorType, "LOW");
+  assert.equal(trendRes.vertices[3].price, 99);
+  assert.equal(trendRes.vertices[3].isReversalFlip, true);
+  // DOWN continuation
+  assert.equal(trendRes.vertices[4].leg, "DOWN");
+  assert.equal(trendRes.vertices[4].price, 94);
+  // Outside bar deterministic resolution (flips UP to 108 even though close < open)
+  assert.equal(trendRes.vertices[5].leg, "UP");
+  assert.equal(trendRes.vertices[5].anchorType, "HIGH");
+  assert.equal(trendRes.vertices[5].price, 108);
+  assert.equal(trendRes.vertices[5].isReversalFlip, true);
+  assert.ok(trendRes.vertices.every((v) => v.price >= 0 && v.gridCol >= 0));
+
+  // Non-repainting check: appending a new live bar must NOT alter any prior confirmed vertex
+  const extendedRes = computeMechanicalTrend1D([
+    ...trendCandles.slice(0, 6),
+    { id: "t8", timestamp: "2025-02-11", open: 108, high: 115, low: 105, close: 114, volume: 10, gridCol: 6 },
+  ]);
+  assert.deepEqual(extendedRes.vertices.slice(0, 6), trendRes.vertices, "Historical vertices must never repaint on new bars");
+
+  console.log("ALL FRONTEND INVARIANT TESTS PASSED (7/7 groups).");
 }
 
 runAllTests();

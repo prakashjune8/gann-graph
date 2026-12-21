@@ -20,6 +20,7 @@ import {
   markMeasurementScaleTouchedForSymbol,
   markChartModeTouchedForSymbol,
   markSwingVisualizerTouchedForSymbol,
+  markMechanicalTrendTouchedForSymbol,
   markAxisRulersTouchedForSymbol,
 } from "../utils/scriptWorkspacePersistence";
 import {
@@ -63,6 +64,7 @@ const userTouchedLineDrawingsSymbols = new Set<string>();
 const userTouchedMeasurementScaleSymbols = new Set<string>();
 const userTouchedChartModeSymbols = new Set<string>();
 const userTouchedSwingVisualizerSymbols = new Set<string>();
+const userTouchedMechanicalTrendSymbols = new Set<string>();
 const userTouchedAxisRulersSymbols = new Set<string>();
 let overlaySaveDebounceTimer: ReturnType<typeof setTimeout> | null = null;
 function cancelPendingOverlayWorkspaceSave(): void {
@@ -312,6 +314,7 @@ export interface GridState {
   // Chart Rendering Mode: Candlestick, OHLC Bar, Swing Step, or Hybrid
   chartMode: ChartDisplayMode;
   showSwingVisualizer: boolean;
+  showMechanicalTrend1D: boolean;
 
   // Four-Sided Axis Visibility Toggles (Step 1.5)
   showTopAxis: boolean;
@@ -517,6 +520,7 @@ export interface GridState {
   // Display Mode & Toggle Actions
   setChartMode: (mode: ChartDisplayMode) => void;
   setShowSwingVisualizer: (show: boolean) => void;
+  setShowMechanicalTrend1D: (show: boolean) => void;
   resetWorkspaceToPureBarGraph: () => void;
   applyScriptWorkspaceSnapshot: (snap: ScriptWorkspaceSnapshot) => void;
   saveCurrentScriptWorkspace: (symbol: string, timeframe: string) => void;
@@ -587,6 +591,7 @@ export const useGridState = create<GridState>((set, get) => ({
   // Default to clean CANDLESTICK mode for initial view; user can toggle Hybrid, OHLC, or Swing Steps
   chartMode: "CANDLESTICK",
   showSwingVisualizer: false,
+  showMechanicalTrend1D: false,
 
   // Four-Sided Axis Defaults
   isScriptSwitchInFlight: false,
@@ -2055,7 +2060,22 @@ export const useGridState = create<GridState>((set, get) => ({
     markSwingVisualizerTouchedForSymbol(sym);
     set({ showSwingVisualizer: show });
     const s = get();
-    s.saveCurrentScriptWorkspace(s.activeSymbol, s.timePerUnit);
+    if (!s.isScriptSwitchInFlight) {
+      s.saveCurrentScriptWorkspace(s.activeSymbol, s.timePerUnit);
+    }
+  },
+  setShowMechanicalTrend1D: (show) => {
+    const s0 = get();
+    const sym = (s0.activeSymbol || "NIFTY 50").trim().toUpperCase();
+    if (isBullionOrExcluded(sym)) return;
+    const clean = show === true;
+    userTouchedMechanicalTrendSymbols.add(sym);
+    markMechanicalTrendTouchedForSymbol(sym);
+    set({ showMechanicalTrend1D: clean });
+    const s = get();
+    if (!s.isScriptSwitchInFlight) {
+      s.saveCurrentScriptWorkspace(s.activeSymbol, s.timePerUnit);
+    }
   },
   resetWorkspaceToPureBarGraph: () => {
     cancelPendingOverlayWorkspaceSave();
@@ -2090,6 +2110,7 @@ export const useGridState = create<GridState>((set, get) => ({
       monthlyImportantMode: "FIXED_MONTHLY",
       monthlyZoneToggles: { ...DEFAULT_MONTHLY_ZONE_TOGGLES },
       showSwingVisualizer: false,
+  showMechanicalTrend1D: false,
       showTopAxis: true,
       showBottomAxis: true,
       showLeftAxis: true,
@@ -2177,6 +2198,7 @@ export const useGridState = create<GridState>((set, get) => ({
       monthlyImportantMode: sanitizeMonthlyImportantMode(snap.monthlyImportantMode),
       monthlyZoneToggles: cleanMonthlyZones,
       showSwingVisualizer: Boolean(snap.showSwingVisualizer),
+      showMechanicalTrend1D: snap.showMechanicalTrend1D === true,
       showTopAxis: snap.showTopAxis !== false,
       showBottomAxis: snap.showBottomAxis !== false,
       showLeftAxis: snap.showLeftAxis !== false,
@@ -2229,6 +2251,7 @@ export const useGridState = create<GridState>((set, get) => ({
       monthlyImportantMode: s.monthlyImportantMode,
       monthlyZoneToggles: s.monthlyZoneToggles,
       showSwingVisualizer: s.showSwingVisualizer,
+      showMechanicalTrend1D: s.showMechanicalTrend1D === true,
       showTopAxis: s.showTopAxis,
       showBottomAxis: s.showBottomAxis,
       showLeftAxis: s.showLeftAxis,
@@ -2850,6 +2873,9 @@ onWorkspacesHydrated(() => {
   const snap = loadScriptWorkspace(sym);
   if (snap && !s.showSwingVisualizer && snap.showSwingVisualizer && !userTouchedSwingVisualizerSymbols.has(sym)) {
     updates.showSwingVisualizer = true;
+  }
+  if (snap && !s.showMechanicalTrend1D && snap.showMechanicalTrend1D === true && !userTouchedMechanicalTrendSymbols.has(sym)) {
+    updates.showMechanicalTrend1D = true;
   }
   if (snap) {
     if (!userTouchedAxisRulersSymbols.has(sym)) {
