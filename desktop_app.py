@@ -6,13 +6,71 @@ import json
 import math
 import time
 import atexit
+import ctypes
+import logging
+import traceback
 import datetime
 import hashlib
 import shutil
 import tempfile
 import threading
+from logging.handlers import RotatingFileHandler
 import webview
 from webview import settings as webview_settings
+
+
+def _setup_crash_logger():
+    """Plain-English rotating crash logger for --noconsole Windows .exe diagnostics (Phase A)."""
+    logger = logging.getLogger("gann_desktop")
+    if logger.handlers:
+        return logger, getattr(logger, "_crash_log_path", "")
+    logger.setLevel(logging.INFO)
+    app_dir = (
+        os.path.dirname(os.path.abspath(sys.executable))
+        if getattr(sys, "frozen", False)
+        else os.path.dirname(os.path.abspath(__file__))
+    )
+    candidates = [
+        os.path.join(app_dir, "logs"),
+        os.path.join(os.environ.get("LOCALAPPDATA") or os.path.expanduser("~"), "GannDraftingDesk", "logs"),
+    ]
+    log_path = ""
+    for log_dir in candidates:
+        try:
+            os.makedirs(log_dir, exist_ok=True)
+            log_path = os.path.join(log_dir, "gann_crash.log")
+            handler = RotatingFileHandler(log_path, maxBytes=2 * 1024 * 1024, backupCount=3, encoding="utf-8")
+            handler.setFormatter(logging.Formatter("%(asctime)s [%(levelname)s] %(message)s"))
+            logger.addHandler(handler)
+            break
+        except Exception:
+            continue
+    logger._crash_log_path = log_path
+    return logger, log_path
+
+
+_CRASH_LOGGER, _CRASH_LOG_PATH = _setup_crash_logger()
+
+
+def _install_exception_hooks():
+    def _sys_hook(exc_type, exc_value, exc_tb):
+        details = "".join(traceback.format_exception(exc_type, exc_value, exc_tb))
+        _CRASH_LOGGER.error("Unhandled main-thread exception:\n%s", details)
+
+    def _thread_hook(args):
+        details = "".join(traceback.format_exception(args.exc_type, args.exc_value, args.exc_traceback))
+        _CRASH_LOGGER.error("Unhandled background-thread (%s) exception:\n%s", getattr(args.thread, "name", "?"), details)
+
+    sys.excepthook = _sys_hook
+    if hasattr(threading, "excepthook"):
+        threading.excepthook = _thread_hook
+
+
+def _show_crash_dialog(title: str, body: str):
+    try:
+        ctypes.windll.user32.MessageBoxW(0, body, title, 0x10)
+    except Exception:
+        pass
 
 _BULLION_RE = re.compile(
     r"(?:GOLD(?:M|MINI|GUINEA|PETAL|TEN|BEES)?|SILVER(?:M|MIC|MINI|BEES)?|BULLION|BULLDEX|MCXBULLDEX|XAU(?:USD|INR|FUT|[0-9])?|XAG(?:USD|INR|FUT|[0-9])?|XPT(?:USD|INR|FUT|[0-9])?|XPD(?:USD|INR|FUT|[0-9])?|PLATINUM|PALLADIUM)",
@@ -81,16 +139,33 @@ class VaultJsApi:
         self._sheets_lock = threading.Lock()
         self._tbd_lock = threading.Lock()
         self._menu_labels_lock = threading.Lock()
+        self._timeframes_lock = threading.Lock()
 
     def set_window(self, window):
         self._window = window
 
-    def check_vault_status(self):
+    def log_frontend_error(self, payload=None):
+        try:
+            if isinstance(payload, dict):
+                msg = str(payload.get("message", ""))[:1000]
+                stack = str(payload.get("stack", ""))[:4000]
+                comp = str(payload.get("componentStack", ""))[:4000]
+                _CRASH_LOGGER.error("Frontend UI Error: %s\nStack:\n%s\nComponent:\n%s", msg, stack, comp)
+            return {"success": True, "logPath": _CRASH_LOG_PATH}
+        except Exception as e:
+            return {"success": False, "message": str(e)}
+
+    def check_vault_status(self, fast=False):
         if vault_manager:
-            return vault_manager.check_vault_status()
+            return vault_manager.check_vault_status(fast=bool(fast))
         return {
             "status": "ERROR",
             "isHealthy": False,
+            "vaultPath": r"D:\GannMarketVault",
+            "dbPath": r"D:\GannMarketVault\03_MASTER_DUCKDB\gann_market_data.duckdb",
+            "recordCount": 0,
+            "dateSpan": "N/A",
+            "fileSizeFormatted": "0 MB",
             "message": "Vault management engine is not available.",
         }
 
@@ -242,11 +317,11 @@ class VaultJsApi:
                         "recoveredFromBackup": candidate == bak_path,
                     }
                 except Exception as e:
-                    print(f"[DESKTOP-APP] Failed to load menu labels from {candidate}: {e}", flush=True)
+                    _CRASH_LOGGER.warning("Failed to load menu labels from %s: %s", candidate, e)
                     if candidate == path:
                         try:
                             quarantine = f"{path}.corrupt.{int(time.time())}"
-                            shutil.copy2(path, quarantine)
+                            os.replace(path, quarantine)
                         except Exception:
                             pass
             return {"success": True, "labels": {}, "path": path}
@@ -276,36 +351,61 @@ class VaultJsApi:
 
     def load_custom_timeframes(self):
         path = self._get_custom_timeframes_path()
-        try:
-            if not os.path.exists(path):
-                return {"success": True, "customIntervals": [], "hiddenPresets": [], "path": path}
-            with open(path, "r", encoding="utf-8") as f:
-                data = json.load(f)
-            if isinstance(data, dict):
-                custom = [str(x).strip() for x in (data.get("customIntervals") or []) if isinstance(x, str) and x.strip()]
-                hidden = [str(x).strip() for x in (data.get("hiddenPresets") or []) if isinstance(x, str) and x.strip()]
-                return {"success": True, "customIntervals": custom, "hiddenPresets": hidden, "path": path}
+        bak_path = f"{path}.bak"
+        with self._timeframes_lock:
+            for candidate in (path, bak_path):
+                if not os.path.isfile(candidate):
+                    continue
+                try:
+                    with open(candidate, "r", encoding="utf-8") as f:
+                        data = json.load(f)
+                    if not isinstance(data, dict):
+                        raise ValueError("Invalid custom_timeframes schema")
+                    custom = [str(x).strip() for x in (data.get("customIntervals") or []) if isinstance(x, str) and x.strip()]
+                    hidden = [str(x).strip() for x in (data.get("hiddenPresets") or []) if isinstance(x, str) and x.strip()]
+                    return {
+                        "success": True,
+                        "customIntervals": custom,
+                        "hiddenPresets": hidden,
+                        "path": candidate,
+                        "recoveredFromBackup": candidate == bak_path,
+                    }
+                except (json.JSONDecodeError, ValueError) as e:
+                    _CRASH_LOGGER.warning("Corrupt custom_timeframes at %s: %s", candidate, e)
+                    if candidate == path:
+                        try:
+                            os.replace(path, f"{path}.corrupt.{int(time.time())}")
+                        except Exception:
+                            pass
+                except Exception as e:
+                    _CRASH_LOGGER.warning("Failed to load custom timeframes from %s: %s", candidate, e)
+                    if candidate == bak_path or not os.path.isfile(bak_path):
+                        return {"success": False, "customIntervals": [], "hiddenPresets": [], "path": path, "message": str(e)}
             return {"success": True, "customIntervals": [], "hiddenPresets": [], "path": path}
-        except Exception as e:
-            print(f"[DESKTOP-APP] Failed to load custom timeframes from {path}: {e}", flush=True)
-            return {"success": False, "customIntervals": [], "hiddenPresets": [], "path": path, "message": str(e)}
 
     def save_custom_timeframes(self, payload=None):
         path = self._get_custom_timeframes_path()
-        try:
-            custom = []
-            hidden = []
-            if isinstance(payload, dict):
-                custom = [str(x).strip() for x in (payload.get("customIntervals") or []) if isinstance(x, str) and x.strip()]
-                hidden = [str(x).strip() for x in (payload.get("hiddenPresets") or []) if isinstance(x, str) and x.strip()]
-            tmp_path = f"{path}.{threading.get_ident()}.tmp"
-            with open(tmp_path, "w", encoding="utf-8") as f:
-                json.dump({"customIntervals": custom, "hiddenPresets": hidden}, f, indent=2, ensure_ascii=False)
-            os.replace(tmp_path, path)
-            return {"success": True, "customCount": len(custom), "hiddenCount": len(hidden), "path": path}
-        except Exception as e:
-            print(f"[DESKTOP-APP] Failed to save custom timeframes to {path}: {e}", flush=True)
-            return {"success": False, "path": path, "message": str(e)}
+        with self._timeframes_lock:
+            try:
+                custom = []
+                hidden = []
+                if isinstance(payload, dict):
+                    custom = [str(x).strip() for x in (payload.get("customIntervals") or []) if isinstance(x, str) and x.strip()]
+                    hidden = [str(x).strip() for x in (payload.get("hiddenPresets") or []) if isinstance(x, str) and x.strip()]
+                digest = self._atomic_write_verified_json(
+                    path,
+                    {"customIntervals": custom, "hiddenPresets": hidden},
+                )
+                return {
+                    "success": True,
+                    "customCount": len(custom),
+                    "hiddenCount": len(hidden),
+                    "sha256": digest,
+                    "path": path,
+                }
+            except Exception as e:
+                _CRASH_LOGGER.warning("Failed to save custom timeframes to %s: %s", path, e)
+                return {"success": False, "path": path, "message": str(e)}
 
     def _get_line_drawings_path(self):
         vault_root = r"D:\GannMarketVault"
@@ -964,7 +1064,12 @@ class VaultJsApi:
                         continue
                     return {"success": True, "bySymbol": self._sanitize_tbd_configs_map(data["bySymbol"]), "path": candidate}
                 except Exception as e:
-                    print(f"[DESKTOP-APP] Failed to read TBD configs from {candidate}: {e}", flush=True)
+                    _CRASH_LOGGER.warning("Failed to read TBD configs from %s: %s", candidate, e)
+                    if candidate == path:
+                        try:
+                            os.replace(path, f"{path}.corrupt.{int(time.time())}")
+                        except Exception:
+                            pass
             return {"success": True, "bySymbol": {}, "path": path}
 
     def save_tbd_configs(self, payload=None):
@@ -1579,11 +1684,11 @@ class VaultJsApi:
                         "recoveredFromBackup": candidate == bak_path,
                     }
                 except Exception as e:
-                    print(f"[DESKTOP-APP] Failed to load tiered seeds from {candidate}: {e}", flush=True)
+                    _CRASH_LOGGER.warning("Failed to load tiered seeds from %s: %s", candidate, e)
                     if candidate == path:
                         try:
                             quarantine = f"{path}.corrupt.{int(time.time())}"
-                            shutil.copy2(path, quarantine)
+                            os.replace(path, quarantine)
                         except Exception:
                             pass
             return {"success": True, "bySymbol": {}, "crossSectorHistoric": {}, "path": path}
@@ -1714,44 +1819,58 @@ def get_entry_url():
 
 
 def main():
-    # Register 3/3: App Closing / Shutdown Sync
-    atexit.register(perform_close_sync)
+    _install_exception_hooks()
+    try:
+        # Register 3/3: App Closing / Shutdown Sync
+        atexit.register(perform_close_sync)
 
-    entry_url = get_entry_url()
-    vault_api = VaultJsApi()
-    window = webview.create_window(
-        title="W.D. Gann Digital Drafting Desk — K&E 8x8 Fixed Coordinate Studio",
-        url=entry_url,
-        width=1440,
-        height=900,
-        min_size=(1024, 700),
-        resizable=True,
-        fullscreen=False,
-        js_api=vault_api,
-    )
-    vault_api.set_window(window)
+        entry_url = get_entry_url()
+        vault_api = VaultJsApi()
+        window = webview.create_window(
+            title="W.D. Gann Digital Drafting Desk — K&E 8x8 Fixed Coordinate Studio",
+            url=entry_url,
+            width=1440,
+            height=900,
+            min_size=(1024, 700),
+            resizable=True,
+            fullscreen=False,
+            js_api=vault_api,
+        )
+        vault_api.set_window(window)
 
-    # Window closing hook for clean shutdown
-    def on_window_closing():
-        _shutdown_event.set()
-        perform_close_sync()
+        # Window closing hook for clean shutdown
+        def on_window_closing():
+            _shutdown_event.set()
+            perform_close_sync()
 
-    window.events.closing += on_window_closing
+        window.events.closing += on_window_closing
 
-    window_container = [window]
+        window_container = [window]
 
-    # 1/3: Non-blocking App Opening / Startup Sync (P1-3)
-    threading.Thread(
-        target=perform_startup_sync,
-        args=(window_container,),
-        daemon=True,
-        name="StartupVaultSync",
-    ).start()
+        # 1/3: Non-blocking App Opening / Startup Sync (delayed slightly so initial chart paint never contends for _DUCKDB_LOCK)
+        def _delayed_startup_sync():
+            if not _shutdown_event.wait(1.5):
+                perform_startup_sync(window_container)
 
-    # 2/3: Start 3-Hour Scheduled Sync Daemon
-    start_3hour_scheduler(window_container)
+        threading.Thread(
+            target=_delayed_startup_sync,
+            daemon=True,
+            name="StartupVaultSync",
+        ).start()
 
-    webview.start(gui="edgechromium")
+        # 2/3: Start 3-Hour Scheduled Sync Daemon
+        start_3hour_scheduler(window_container)
+
+        webview.start(gui="edgechromium")
+    except Exception as exc:
+        details = traceback.format_exc()
+        _CRASH_LOGGER.critical("Fatal startup/runtime error:\n%s", details)
+        log_hint = f"\n\nCrash details saved to:\n{_CRASH_LOG_PATH}" if _CRASH_LOG_PATH else ""
+        _show_crash_dialog(
+            "W.D. Gann Drafting Desk — Startup Error",
+            f"The application encountered an unexpected error and had to close:\n\n{exc}{log_hint}",
+        )
+        raise
 
 
 if __name__ == "__main__":

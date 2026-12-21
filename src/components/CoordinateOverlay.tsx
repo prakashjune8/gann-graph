@@ -1,5 +1,6 @@
 import React, { useState } from "react";
 import { useGridState } from "../store/useGridState";
+import { useCursorStore } from "../store/useCursorStore";
 import { formatInrPrice } from "../modules/line-tools";
 
 const HUD_EXPANDED_KEY = "gann_drafting_hud_expanded_v1";
@@ -14,8 +15,8 @@ const HUD_EXPANDED_KEY = "gann_drafting_hud_expanded_v1";
  */
 export const CoordinateOverlay: React.FC = () => {
   const zoom = useGridState((s) => s.zoom);
-  const cursorWorld = useGridState((s) => s.cursorWorld);
-  const cursorGrid = useGridState((s) => s.cursorGrid);
+  const cursorWorld = useCursorStore((s) => s.cursorWorld);
+  const cursorGrid = useCursorStore((s) => s.cursorGrid);
   const chartMode = useGridState((s) => s.chartMode);
   const candles = useGridState((s) => s.candles);
   const worldYToPrice = useGridState((s) => s.worldYToPrice);

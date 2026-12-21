@@ -318,7 +318,7 @@ def get_dir_size_and_count(dir_path: Path) -> Tuple[int, int]:
     return total_bytes, file_count
 
 
-def check_vault_status(vault_root: Path = DEFAULT_VAULT_ROOT) -> Dict[str, Any]:
+def check_vault_status(vault_root: Path = DEFAULT_VAULT_ROOT, fast: bool = False) -> Dict[str, Any]:
     """
     Evaluates whether the primary market vault exists, whether the DuckDB
     database is healthy and readable, and collects telemetry.
@@ -362,7 +362,11 @@ def check_vault_status(vault_root: Path = DEFAULT_VAULT_ROOT) -> Dict[str, Any]:
     record_count = 0
     date_span = "N/A"
     db_size = db_file.stat().st_size
-    vault_size, file_count = get_dir_size_and_count(root)
+    # Skip recursive directory tree walk during startup health check (Phase C)
+    if fast:
+        vault_size, file_count = db_size, 0
+    else:
+        vault_size, file_count = get_dir_size_and_count(root)
 
     # Check latest backup
     backup_dir = root / "05_BACKUPS"
@@ -375,18 +379,18 @@ def check_vault_status(vault_root: Path = DEFAULT_VAULT_ROOT) -> Dict[str, Any]:
 
     if duckdb is None:
         return {
-            "status": "HEALTHY",
-            "isHealthy": True,
+            "status": "ERROR",
+            "isHealthy": False,
             "vaultExists": True,
             "dbExists": True,
             "vaultPath": str(root),
             "dbPath": str(db_file),
-            "recordCount": -1,
+            "recordCount": 0,
             "dateSpan": "DuckDB driver not loaded",
             "fileSizeFormatted": format_bytes(db_size),
             "vaultSizeFormatted": format_bytes(vault_size),
             "lastBackupTime": last_backup_time,
-            "message": "Vault and database detected. DuckDB package not available for query.",
+            "message": "Vault and database detected, but the DuckDB driver is unavailable in this Python environment.",
         }
 
     conn = None
@@ -639,6 +643,21 @@ def export_mail_bundle(
                 if readme_file.exists():
                     zf.write(readme_file, arcname="README.txt")
 
+                # Include user workspace, drawings, seeds, custom sheets, menu labels, timeframes & TBD configs (Phase B)
+                user_json_files = [
+                    "script_workspaces.json",
+                    "line_drawings.json",
+                    "tiered_seeds.json",
+                    "custom_overlay_sheets.json",
+                    "menu_labels.json",
+                    "custom_timeframes.json",
+                    "ephemeris_cache/tbd_configs.json",
+                ]
+                for rel_json in user_json_files:
+                    json_path = root / rel_json
+                    if json_path.exists() and json_path.is_file():
+                        zf.write(json_path, arcname=rel_json)
+
                 # Add manifest
                 zf.writestr("VAULT_MANIFEST.json", json.dumps(manifest, indent=2))
     except Exception as e:
@@ -727,7 +746,13 @@ def restore_vault(
             if src.is_file() and src.suffix.lower() == ".zip":
                 logger.info(f"Restoring vault from zip bundle: {src}")
                 with zipfile.ZipFile(src, "r") as zf:
+                    root_resolved = root.resolve()
                     for member in zf.namelist():
+                        # Zip-Slip path-traversal guard (Phase A Security Hardening)
+                        target_resolved = (root / member).resolve()
+                        if target_resolved != root_resolved and root_resolved not in target_resolved.parents:
+                            logger.warning(f"Skipping unsafe zip entry outside vault root: {member}")
+                            continue
                         # Look for database file
                         if member.endswith("gann_market_data.duckdb"):
                             zf.extract(member, root)
@@ -742,7 +767,7 @@ def restore_vault(
                                 shutil.move(extracted_wal, wal_dest)
                         elif member.startswith("01_DROP_INBOX") or member.startswith("02_PROCESSED_ARCHIVE"):
                             zf.extract(member, root)
-                        elif member == "README.txt":
+                        elif member == "README.txt" or member.endswith(".json"):
                             zf.extract(member, root)
 
             # Case B: Source is a single .duckdb file
@@ -1132,7 +1157,8 @@ def list_vault_series(vault_root: Path = DEFAULT_VAULT_ROOT) -> Dict[str, Any]:
     try:
         conn = _connect_duckdb_with_retry(db_file, read_only=True)
         tables = [t[0].lower() for t in conn.execute("SHOW TABLES").fetchall()]
-        if "market_data" not in tables:
+        candidate_tables = [t for t in ("market_data", "market_data_htf", "market_data_intraday") if t in tables]
+        if not candidate_tables:
             return {
                 "success": False,
                 "series": [],
@@ -1142,36 +1168,6 @@ def list_vault_series(vault_root: Path = DEFAULT_VAULT_ROOT) -> Dict[str, Any]:
 
         # Check if instruments_meta exists for optional metadata enrichment
         has_meta = "instruments_meta" in tables
-        cols = [r[0].lower() for r in conn.execute("DESCRIBE market_data").fetchall()]
-        has_tf_col = "timeframe" in cols
-        tf_select = "LIST(DISTINCT COALESCE(timeframe, '1D')) as timeframes" if has_tf_col else "['1D'] as timeframes"
-
-        sql = f"""
-            SELECT 
-                symbol, 
-                exchange, 
-                instrument_token, 
-                asset_class, 
-                segment, 
-                count(*) as row_count,
-                min(timestamp) as earliest, 
-                max(timestamp) as latest,
-                {tf_select}
-            FROM market_data
-            WHERE UPPER(symbol) NOT LIKE '%GOLD%'
-              AND UPPER(symbol) NOT LIKE '%SILVER%'
-              AND UPPER(symbol) NOT LIKE '%BULLION%'
-              AND UPPER(symbol) NOT LIKE '%BULLDEX%'
-              AND UPPER(symbol) NOT LIKE '%XAU%'
-              AND UPPER(symbol) NOT LIKE '%XAG%'
-              AND UPPER(symbol) NOT LIKE '%XPT%'
-              AND UPPER(symbol) NOT LIKE '%XPD%'
-              AND UPPER(symbol) NOT LIKE '%PLATINUM%'
-              AND UPPER(symbol) NOT LIKE '%PALLADIUM%'
-            GROUP BY symbol, exchange, instrument_token, asset_class, segment
-            ORDER BY symbol ASC
-        """
-        rows = conn.execute(sql).fetchall()
 
         # Build metadata map if instruments_meta exists
         meta_map = {}
@@ -1187,36 +1183,88 @@ def list_vault_series(vault_root: Path = DEFAULT_VAULT_ROOT) -> Dict[str, Any]:
             except Exception:
                 pass
 
-        series_list = []
-        for r in rows:
-            sym, exch, token, asset_cls, seg, count, earliest, latest, tfs = r
-            # Strict Indian market whitelist + hard bullion exclusion before UI listing
-            if not is_permitted_indian_instrument(sym, exch, asset_cls, seg):
-                continue
-            token_int = int(token) if token is not None else 0
-            earliest_str = earliest.strftime("%Y-%m-%d") if hasattr(earliest, "strftime") else str(earliest)[:10]
-            latest_str = latest.strftime("%Y-%m-%d") if hasattr(latest, "strftime") else str(latest)[:10]
-            extra_meta = meta_map.get(token_int, {})
-            tf_list = list(tfs) if isinstance(tfs, (list, tuple)) else ["1D"]
-            htf_tfs = [tf for tf in tf_list if get_timeframe_lane(str(tf)) == "HTF"]
-            intraday_tfs = [tf for tf in tf_list if get_timeframe_lane(str(tf)) == "INTRADAY"]
+        # Query across all present lane tables and merge by (symbol, exchange) (Phase B)
+        merged_series: Dict[str, Dict[str, Any]] = {}
+        for tbl in candidate_tables:
+            cols = [r[0].lower() for r in conn.execute(f"DESCRIBE {tbl}").fetchall()]
+            has_tf_col = "timeframe" in cols
+            default_tf = "1m" if tbl == "market_data_intraday" else "1D"
+            tf_select = f"LIST(DISTINCT COALESCE(timeframe, '{default_tf}')) as timeframes" if has_tf_col else f"['{default_tf}'] as timeframes"
 
-            series_list.append({
-                "seriesId": f"{exch}:{sym}",
-                "symbol": sym,
-                "exchange": exch or "NSE",
-                "instrumentToken": token_int,
-                "assetClass": asset_cls or "INDEX",
-                "segment": seg or "INDICES",
-                "rowCount": int(count),
-                "earliestDate": earliest_str,
-                "latestDate": latest_str,
-                "timeframes": tf_list,
-                "htfTimeframes": htf_tfs,
-                "intradayTimeframes": intraday_tfs,
-                "expiry": extra_meta.get("expiry"),
-                "strike": extra_meta.get("strike")
-            })
+            sql = f"""
+                SELECT 
+                    symbol, 
+                    exchange, 
+                    instrument_token, 
+                    asset_class, 
+                    segment, 
+                    count(*) as row_count,
+                    min(timestamp) as earliest, 
+                    max(timestamp) as latest,
+                    {tf_select}
+                FROM {tbl}
+                WHERE UPPER(symbol) NOT LIKE '%GOLD%'
+                  AND UPPER(symbol) NOT LIKE '%SILVER%'
+                  AND UPPER(symbol) NOT LIKE '%BULLION%'
+                  AND UPPER(symbol) NOT LIKE '%BULLDEX%'
+                  AND UPPER(symbol) NOT LIKE '%XAU%'
+                  AND UPPER(symbol) NOT LIKE '%XAG%'
+                  AND UPPER(symbol) NOT LIKE '%XPT%'
+                  AND UPPER(symbol) NOT LIKE '%XPD%'
+                  AND UPPER(symbol) NOT LIKE '%PLATINUM%'
+                  AND UPPER(symbol) NOT LIKE '%PALLADIUM%'
+                GROUP BY symbol, exchange, instrument_token, asset_class, segment
+                ORDER BY symbol ASC
+            """
+            rows = conn.execute(sql).fetchall()
+
+            for r in rows:
+                sym, exch, token, asset_cls, seg, count, earliest, latest, tfs = r
+                # Strict Indian market whitelist + hard bullion exclusion before UI listing
+                if not is_permitted_indian_instrument(sym, exch, asset_cls, seg):
+                    continue
+                exch_clean = exch or "NSE"
+                key = f"{exch_clean}:{sym}"
+                token_int = int(token) if token is not None else 0
+                earliest_str = earliest.strftime("%Y-%m-%d") if hasattr(earliest, "strftime") else str(earliest)[:10]
+                latest_str = latest.strftime("%Y-%m-%d") if hasattr(latest, "strftime") else str(latest)[:10]
+                extra_meta = meta_map.get(token_int, {})
+                tf_list = [str(tf) for tf in (list(tfs) if isinstance(tfs, (list, tuple)) else [default_tf]) if tf]
+
+                existing = merged_series.get(key)
+                if existing is None:
+                    merged_series[key] = {
+                        "seriesId": key,
+                        "symbol": sym,
+                        "exchange": exch_clean,
+                        "instrumentToken": token_int,
+                        "assetClass": asset_cls or "INDEX",
+                        "segment": seg or "INDICES",
+                        "rowCount": int(count),
+                        "earliestDate": earliest_str,
+                        "latestDate": latest_str,
+                        "timeframes": sorted(set(tf_list)),
+                        "expiry": extra_meta.get("expiry"),
+                        "strike": extra_meta.get("strike"),
+                    }
+                else:
+                    existing["rowCount"] += int(count)
+                    if earliest_str and (not existing["earliestDate"] or earliest_str < existing["earliestDate"]):
+                        existing["earliestDate"] = earliest_str
+                    if latest_str and (not existing["latestDate"] or latest_str > existing["latestDate"]):
+                        existing["latestDate"] = latest_str
+                    existing["timeframes"] = sorted(set(existing["timeframes"]) | set(tf_list))
+                    if not existing["expiry"] and extra_meta.get("expiry"):
+                        existing["expiry"] = extra_meta.get("expiry")
+                    if existing["strike"] is None and extra_meta.get("strike") is not None:
+                        existing["strike"] = extra_meta.get("strike")
+
+        series_list = []
+        for item in sorted(merged_series.values(), key=lambda x: str(x["symbol"])):
+            tf_list = item["timeframes"]
+            item["htfTimeframes"] = [tf for tf in tf_list if get_timeframe_lane(tf) == "HTF"]
+            item["intradayTimeframes"] = [tf for tf in tf_list if get_timeframe_lane(tf) == "INTRADAY"]
+            series_list.append(item)
 
         return {
             "success": True,
@@ -1325,46 +1373,62 @@ def process_drop_inbox(vault_root: Path = DEFAULT_VAULT_ROOT) -> Dict[str, Any]:
                 sys.path.insert(0, str(Path(__file__).resolve().parent))
                 import zerodha_sync
 
-        # Connect to DuckDB with process-wide RLock + retry to avoid lock contention
+        # Connect to DuckDB with process-wide RLock + retry and guarantee conn.close() INSIDE _DUCKDB_LOCK (Phase A)
         with _DUCKDB_LOCK:
             try:
-                conn = _connect_duckdb_with_retry(db_file, read_only=False, attempts=5)
-            except Exception as lock_err:
-                return {
-                    "success": False,
-                    "processed": 0,
-                    "skipped": 0,
-                    "rows": 0,
-                    "message": f"Could not acquire write connection to DuckDB: {lock_err}"
-                }
+                try:
+                    conn = _connect_duckdb_with_retry(db_file, read_only=False, attempts=5)
+                except Exception as lock_err:
+                    return {
+                        "success": False,
+                        "processed": 0,
+                        "skipped": 0,
+                        "rows": 0,
+                        "message": f"Could not acquire write connection to DuckDB: {lock_err}"
+                    }
 
-            # Ensure instruments_meta & market_data schema exist even on freshly initialized vaults (P0-1)
-            if hasattr(zerodha_sync, "ensure_duckdb_schema"):
-                zerodha_sync.ensure_duckdb_schema(conn)
+                # Ensure instruments_meta & market_data schema exist even on freshly initialized vaults (P0-1)
+                if hasattr(zerodha_sync, "ensure_duckdb_schema"):
+                    zerodha_sync.ensure_duckdb_schema(conn)
 
-            # Ingest Nifty Index subfolder
-            nifty_sub = inbox / "nifty_index"
-            if nifty_sub.exists() and any(nifty_sub.iterdir()):
-                res = zerodha_sync.import_nifty_dir(conn, dir_path=str(nifty_sub))
-                total_processed += res.get("processed", 0)
-                total_skipped += res.get("skipped", 0)
-                total_rows += res.get("rows", 0)
+                # Ingest Nifty Index subfolder
+                nifty_sub = inbox / "nifty_index"
+                if nifty_sub.exists() and any(nifty_sub.iterdir()):
+                    res = zerodha_sync.import_nifty_dir(conn, dir_path=str(nifty_sub))
+                    total_processed += res.get("processed", 0)
+                    total_skipped += res.get("skipped", 0)
+                    total_rows += res.get("rows", 0)
 
-            # Ingest NSE Bhavcopy subfolder
-            nse_sub = inbox / "nse_bhavcopy"
-            if nse_sub.exists() and any(nse_sub.iterdir()):
-                res = zerodha_sync.import_nse_bhavcopy(conn, dir_path=str(nse_sub))
-                total_processed += res.get("processed", 0)
-                total_skipped += res.get("skipped", 0)
-                total_rows += res.get("rows", 0)
+                # Ingest NSE Bhavcopy subfolder
+                nse_sub = inbox / "nse_bhavcopy"
+                if nse_sub.exists() and any(nse_sub.iterdir()):
+                    res = zerodha_sync.import_nse_bhavcopy(conn, dir_path=str(nse_sub))
+                    total_processed += res.get("processed", 0)
+                    total_skipped += res.get("skipped", 0)
+                    total_rows += res.get("rows", 0)
 
-            # Ingest MCX Bhavcopy subfolder
-            mcx_sub = inbox / "mcx_bhavcopy"
-            if mcx_sub.exists() and any(mcx_sub.iterdir()):
-                res = zerodha_sync.import_mcx_bhavcopy(conn, dir_path=str(mcx_sub))
-                total_processed += res.get("processed", 0)
-                total_skipped += res.get("skipped", 0)
-                total_rows += res.get("rows", 0)
+                # Ingest MCX Bhavcopy subfolder
+                mcx_sub = inbox / "mcx_bhavcopy"
+                if mcx_sub.exists() and any(mcx_sub.iterdir()):
+                    res = zerodha_sync.import_mcx_bhavcopy(conn, dir_path=str(mcx_sub))
+                    total_processed += res.get("processed", 0)
+                    total_skipped += res.get("skipped", 0)
+                    total_rows += res.get("rows", 0)
+
+                # Ingest Zerodha Exports / API subfolder (Phase B)
+                zerodha_sub = inbox / "zerodha_exports_or_api"
+                if zerodha_sub.exists() and any(zerodha_sub.iterdir()):
+                    res = zerodha_sync.import_nifty_dir(conn, dir_path=str(zerodha_sub))
+                    total_processed += res.get("processed", 0)
+                    total_skipped += res.get("skipped", 0)
+                    total_rows += res.get("rows", 0)
+            finally:
+                if conn:
+                    try:
+                        conn.close()
+                    except Exception:
+                        pass
+                    conn = None
 
     except Exception as e:
         logger.error(f"[DROP_INBOX] Error during batch ingestion: {e}")
@@ -1376,11 +1440,6 @@ def process_drop_inbox(vault_root: Path = DEFAULT_VAULT_ROOT) -> Dict[str, Any]:
             "message": f"Error during ingestion: {e}"
         }
     finally:
-        if conn:
-            try:
-                conn.close()
-            except Exception:
-                pass
         _INBOX_SYNC_LOCK.release()
 
     logger.info(

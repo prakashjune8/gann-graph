@@ -28,6 +28,11 @@ export const VaultBackupModal: React.FC<VaultBackupModalProps> = ({
     text: string;
     details?: string;
   } | null>(null);
+  const [pendingConfirm, setPendingConfirm] = useState<{
+    action: "restore_file" | "restore_folder" | "fresh_init";
+    title: string;
+    message: string;
+  } | null>(null);
 
   const loadStatus = async () => {
     setIsLoading(true);
@@ -45,21 +50,26 @@ export const VaultBackupModal: React.FC<VaultBackupModalProps> = ({
     if (isOpen) {
       loadStatus();
       setActionNotice(null);
+      setPendingConfirm(null);
     }
   }, [isOpen]);
 
   useEffect(() => {
     if (!isOpen) return;
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape") {
+      if (e.key === "Escape" && !isProcessing) {
         e.preventDefault();
         e.stopPropagation();
-        onClose();
+        if (pendingConfirm) {
+          setPendingConfirm(null);
+        } else {
+          onClose();
+        }
       }
     };
     window.addEventListener("keydown", onKey, true);
     return () => window.removeEventListener("keydown", onKey, true);
-  }, [isOpen, onClose]);
+  }, [isOpen, onClose, isProcessing, pendingConfirm]);
 
   if (!isOpen) return null;
 
@@ -111,12 +121,8 @@ export const VaultBackupModal: React.FC<VaultBackupModalProps> = ({
     }
   };
 
-  const handleRestoreFile = async () => {
-    const confirm = window.confirm(
-      "Restore Market Data Vault?\n\nThis will safely update your master database with the data inside your chosen backup file. Existing files will be safeguarded. Proceed?"
-    );
-    if (!confirm) return;
-
+  const executeRestoreFile = async () => {
+    setPendingConfirm(null);
     setIsProcessing(true);
     setActionNotice({ type: "info", text: "Restoring vault from backup file..." });
     try {
@@ -141,12 +147,16 @@ export const VaultBackupModal: React.FC<VaultBackupModalProps> = ({
     }
   };
 
-  const handleRestoreFolder = async () => {
-    const confirm = window.confirm(
-      "Restore Market Data Vault from Folder?\n\nThis will copy the entire vault directory tree from your pendrive/HDD backup into D:\\GannMarketVault. Proceed?"
-    );
-    if (!confirm) return;
+  const handleRestoreFile = () => {
+    setPendingConfirm({
+      action: "restore_file",
+      title: "Restore Market Data Vault from File?",
+      message: "This will safely update your master database with the data inside your chosen backup file. Existing files will be safeguarded.",
+    });
+  };
 
+  const executeRestoreFolder = async () => {
+    setPendingConfirm(null);
     setIsProcessing(true);
     setActionNotice({ type: "info", text: "Scanning backup folder and restoring vault tree..." });
     try {
@@ -171,12 +181,16 @@ export const VaultBackupModal: React.FC<VaultBackupModalProps> = ({
     }
   };
 
-  const handleFreshInit = async () => {
-    const confirm = window.confirm(
-      "Initialize Fresh Vault?\n\nThis will recreate all standard drop inboxes and an empty database at D:\\GannMarketVault. Proceed?"
-    );
-    if (!confirm) return;
+  const handleRestoreFolder = () => {
+    setPendingConfirm({
+      action: "restore_folder",
+      title: "Restore Market Data Vault from Folder?",
+      message: "This will copy the entire vault directory tree from your pendrive/HDD backup into D:\\GannMarketVault.",
+    });
+  };
 
+  const executeFreshInit = async () => {
+    setPendingConfirm(null);
     setIsProcessing(true);
     setActionNotice({ type: "info", text: "Initializing clean vault directory structure..." });
     try {
@@ -196,6 +210,21 @@ export const VaultBackupModal: React.FC<VaultBackupModalProps> = ({
     } finally {
       setIsProcessing(false);
     }
+  };
+
+  const handleFreshInit = () => {
+    setPendingConfirm({
+      action: "fresh_init",
+      title: "Initialize Fresh Vault?",
+      message: "This will recreate all standard drop inboxes and an empty database at D:\\GannMarketVault.",
+    });
+  };
+
+  const handleConfirmPending = () => {
+    if (!pendingConfirm) return;
+    if (pendingConfirm.action === "restore_file") void executeRestoreFile();
+    else if (pendingConfirm.action === "restore_folder") void executeRestoreFolder();
+    else if (pendingConfirm.action === "fresh_init") void executeFreshInit();
   };
 
   return (
@@ -318,11 +347,70 @@ export const VaultBackupModal: React.FC<VaultBackupModalProps> = ({
             <div style={{ fontSize: "11px", color: "#333", lineHeight: 1.6 }}>
               <div><strong>Primary Vault:</strong> {status?.vaultPath || "D:\\GannMarketVault"}</div>
               <div><strong>Master DB:</strong> {status?.dbPath || "gann_market_data.duckdb"} ({status?.fileSizeFormatted || "0 B"})</div>
-              <div><strong>Market Records:</strong> {status ? `${status.recordCount.toLocaleString()} candles (${status.dateSpan})` : "Scanning..."}</div>
+              <div><strong>Market Records:</strong> {status ? `${(status.recordCount ?? 0).toLocaleString()} candles (${status.dateSpan || "N/A"})` : "Scanning..."}</div>
               {status?.lastBackupTime && <div><strong>Latest Snapshot:</strong> {status.lastBackupTime}</div>}
               {status?.vaultSizeFormatted && <div><strong>Total Vault Size:</strong> {status.vaultSizeFormatted} ({status.totalFiles || 0} files)</div>}
             </div>
           </div>
+
+          {/* Inline Confirmation Banner (replaces blocking window.confirm — Phase B) */}
+          {pendingConfirm && (
+            <div
+              role="alertdialog"
+              aria-label={pendingConfirm.title}
+              style={{
+                backgroundColor: "#FFF3E0",
+                border: "1.5px solid #E65100",
+                borderRadius: 4,
+                padding: "10px 12px",
+                marginBottom: 16,
+                fontSize: "11px",
+              }}
+            >
+              <div style={{ fontWeight: "bold", color: "#BF360C", marginBottom: 4 }}>
+                ⚠️ {pendingConfirm.title}
+              </div>
+              <div style={{ color: "#4E342E", marginBottom: 8, lineHeight: 1.4 }}>
+                {pendingConfirm.message}
+              </div>
+              <div style={{ display: "flex", gap: "8px" }}>
+                <button
+                  type="button"
+                  onClick={handleConfirmPending}
+                  disabled={isProcessing}
+                  style={{
+                    backgroundColor: "#E65100",
+                    border: "1px solid #BF360C",
+                    color: "#FFFFFF",
+                    fontWeight: "bold",
+                    padding: "4px 10px",
+                    borderRadius: 3,
+                    fontSize: "10px",
+                    cursor: isProcessing ? "not-allowed" : "pointer",
+                  }}
+                >
+                  Confirm &amp; Proceed
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setPendingConfirm(null)}
+                  disabled={isProcessing}
+                  style={{
+                    backgroundColor: "#FFFFFF",
+                    border: "1px solid #BDBDBD",
+                    color: "#333333",
+                    fontWeight: "bold",
+                    padding: "4px 10px",
+                    borderRadius: 3,
+                    fontSize: "10px",
+                    cursor: isProcessing ? "not-allowed" : "pointer",
+                  }}
+                >
+                  Cancel
+                </button>
+              </div>
+            </div>
+          )}
 
           {/* Action Notice Box */}
           {actionNotice && (
@@ -430,7 +518,7 @@ export const VaultBackupModal: React.FC<VaultBackupModalProps> = ({
                   style={{
                     backgroundColor: isProcessing ? "#EEE" : "#E8F0FE",
                     border: "1px solid #1967D2",
-                    color: isProcessing ? "#999" : "#155724",
+                    color: isProcessing ? "#999" : "#0D47A1",
                     fontWeight: "bold",
                     padding: "6px 12px",
                     borderRadius: 3,

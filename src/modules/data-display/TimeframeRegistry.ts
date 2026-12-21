@@ -117,29 +117,66 @@ class TimeframeRegistryClass {
     }
   }
 
+  private writeInFlight = false;
+  private pendingWrite = false;
+  private isHydrating = false;
+  private fallbackTimers: ReturnType<typeof setTimeout>[] = [];
+  private readyHandler: (() => void) | null = null;
+
+  private cleanupHydrationHooks(): void {
+    if (typeof window !== "undefined" && this.readyHandler) {
+      window.removeEventListener("pywebviewready", this.readyHandler);
+      this.readyHandler = null;
+    }
+    for (const t of this.fallbackTimers) clearTimeout(t);
+    this.fallbackTimers = [];
+  }
+
   private async saveToDesktopDisk(): Promise<void> {
     if (typeof window === "undefined") return;
+    if (!this.hasHydratedFromDesktop) {
+      if (typeof (window as any)?.pywebview?.api?.load_custom_timeframes === "function") {
+        void this.hydrateFromDesktopDisk();
+      }
+      return;
+    }
     const api = (window as any)?.pywebview?.api;
     if (!api || typeof api.save_custom_timeframes !== "function") return;
+    if (this.writeInFlight) {
+      this.pendingWrite = true;
+      return;
+    }
+    this.writeInFlight = true;
+    this.pendingWrite = false;
     try {
       await api.save_custom_timeframes({
         customIntervals: [...this.customIntervals],
         hiddenPresets: [...this.hiddenPresets],
       });
-    } catch {
-      // Non-fatal in browser/dev mode
+    } catch (err) {
+      console.warn("[TimeframeRegistry] save_custom_timeframes failed:", err);
+    } finally {
+      this.writeInFlight = false;
+      if (this.pendingWrite) {
+        void this.saveToDesktopDisk();
+      }
     }
   }
 
   private async hydrateFromDesktopDisk(): Promise<void> {
-    if (this.hasHydratedFromDesktop || typeof window === "undefined") return;
+    if (this.hasHydratedFromDesktop || this.isHydrating || typeof window === "undefined") return;
     const api = (window as any)?.pywebview?.api;
     if (!api || typeof api.load_custom_timeframes !== "function") return;
-    this.hasHydratedFromDesktop = true;
+    this.isHydrating = true;
     try {
       const res = await api.load_custom_timeframes();
-      if (this.hasLocalMutation) return;
       if (res && res.success) {
+        this.hasHydratedFromDesktop = true;
+        this.cleanupHydrationHooks();
+        if (this.hasLocalMutation) {
+          void this.saveToDesktopDisk();
+          return;
+        }
         const diskCustom = this.sanitizeList(res.customIntervals);
         const diskHidden = this.sanitizeList(res.hiddenPresets).filter((tf) =>
           (DEFAULT_INTRADAY_INTERVALS as readonly string[]).includes(tf)
@@ -154,8 +191,10 @@ class TimeframeRegistryClass {
           this.notify();
         }
       }
-    } catch {
-      // Non-fatal
+    } catch (err) {
+      console.warn("[TimeframeRegistry] load_custom_timeframes failed:", err);
+    } finally {
+      this.isHydrating = false;
     }
   }
 
@@ -164,10 +203,13 @@ class TimeframeRegistryClass {
     const tryHydrate = () => {
       void this.hydrateFromDesktopDisk();
     };
-    if ((window as any)?.pywebview?.api) {
+    if ((window as any)?.pywebview?.api?.load_custom_timeframes) {
       tryHydrate();
     } else {
+      this.readyHandler = tryHydrate;
       window.addEventListener("pywebviewready", tryHydrate, { once: true });
+      this.fallbackTimers.push(setTimeout(tryHydrate, 300));
+      this.fallbackTimers.push(setTimeout(tryHydrate, 1200));
     }
   }
 

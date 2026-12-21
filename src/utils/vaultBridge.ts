@@ -44,7 +44,7 @@ declare global {
   interface Window {
     pywebview?: {
       api: {
-        check_vault_status: () => Promise<VaultStatus>;
+        check_vault_status: (fast?: boolean) => Promise<VaultStatus>;
         select_folder: (prompt?: string) => Promise<string | null>;
         select_file: (prompt?: string) => Promise<string | null>;
         export_full_vault: (targetDir?: string | null) => Promise<VaultActionResult>;
@@ -141,14 +141,14 @@ export async function waitForNativeVaultBridge(timeoutMs = 2500): Promise<boolea
 /**
  * Checks the health, location, and record count of the local Market Data Vault.
  */
-export async function getVaultStatus(): Promise<VaultStatus> {
+export async function getVaultStatus(fast = false): Promise<VaultStatus> {
   if (!hasNativeApi()) {
     await waitForNativeVaultBridge(2500);
   }
 
   if (hasNativeApi()) {
     try {
-      return await window.pywebview!.api.check_vault_status();
+      return await window.pywebview!.api.check_vault_status(fast);
     } catch (err) {
       console.error("[VaultBridge] Error checking status from native backend:", err);
       return {

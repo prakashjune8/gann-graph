@@ -928,7 +928,6 @@ export const DraftingToolbar: React.FC<DraftingToolbarProps> = ({
   const redoStack = useGridState((s) => s.redoStack);
   const hasCandles = useGridState((s) => s.candles.length > 0);
   const autoFitY = useGridState((s) => s.autoFitY);
-  const vaultSyncBadge = useGridState((s) => s.vaultSyncBadge);
   const pricePerUnit = useGridState((s) => s.pricePerUnit);
   const customScaleLocked = useGridState((s) => s.customScaleLocked);
   const scaleLockMode = useGridState((s) => s.scaleLockMode);
@@ -2985,13 +2984,7 @@ export const DraftingToolbar: React.FC<DraftingToolbarProps> = ({
       />
     </div>
 
-    {/* External Non-Blocking Action Toast (Undo/Redo/Vault Sync) — NEVER resizes or shifts #gann-drafting-toolbar */}
-    {vaultSyncBadge.visible && (
-      <div style={MenuBarUISupport.getFloatingToastStyle()} title={vaultSyncBadge.text}>
-        <span>⚡</span>
-        <span>{vaultSyncBadge.text}</span>
-      </div>
-    )}
+    {/* Floating Action Toast hoisted to App.tsx so Undo/Redo & Vault Sync remain visible in Zen Mode (Phase B) */}
     </>
   );
 };

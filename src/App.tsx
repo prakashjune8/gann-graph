@@ -1,16 +1,25 @@
-import React, { useState, useEffect } from "react";
+import React, { useState, useEffect, Suspense, lazy } from "react";
 import { GannCanvas } from "./components/GannCanvas";
 import { DraftingToolbar } from "./components/DraftingToolbar";
 import { CoordinateOverlay } from "./components/CoordinateOverlay";
 import { BaseUnitCornerReadout } from "./components/BaseUnitCornerReadout";
 import { WaterFlowViewport } from "./components/WaterFlowViewport";
-import { VaultBackupModal } from "./components/VaultBackupModal";
-import { MissingVaultModal } from "./components/MissingVaultModal";
-import { CustomAnglePanel } from "./modules/custom-angles";
 import { getVaultStatus, VaultStatus } from "./utils/vaultBridge";
+import { flushWorkspacesNow } from "./utils/scriptWorkspacePersistence";
 import { DataDisplayCoordinator } from "./modules/data-display";
-import { MenuBarController } from "./modules/menu-bar";
+import { MenuBarController, MenuBarUISupport } from "./modules/menu-bar";
 import { useGridState } from "./store/useGridState";
+
+// Lazy-load non-startup modals & drawers so initial pure bar graph paint stays fast (Phase C)
+const VaultBackupModal = lazy(() =>
+  import("./components/VaultBackupModal").then((m) => ({ default: m.VaultBackupModal }))
+);
+const MissingVaultModal = lazy(() =>
+  import("./components/MissingVaultModal").then((m) => ({ default: m.MissingVaultModal }))
+);
+const CustomAnglePanel = lazy(() =>
+  import("./modules/custom-angles").then((m) => ({ default: m.CustomAnglePanel }))
+);
 
 export const App: React.FC = () => {
   const [isVaultModalOpen, setIsVaultModalOpen] = useState(false);
@@ -19,6 +28,7 @@ export const App: React.FC = () => {
   const [isBarCollapsed, setIsBarCollapsed] = useState(false);
   const showTopAxis = useGridState((s) => s.showTopAxis);
   const showLeftAxis = useGridState((s) => s.showLeftAxis);
+  const vaultSyncBadge = useGridState((s) => s.vaultSyncBadge);
 
   // Exit Zen / Full-Canvas Focus Mode cleanly on Escape (only if not already consumed by a popover/tool)
   useEffect(() => {
@@ -46,12 +56,17 @@ export const App: React.FC = () => {
       if (startupInFlight || (fromPyWebViewReady && startupCompletedNative)) return;
       startupInFlight = true;
       try {
-        const status = await getVaultStatus();
+        const status = await getVaultStatus(true);
         if (!isMounted) return;
         if (typeof window !== "undefined" && typeof window.pywebview?.api?.query_vault_candles === "function") {
           startupCompletedNative = true;
         }
-        if (status.status === "MISSING_VAULT" || status.status === "MISSING_DB") {
+        if (
+          status.status === "MISSING_VAULT" ||
+          status.status === "MISSING_DB" ||
+          status.status === "CORRUPTED_OR_LOCKED" ||
+          status.status === "ERROR"
+        ) {
           setMissingVaultStatus(status);
         } else {
           await DataDisplayCoordinator.initializeStartupData();
@@ -79,6 +94,7 @@ export const App: React.FC = () => {
       // Save active script's workspace snapshot ONLY when fully loaded & hydrated so 0-record/in-flight states never wipe disk (P0-1, P1-3)
       try {
         DataDisplayCoordinator.saveActiveWorkspaceIfLoaded();
+        flushWorkspacesNow();
       } catch {
         // Ignore shutdown save errors
       }
@@ -177,26 +193,49 @@ export const App: React.FC = () => {
       {/* Top-Right Live 1/8-Inch Square Base-Unit (x, y) Corner Readout */}
       <BaseUnitCornerReadout />
 
+      {/* External Non-Blocking Action Toast (Undo/Redo/Vault Sync) — visible even in Zen Mode (Phase B) */}
+      {vaultSyncBadge.visible && (
+        <div
+          role="status"
+          aria-live="polite"
+          style={MenuBarUISupport.getFloatingToastStyle()}
+          title={vaultSyncBadge.text}
+        >
+          <span>⚡</span>
+          <span>{vaultSyncBadge.text}</span>
+        </div>
+      )}
+
       {/* Individual Custom Gann Angle Drawing Drawer (1*1 to 1*8) — hidden in Zen Focus Mode (P1-6) */}
-      {!isZenMode && <CustomAnglePanel />}
+      {!isZenMode && (
+        <Suspense fallback={null}>
+          <CustomAnglePanel />
+        </Suspense>
+      )}
 
       {/* Vault Backup, Export & Recovery Modal */}
-      <VaultBackupModal
-        isOpen={isVaultModalOpen}
-        onClose={() => setIsVaultModalOpen(false)}
-        onVaultRestored={handleVaultRestored}
-      />
+      {isVaultModalOpen && (
+        <Suspense fallback={null}>
+          <VaultBackupModal
+            isOpen={isVaultModalOpen}
+            onClose={() => setIsVaultModalOpen(false)}
+            onVaultRestored={handleVaultRestored}
+          />
+        </Suspense>
+      )}
 
       {/* Missing / Formatted Vault Startup Recovery Dialog */}
       {missingVaultStatus && (
-        <MissingVaultModal
-          status={missingVaultStatus}
-          onResolved={() => {
-            setMissingVaultStatus(null);
-            handleVaultRestored();
-          }}
-          onDismiss={() => setMissingVaultStatus(null)}
-        />
+        <Suspense fallback={null}>
+          <MissingVaultModal
+            status={missingVaultStatus}
+            onResolved={() => {
+              setMissingVaultStatus(null);
+              handleVaultRestored();
+            }}
+            onDismiss={() => setMissingVaultStatus(null)}
+          />
+        </Suspense>
       )}
     </div>
   );

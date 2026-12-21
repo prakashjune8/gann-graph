@@ -1,5 +1,6 @@
 import { ChartDisplayMode, ManualSeedPoint, CustomSeedPoint } from "../types/gann";
-import { CustomGannAngle, sanitizeCustomAnglesList } from "../modules/custom-angles";
+// Direct engine/bridge imports to avoid circular barrel dependencies with UI components (Phase D)
+import { CustomGannAngle, sanitizeCustomAnglesList } from "../modules/custom-angles/CustomAngleEngine";
 import {
   XAxisTimeMode,
   ImportantDateCategory,
@@ -9,33 +10,35 @@ import {
   sanitizeMonthlyLookbackMonths,
   sanitizeMonthlyImportantMode,
   sanitizeMonthlyZoneToggles,
-} from "../modules/time-cycles";
+} from "../modules/time-cycles/TimeCycleEngine";
 import {
   TransparentOverlayConfig,
   DEFAULT_TRANSPARENT_OVERLAY_CONFIG,
   sanitizeTransparentOverlayConfig,
-} from "../modules/transparent-overlay";
+} from "../modules/transparent-overlay/TransparentOverlayEngine";
 import {
   Master360CircleConfig,
   DEFAULT_MASTER_360_CIRCLE_CONFIG,
   sanitizeMaster360CircleConfig,
-} from "../modules/master-360-circle";
+} from "../modules/master-360-circle/Master360CircleSheet";
 import {
   IndependentLineDrawing,
-  LineDiskBridge,
-  MeasurementScaleMode,
   sanitizeLineDrawingsList,
-  sanitizeMeasurementScaleMode,
-} from "../modules/line-tools";
+} from "../modules/line-tools/LineToolsEngine";
+import { LineDiskBridge } from "../modules/line-tools/LineDiskBridge";
 import {
-  TieredSeed,
-  SeedDiskBridge,
+  MeasurementScaleMode,
+  sanitizeMeasurementScaleMode,
+} from "../modules/line-tools/CoordinateReadoutFormatter";
+import { TieredSeed } from "../modules/manual-seeds/SeedTypes";
+import {
   BULLION_BLOCKLIST_RE,
   sanitizeTieredSeedsList,
   deriveLegacyAnchorsFromTieredSeeds,
-} from "../modules/manual-seeds";
+} from "../modules/manual-seeds/SeedEngine";
+import { SeedDiskBridge } from "../modules/manual-seeds/SeedDiskBridge";
 import { isBullionOrExcluded } from "./indianInstrumentFilter";
-import { TimeByDegreesDiskBridge } from "../modules/time-by-degrees";
+import { TimeByDegreesDiskBridge } from "../modules/time-by-degrees/TimeByDegreesDiskBridge";
 
 function clampPersistedScale(value: unknown): number {
   const num = Number(value);
@@ -150,24 +153,35 @@ export function hasMeaningfulScriptWork(snap: ScriptWorkspaceSnapshot): boolean 
   return false;
 }
 
+let workspacesCache: Record<string, ScriptWorkspaceSnapshot> | null = null;
+
 function readAllWorkspaces(): Record<string, ScriptWorkspaceSnapshot> {
+  if (workspacesCache !== null) {
+    return workspacesCache;
+  }
   if (typeof window === "undefined" || typeof window.localStorage === "undefined") {
     return {};
   }
   try {
     const raw = window.localStorage.getItem(STORAGE_KEY);
-    if (!raw) return {};
+    if (!raw) {
+      workspacesCache = {};
+      return workspacesCache;
+    }
     const parsed = JSON.parse(raw);
     if (parsed && typeof parsed === "object") {
-      return parsed as Record<string, ScriptWorkspaceSnapshot>;
+      workspacesCache = parsed as Record<string, ScriptWorkspaceSnapshot>;
+      return workspacesCache;
     }
   } catch {
     // Ignore corrupt storage
   }
-  return {};
+  workspacesCache = {};
+  return workspacesCache;
 }
 
 function writeAllWorkspaces(map: Record<string, ScriptWorkspaceSnapshot>): void {
+  workspacesCache = map;
   if (typeof window === "undefined" || typeof window.localStorage === "undefined") {
     return;
   }
@@ -302,8 +316,14 @@ function writeChartModeLocalStorage(): void {
   }
 }
 
-function flushWorkspacesToDesktopDisk(): void {
+let wsFlushDebounceTimer: number | null = null;
+
+export function flushWorkspacesNow(): void {
   if (typeof window === "undefined") return;
+  if (wsFlushDebounceTimer !== null) {
+    window.clearTimeout(wsFlushDebounceTimer);
+    wsFlushDebounceTimer = null;
+  }
   if (!wsHydratedFromDesktop) {
     if (!wsIsHydrating) {
       void hydrateWorkspacesFromDesktopDisk();
@@ -329,9 +349,26 @@ function flushWorkspacesToDesktopDisk(): void {
     .finally(() => {
       wsWriteInFlight = false;
       if (wsPendingWrite) {
-        flushWorkspacesToDesktopDisk();
+        flushWorkspacesNow();
       }
     });
+}
+
+function flushWorkspacesToDesktopDisk(): void {
+  if (typeof window === "undefined") return;
+  if (!wsHydratedFromDesktop) {
+    if (!wsIsHydrating) {
+      void hydrateWorkspacesFromDesktopDisk();
+    }
+    return;
+  }
+  if (wsFlushDebounceTimer !== null) {
+    window.clearTimeout(wsFlushDebounceTimer);
+  }
+  wsFlushDebounceTimer = window.setTimeout(() => {
+    wsFlushDebounceTimer = null;
+    flushWorkspacesNow();
+  }, 300);
 }
 
 async function hydrateWorkspacesFromDesktopDisk(): Promise<void> {

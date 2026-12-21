@@ -372,7 +372,11 @@ export async function checkVaultUpdate(
 export async function triggerInboxIngestion(): Promise<{ success: boolean; processed: number; rows: number; message: string }> {
   if (typeof window !== "undefined" && typeof window.pywebview?.api?.process_drop_inbox === "function") {
     try {
-      const res = await window.pywebview.api.process_drop_inbox();
+      const res = await withBridgeTimeout(
+        window.pywebview.api.process_drop_inbox(),
+        30000,
+        "process_drop_inbox"
+      );
       if (res) return res;
     } catch (err) {
       console.warn("[VaultQueryBridge] Error processing drop inbox:", err);

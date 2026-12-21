@@ -12,6 +12,7 @@
  */
 
 import { useGridState, GridState } from "../store/useGridState";
+import { useCursorStore } from "../store/useCursorStore";
 import { Point2D, GridCoord, SwingPoint, CandleData, ChartDisplayMode, ManualSeedPoint } from "../types/gann";
 import { XAxisTimeMode } from "../modules/time-cycles";
 import { Master360CircleConfig } from "../modules/master-360-circle";
@@ -186,17 +187,17 @@ class CoreGridBridge implements IGridBridge {
     return useGridState.getState().xAxisTimeMode;
   }
 
-  // Read-Only Cursor State
+  // Read-Only Cursor State (backed by isolated useCursorStore — Phase C)
   getCursorScreen(): Point2D {
-    return useGridState.getState().cursorScreen;
+    return useCursorStore.getState().cursorScreen;
   }
 
   getCursorWorld(): Point2D {
-    return useGridState.getState().cursorWorld;
+    return useCursorStore.getState().cursorWorld;
   }
 
   getCursorGrid(): GridCoord {
-    return useGridState.getState().cursorGrid;
+    return useCursorStore.getState().cursorGrid;
   }
 
   isHovered(): boolean {

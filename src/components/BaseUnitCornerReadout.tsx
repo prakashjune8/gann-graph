@@ -89,14 +89,17 @@ export const BaseUnitCornerReadout: React.FC = () => {
     const tbInitial = document.getElementById("gann-drafting-toolbar");
     tbInitial?.addEventListener("transitionend", computeSafeTop);
     let mo: MutationObserver | null = null;
-    if (typeof MutationObserver !== "undefined" && document.body) {
+    const rootEl = document.getElementById("root");
+    const observeRoot = (rootEl?.firstElementChild as HTMLElement | null) || rootEl || document.body;
+    if (typeof MutationObserver !== "undefined" && observeRoot) {
       mo = new MutationObserver(() => {
         const currentTb = document.getElementById("gann-drafting-toolbar");
         if (currentTb !== observedEl) {
           computeSafeTop();
         }
       });
-      mo.observe(document.body, { childList: true, subtree: true });
+      // Observe only direct children of #root/container (toolbar mount/unmount in Zen Mode) instead of full document.body subtree (Phase C)
+      mo.observe(observeRoot, { childList: true, subtree: false });
     }
     return () => {
       window.removeEventListener("resize", computeSafeTop);

@@ -1,0 +1,157 @@
+"""
+SutraScale / W.D. Gann Drafting Desk — Backend Reliability & Data Safety Test Suite (Phase D).
+Verifies:
+  1. Strict bullion & precious metal exclusion parity (GOLD, SILVER, XAU, XAG, XPT, XPD, BULLDEX, MCXBULLDEX).
+  2. Permitted Indian market instruments (NIFTY 50, BANKNIFTY, CRUDEOIL, NATURALGAS, COPPER, ZINC, ALUMINIUM, LEAD).
+  3. Zip-Slip path traversal blocking in vault_manager.restore_vault().
+  4. User JSON state file inclusion in vault_manager.export_mail_bundle().
+  5. check_vault_status(fast=True) speed mode and duckdb=None non-healthy error reporting.
+  6. Atomic JSON write + .bak recovery + corrupt quarantine for desktop_app.VaultJsApi custom_timeframes.
+"""
+
+import json
+import os
+import sys
+import tempfile
+import unittest
+import zipfile
+from pathlib import Path
+from unittest import mock
+
+REPO_ROOT = Path(__file__).resolve().parent.parent
+DATA_INJ = REPO_ROOT / "src" / "modules" / "data-injection"
+for p in (str(REPO_ROOT), str(DATA_INJ)):
+    if p not in sys.path:
+        sys.path.insert(0, p)
+
+import vault_manager  # noqa: E402
+import desktop_app  # noqa: E402
+
+
+class TestBullionExclusionParity(unittest.TestCase):
+    def test_excluded_bullion_and_precious_metals(self):
+        blocked = [
+            "GOLD",
+            "GOLDM",
+            "GOLDPETAL",
+            "SILVER",
+            "SILVERMIC",
+            "BULLION",
+            "BULLDEX",
+            "MCXBULLDEX",
+            "XAUUSD",
+            "XAGUSD",
+            "XPTUSD",
+            "XPDUSD",
+            "PLATINUM",
+            "PALLADIUM",
+        ]
+        for sym in blocked:
+            self.assertTrue(
+                vault_manager.is_bullion_or_excluded(sym),
+                f"Expected {sym} to be blocked by vault_manager.is_bullion_or_excluded",
+            )
+            self.assertFalse(
+                vault_manager.is_permitted_indian_instrument(sym),
+                f"Expected {sym} to be rejected by is_permitted_indian_instrument",
+            )
+
+    def test_permitted_indian_instruments(self):
+        allowed = [
+            ("NIFTY 50", "NSE"),
+            ("NIFTY BANK", "NSE"),
+            ("CRUDEOIL", "MCX"),
+            ("NATURALGAS", "MCX"),
+            ("COPPER", "MCX"),
+            ("ZINC", "MCX"),
+            ("ALUMINIUM", "MCX"),
+            ("LEAD", "MCX"),
+        ]
+        for sym, exch in allowed:
+            self.assertFalse(vault_manager.is_bullion_or_excluded(sym))
+            self.assertTrue(
+                vault_manager.is_permitted_indian_instrument(sym, exch),
+                f"Expected {sym} ({exch}) to be permitted",
+            )
+
+
+class TestVaultBackupAndZipSlip(unittest.TestCase):
+    def test_zip_slip_blocked_in_restore_vault(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp) / "vault"
+            vault_manager.create_vault_structure(root)
+            evil_zip = Path(tmp) / "evil.zip"
+            with zipfile.ZipFile(evil_zip, "w") as zf:
+                zf.writestr("../../escaped_payload.txt", "malicious")
+                zf.writestr("04_VAULT_DB/gann_market_data.duckdb", b"fake")
+
+            res = vault_manager.restore_vault(str(evil_zip), vault_root=root)
+            self.assertFalse(res.get("success"), "Zip-Slip archive must not succeed")
+            self.assertFalse((Path(tmp) / "escaped_payload.txt").exists(), "Zip-Slip payload must never escape vault root")
+
+    def test_mail_bundle_includes_user_json_files(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp) / "vault"
+            out_dir = Path(tmp) / "out"
+            init_res = vault_manager.initialize_fresh_vault(vault_root=root)
+            self.assertTrue(init_res.get("success"))
+
+            # Seed user JSON state files
+            (root / "script_workspaces.json").write_text('{"bySymbol": {}}', encoding="utf-8")
+            (root / "custom_timeframes.json").write_text('{"customIntradayMinutes": [12]}', encoding="utf-8")
+            (root / "ephemeris_cache").mkdir(parents=True, exist_ok=True)
+            (root / "ephemeris_cache" / "tbd_configs.json").write_text('{"bySymbol": {}}', encoding="utf-8")
+
+            res = vault_manager.export_mail_bundle(str(out_dir), vault_root=root)
+            self.assertTrue(res.get("success"), f"export_mail_bundle failed: {res}")
+            zip_path = Path(res["zipPath"])
+            self.assertTrue(zip_path.exists())
+            with zipfile.ZipFile(zip_path, "r") as zf:
+                names = set(zf.namelist())
+                self.assertIn("04_VAULT_DB/gann_market_data.duckdb", names)
+                self.assertIn("script_workspaces.json", names)
+                self.assertIn("custom_timeframes.json", names)
+                self.assertIn("ephemeris_cache/tbd_configs.json", names)
+
+    def test_check_vault_status_fast_and_missing_duckdb(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp) / "vault"
+            vault_manager.initialize_fresh_vault(vault_root=root)
+
+            fast_status = vault_manager.check_vault_status(vault_root=root, fast=True)
+            self.assertIn(fast_status["status"], ("HEALTHY", "EMPTY_DB"))
+            self.assertTrue(fast_status["isHealthy"])
+
+            with mock.patch.object(vault_manager, "duckdb", None):
+                err_status = vault_manager.check_vault_status(vault_root=root, fast=True)
+                self.assertEqual(err_status["status"], "ERROR")
+                self.assertFalse(err_status["isHealthy"])
+                self.assertEqual(err_status["recordCount"], 0)
+
+
+class TestDesktopAtomicJsonPersistence(unittest.TestCase):
+    def test_custom_timeframes_atomic_save_and_bak_recovery(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            api = desktop_app.VaultJsApi()
+            tf_path = Path(tmp) / "custom_timeframes.json"
+            bak_path = Path(tmp) / "custom_timeframes.json.bak"
+
+            with mock.patch.object(api, "_get_custom_timeframes_path", return_value=str(tf_path)):
+                save1 = api.save_custom_timeframes({"customIntervals": ["12m", "24m"], "hiddenPresets": []})
+                self.assertTrue(save1["success"])
+                save2 = api.save_custom_timeframes({"customIntervals": ["12m", "24m", "45m"], "hiddenPresets": []})
+                self.assertTrue(save2["success"])
+                self.assertTrue(bak_path.exists(), "Second atomic save should produce a .bak snapshot")
+
+                # Corrupt primary file and verify .bak recovery + quarantine
+                tf_path.write_text("{corrupt json", encoding="utf-8")
+                loaded = api.load_custom_timeframes()
+                self.assertTrue(loaded["success"])
+                self.assertTrue(loaded.get("recoveredFromBackup"))
+                self.assertEqual(loaded["customIntervals"], ["12m", "24m"])
+                quarantined = list(Path(tmp).glob("custom_timeframes.json.corrupt.*"))
+                self.assertGreaterEqual(len(quarantined), 1)
+
+
+if __name__ == "__main__":
+    unittest.main(verbosity=2)

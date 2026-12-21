@@ -100,6 +100,7 @@ class DataDisplayCoordinatorEngine {
     this.loadedWorkspaceSymbol = null;
     this.activeRawBars = [];
     this.laneCache.clear();
+    useGridState.setState({ isScriptSwitchInFlight: false });
     this.state = {
       ...this.state,
       rawBars: [],
@@ -908,6 +909,7 @@ class DataDisplayCoordinatorEngine {
     ++this.requestSeq;
     this.loadedWorkspaceSymbol = null;
     this.activeRawBars = [];
+    useGridState.setState({ isScriptSwitchInFlight: false });
     const gridStore = useGridState.getState();
     gridStore.resetWorkspaceToPureBarGraph();
     gridStore.loadSampleDataset();

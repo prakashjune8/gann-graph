@@ -1,6 +1,7 @@
 import React, { useState, useEffect, useRef, useCallback, useMemo } from "react";
 import { useGridState } from "../store/useGridState";
-import { GridTheme, CandleData } from "../types/gann";
+import { useCursorStore } from "../store/useCursorStore";
+import { GridTheme } from "../types/gann";
 import { verifyKeEAspectRatio, auditCanvasBackingStore } from "../utils/ratioSentinel";
 import { normalizeWheelEvent } from "../utils/wheelNormalizer";
 import { GridBridge } from "../core-bridge/GridBridge";
@@ -295,9 +296,9 @@ export const GannCanvas: React.FC = () => {
     return map;
   }, [tbdMarkers]);
 
-  const [, setHoveredSeedCandle] = useState<CandleData | null>(null);
   const [angleHoverTooltip, setAngleHoverTooltip] = useState<{ angle: CustomGannAngle; x: number; y: number } | null>(null);
   const [angleContextMenu, setAngleContextMenu] = useState<{ angle: CustomGannAngle; x: number; y: number } | null>(null);
+  const containerRectRef = useRef<DOMRect | null>(null);
   const anglePreviewRef = useRef<AngleAnchorPreview | null>(null);
   const lastMousePosRef = useRef<{ x: number; y: number } | null>(null);
   const tieredSeedPreviewRef = useRef<{
@@ -329,8 +330,9 @@ export const GannCanvas: React.FC = () => {
   const animFrameRulerRef = useRef<number | null>(null);
   const animFrameCrosshairRef = useRef<number | null>(null);
 
-  // Master Offscreen Canvas Pattern Tile for K&E 8x8 Grid (Audit 4.1 Optimization)
+  // Master Offscreen Canvas Pattern Tile for K&E 8x8 Grid (Audit 4.1 + Phase C Pattern Cache)
   const tileCanvasRef = useRef<HTMLCanvasElement | null>(null);
+  const gridPatternRef = useRef<{ tile: HTMLCanvasElement; pattern: CanvasPattern | null; zoom: number; dpr: number } | null>(null);
   const cachedZoomRef = useRef<number>(-1);
   const cachedDprRef = useRef<number>(-1);
 
@@ -501,7 +503,18 @@ export const GannCanvas: React.FC = () => {
 
       ctx.scale(scaleComp, scaleComp);
 
-      const pattern = ctx.createPattern(tile, "repeat");
+      let pattern: CanvasPattern | null = null;
+      if (
+        gridPatternRef.current &&
+        gridPatternRef.current.tile === tile &&
+        gridPatternRef.current.zoom === zoom &&
+        gridPatternRef.current.dpr === dpr
+      ) {
+        pattern = gridPatternRef.current.pattern;
+      } else {
+        pattern = ctx.createPattern(tile, "repeat");
+        gridPatternRef.current = { tile, pattern, zoom, dpr };
+      }
       if (pattern) {
         if (pattern.setTransform) {
           const matrix = new DOMMatrix()
@@ -1002,9 +1015,19 @@ export const GannCanvas: React.FC = () => {
           ctx.restore();
         } else {
           // Odd-integer body width guarantees symmetric sub-pixel alignment around centered wick (Math.round(x) + 0.5)
+          // Batched normal-zoom candlestick pass (Phase C): 1 wick path + bull/bear body paths + doji ticks
           const candleBodyWidth = Math.max(3, Math.floor(scaledBase * 0.72) | 1);
           const halfBody = (candleBodyWidth - 1) / 2;
 
+          const bullBodies: Array<[number, number, number]> = [];
+          const bearBodies: Array<[number, number, number]> = [];
+          const bullDojis: Array<[number, number]> = [];
+          const bearDojis: Array<[number, number]> = [];
+
+          // Pass 1: Batched Wicks
+          ctx.strokeStyle = DRAFTING_THEME.wickColor;
+          ctx.lineWidth = 1.2;
+          ctx.beginPath();
           for (let i = visStartIdx; i < visEndIdx; i++) {
             const c = candles[i];
             if (
@@ -1035,40 +1058,72 @@ export const GannCanvas: React.FC = () => {
             const wickX = Math.round(screenColX) + 0.5;
             const bodyLeft = Math.round(screenColX) - halfBody;
 
-            // Candle Wick
-            ctx.strokeStyle = DRAFTING_THEME.wickColor;
-            ctx.lineWidth = 1.2;
-            ctx.beginPath();
             ctx.moveTo(wickX, Math.round(highScreenY));
             ctx.lineTo(wickX, Math.round(lowScreenY));
-            ctx.stroke();
 
-            // Real Body (Centered crisp crossbar for Doji / Zero-OHL bars)
             const rawBodyH = Math.abs(closeScreenY - openScreenY);
             if (rawBodyH < 1.2) {
               const dojiY = Math.round(openScreenY) + 0.5;
-              ctx.strokeStyle = isBull ? DRAFTING_THEME.bullishCandle : DRAFTING_THEME.bearishCandle;
-              ctx.lineWidth = 1.6;
-              ctx.beginPath();
-              ctx.moveTo(bodyLeft, dojiY);
-              ctx.lineTo(bodyLeft + candleBodyWidth, dojiY);
-              ctx.stroke();
+              if (isBull) bullDojis.push([bodyLeft, dojiY]);
+              else bearDojis.push([bodyLeft, dojiY]);
             } else {
               const topBodyY = Math.min(openScreenY, closeScreenY);
-              if (isBull) {
-                ctx.fillStyle = DRAFTING_THEME.bullishCandleFill;
-                ctx.strokeStyle = DRAFTING_THEME.bullishCandle;
-                ctx.lineWidth = 1.5;
-                ctx.fillRect(bodyLeft, topBodyY, candleBodyWidth, rawBodyH);
-                ctx.strokeRect(bodyLeft, topBodyY, candleBodyWidth, rawBodyH);
-              } else {
-                ctx.fillStyle = DRAFTING_THEME.bearishCandleFill;
-                ctx.strokeStyle = DRAFTING_THEME.bearishCandle;
-                ctx.lineWidth = 1.5;
-                ctx.fillRect(bodyLeft, topBodyY, candleBodyWidth, rawBodyH);
-                ctx.strokeRect(bodyLeft, topBodyY, candleBodyWidth, rawBodyH);
-              }
+              if (isBull) bullBodies.push([bodyLeft, topBodyY, rawBodyH]);
+              else bearBodies.push([bodyLeft, topBodyY, rawBodyH]);
             }
+          }
+          ctx.stroke();
+
+          // Pass 2: Batched Bullish Bodies
+          if (bullBodies.length > 0) {
+            ctx.fillStyle = DRAFTING_THEME.bullishCandleFill;
+            ctx.strokeStyle = DRAFTING_THEME.bullishCandle;
+            ctx.lineWidth = 1.5;
+            ctx.beginPath();
+            for (let j = 0; j < bullBodies.length; j++) {
+              const [bx, by, bh] = bullBodies[j];
+              ctx.rect(bx, by, candleBodyWidth, bh);
+            }
+            ctx.fill();
+            ctx.stroke();
+          }
+
+          // Pass 3: Batched Bearish Bodies
+          if (bearBodies.length > 0) {
+            ctx.fillStyle = DRAFTING_THEME.bearishCandleFill;
+            ctx.strokeStyle = DRAFTING_THEME.bearishCandle;
+            ctx.lineWidth = 1.5;
+            ctx.beginPath();
+            for (let j = 0; j < bearBodies.length; j++) {
+              const [bx, by, bh] = bearBodies[j];
+              ctx.rect(bx, by, candleBodyWidth, bh);
+            }
+            ctx.fill();
+            ctx.stroke();
+          }
+
+          // Pass 4: Batched Doji Crossbars
+          if (bullDojis.length > 0) {
+            ctx.strokeStyle = DRAFTING_THEME.bullishCandle;
+            ctx.lineWidth = 1.6;
+            ctx.beginPath();
+            for (let j = 0; j < bullDojis.length; j++) {
+              const [bx, dy] = bullDojis[j];
+              ctx.moveTo(bx, dy);
+              ctx.lineTo(bx + candleBodyWidth, dy);
+            }
+            ctx.stroke();
+          }
+          if (bearDojis.length > 0) {
+            ctx.strokeStyle = DRAFTING_THEME.bearishCandle;
+            ctx.lineWidth = 1.6;
+            ctx.beginPath();
+            for (let j = 0; j < bearDojis.length; j++) {
+              const [bx, dy] = bearDojis[j];
+              ctx.moveTo(bx, dy);
+              ctx.lineTo(bx + candleBodyWidth, dy);
+            }
+            ctx.stroke();
           }
           ctx.restore();
         }
@@ -1149,7 +1204,12 @@ export const GannCanvas: React.FC = () => {
           }
           ctx.stroke();
         } else {
+          // Batched normal-zoom Western OHLC Bar pass (Phase C): 2 paths (bull + bear)
           const tickWidth = Math.max(3, Math.round(scaledBase * 0.42));
+          const bearBars: Array<[number, number, number, number, number]> = [];
+          ctx.lineWidth = 1.8;
+          ctx.strokeStyle = DRAFTING_THEME.bullishCandle;
+          ctx.beginPath();
           for (let i = visStartIdx; i < visEndIdx; i++) {
             const c = candles[i];
             if (
@@ -1176,17 +1236,31 @@ export const GannCanvas: React.FC = () => {
             const lowScreenY = Math.round(pan.y - (lo - basePriceZero) * pxPerRupee) + 0.5;
             const closeScreenY = Math.round(pan.y - (c.close - basePriceZero) * pxPerRupee) + 0.5;
 
-            const isBull = c.close >= c.open;
-            ctx.strokeStyle = isBull ? DRAFTING_THEME.bullishCandle : DRAFTING_THEME.bearishCandle;
-            ctx.lineWidth = 1.8;
+            if (c.close >= c.open) {
+              ctx.moveTo(screenColX, highScreenY);
+              ctx.lineTo(screenColX, lowScreenY);
+              ctx.moveTo(screenColX - tickWidth, openScreenY);
+              ctx.lineTo(screenColX, openScreenY);
+              ctx.moveTo(screenColX, closeScreenY);
+              ctx.lineTo(screenColX + tickWidth, closeScreenY);
+            } else {
+              bearBars.push([screenColX, highScreenY, lowScreenY, openScreenY, closeScreenY]);
+            }
+          }
+          ctx.stroke();
 
+          if (bearBars.length > 0) {
+            ctx.strokeStyle = DRAFTING_THEME.bearishCandle;
             ctx.beginPath();
-            ctx.moveTo(screenColX, highScreenY);
-            ctx.lineTo(screenColX, lowScreenY);
-            ctx.moveTo(screenColX - tickWidth, openScreenY);
-            ctx.lineTo(screenColX, openScreenY);
-            ctx.moveTo(screenColX, closeScreenY);
-            ctx.lineTo(screenColX + tickWidth, closeScreenY);
+            for (let j = 0; j < bearBars.length; j++) {
+              const [sx, hy, ly, oy, cy] = bearBars[j];
+              ctx.moveTo(sx, hy);
+              ctx.lineTo(sx, ly);
+              ctx.moveTo(sx - tickWidth, oy);
+              ctx.lineTo(sx, oy);
+              ctx.moveTo(sx, cy);
+              ctx.lineTo(sx + tickWidth, cy);
+            }
             ctx.stroke();
           }
         }
@@ -2878,7 +2952,7 @@ export const GannCanvas: React.FC = () => {
 
     // 1c. Independent Free-Moving Precision Cursor INSIDE Active Master 360° Circle (topmost) or Transparent Sheet Overlay
     // Moves smoothly pixel-by-pixel without snapping to the outside graph grid so marking inside the overlay is effortless.
-    const { cursorScreen, cursorGrid } = useGridState.getState();
+    const { cursorScreen, cursorGrid } = useCursorStore.getState();
     let handledInsideOverlay = false;
 
     if (isHovered && !isAngleDrawMode && !isLineDrawActive && master360Circle.enabled) {
@@ -3605,6 +3679,7 @@ export const GannCanvas: React.FC = () => {
     const handleDpiOrResize = () => {
       const currentDpr = window.devicePixelRatio || 1;
       const rect = container.getBoundingClientRect();
+      containerRectRef.current = rect;
       const logicalWidth = Math.round(rect.width) || window.innerWidth;
       const logicalHeight = Math.round(rect.height) || window.innerHeight;
 
@@ -3635,8 +3710,10 @@ export const GannCanvas: React.FC = () => {
       const canvases = [gCanvas, cCanvas, rCanvas, uCanvas];
       canvases.forEach((c) => {
         if (c) {
-          c.width = physicalW;
-          c.height = physicalH;
+          if (c.width !== physicalW || c.height !== physicalH) {
+            c.width = physicalW;
+            c.height = physicalH;
+          }
           c.style.width = `${logicalWidth}px`;
           c.style.height = `${logicalHeight}px`;
         }
@@ -3735,7 +3812,6 @@ export const GannCanvas: React.FC = () => {
     setHasPendingLineStart(false);
     anglePreviewRef.current = null;
     tieredSeedPreviewRef.current = null;
-    setHoveredSeedCandle(null);
     setAngleContextMenu(null);
     setAngleHoverTooltip(null);
     setLineHoverCursor("default");
@@ -3913,7 +3989,6 @@ export const GannCanvas: React.FC = () => {
             linePreviewRef.current = null;
             setHasPendingLineStart(false);
             setActiveSeedTool("NONE");
-            setHoveredSeedCandle(null);
           } else if (selectedLineId || selectedAngleId || angleContextMenu) {
             e.preventDefault();
             setSelectedLineId(null);
@@ -4427,7 +4502,7 @@ export const GannCanvas: React.FC = () => {
     const container = containerRef.current;
     if (!container) return;
 
-    const rect = container.getBoundingClientRect();
+    const rect = containerRectRef.current ?? container.getBoundingClientRect();
     const screenX = e.clientX - rect.left;
     const screenY = e.clientY - rect.top;
     // Reject right-clicks over active axis ruler bands (P1-9)
@@ -4705,31 +4780,6 @@ export const GannCanvas: React.FC = () => {
       if (angleHoverTooltip !== null) setAngleHoverTooltip(null);
     }
 
-    // Live inspect nearest candle during manual seed selection (O(log N) binary search)
-    if (activeSeedTool !== "NONE" && candles.length > 0) {
-      const worldX = (screenX - pan.x) / zoom;
-      const col = Math.round(worldX / baseUnit);
-      let lo = 0;
-      let hi = candles.length - 1;
-      while (lo < hi) {
-        const mid = (lo + hi) >> 1;
-        if (candles[mid].gridCol < col) lo = mid + 1;
-        else hi = mid;
-      }
-      let closest = candles[lo];
-      let minDiff = Math.abs(closest.gridCol - col);
-      if (lo > 0) {
-        const prev = candles[lo - 1];
-        const prevDiff = Math.abs(prev.gridCol - col);
-        if (prevDiff < minDiff) {
-          closest = prev;
-          minDiff = prevDiff;
-        }
-      }
-      const nextSeedCandle = minDiff <= 6 ? closest : null;
-      setHoveredSeedCandle((prev) => (prev?.id === nextSeedCandle?.id ? prev : nextSeedCandle));
-    }
-
     // Schedule Layer 4 crosshair dirty-rect redraw directly via RAF without React re-render
     if (animFrameCrosshairRef.current) cancelAnimationFrame(animFrameCrosshairRef.current);
     animFrameCrosshairRef.current = requestAnimationFrame(renderCrosshair);
@@ -4833,7 +4883,7 @@ export const GannCanvas: React.FC = () => {
     if (activeLineTool !== "NONE" || isAngleDrawMode || activeSeedTool !== "NONE" || Boolean(activeTieredSeedPick) || customAngles.length === 0) return;
     const container = containerRef.current;
     if (!container) return;
-    const rect = container.getBoundingClientRect();
+    const rect = containerRectRef.current ?? container.getBoundingClientRect();
     const screenX = e.clientX - rect.left;
     const screenY = e.clientY - rect.top;
     // Reject right-clicks over active axis ruler bands (P1-9)

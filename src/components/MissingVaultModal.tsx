@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from "react";
+import React, { useState, useEffect, useRef } from "react";
 import {
   VaultStatus,
   restoreVaultFromFile,
@@ -22,10 +22,20 @@ export const MissingVaultModal: React.FC<MissingVaultModalProps> = ({
     type: "info" | "success" | "error" | "warning";
     message: string;
   } | null>(null);
+  const resolveTimerRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (resolveTimerRef.current !== null) {
+        window.clearTimeout(resolveTimerRef.current);
+        resolveTimerRef.current = null;
+      }
+    };
+  }, []);
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape") {
+      if (e.key === "Escape" && !isProcessing) {
         e.preventDefault();
         e.stopPropagation();
         onDismiss();
@@ -33,7 +43,7 @@ export const MissingVaultModal: React.FC<MissingVaultModalProps> = ({
     };
     window.addEventListener("keydown", onKey, true);
     return () => window.removeEventListener("keydown", onKey, true);
-  }, [onDismiss]);
+  }, [onDismiss, isProcessing]);
 
   const handleRestoreFile = async () => {
     setIsProcessing(true);
@@ -47,7 +57,7 @@ export const MissingVaultModal: React.FC<MissingVaultModalProps> = ({
           type: "success",
           message: `✓ Success! Restored ${res.recordCount?.toLocaleString() || "market"} records (${res.dateSpan || ""}). Retrying data load...`,
         });
-        setTimeout(() => {
+        resolveTimerRef.current = window.setTimeout(() => {
           onResolved();
         }, 1500);
       } else {
@@ -72,7 +82,7 @@ export const MissingVaultModal: React.FC<MissingVaultModalProps> = ({
           type: "success",
           message: `✓ Success! Vault restored from folder with ${res.recordCount?.toLocaleString() || "market"} records. Retrying data load...`,
         });
-        setTimeout(() => {
+        resolveTimerRef.current = window.setTimeout(() => {
           onResolved();
         }, 1500);
       } else {
@@ -95,7 +105,7 @@ export const MissingVaultModal: React.FC<MissingVaultModalProps> = ({
           type: "success",
           message: "✓ Clean Market Data Vault initialized at D:\\GannMarketVault. Launching studio...",
         });
-        setTimeout(() => {
+        resolveTimerRef.current = window.setTimeout(() => {
           onResolved();
         }, 1200);
       } else {
@@ -153,7 +163,13 @@ export const MissingVaultModal: React.FC<MissingVaultModalProps> = ({
           <span style={{ fontSize: "20px" }}>⚠️</span>
           <div>
             <div style={{ fontWeight: "bold", fontSize: "14px", letterSpacing: "0.5px" }}>
-              MARKET DATA VAULT NOT DETECTED
+              {status.status === "CORRUPTED_OR_LOCKED"
+                ? "MARKET DATA VAULT LOCKED OR CORRUPTED"
+                : status.status === "ERROR"
+                ? "MARKET DATA VAULT ERROR"
+                : status.status === "MISSING_DB"
+                ? "MASTER VAULT DATABASE NOT FOUND"
+                : "MARKET DATA VAULT NOT DETECTED"}
             </div>
             <div style={{ fontSize: "10px", opacity: 0.9 }}>
               Guided Disaster Recovery & Startup Safeguard
@@ -177,8 +193,12 @@ export const MissingVaultModal: React.FC<MissingVaultModalProps> = ({
           >
             <strong>What happened?</strong>
             <div style={{ marginTop: 4 }}>
-              The local market vault was not found at <code>{status.vaultPath || "D:\\GannMarketVault"}</code>.
-              This typically occurs after formatting a hard drive, drive letter reassignment, or accidental folder removal.
+              {status.message || (
+                <>
+                  The local market vault was not found at <code>{status.vaultPath || "D:\\GannMarketVault"}</code>.
+                  This typically occurs after formatting a hard drive, drive letter reassignment, or accidental folder removal.
+                </>
+              )}
             </div>
           </div>
 

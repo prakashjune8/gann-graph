@@ -238,10 +238,20 @@ export const WaterFlowViewport: React.FC = () => {
         zIndex: 42,
         cursor: "pointer",
         userSelect: "none",
-        overflow: "hidden",
+        overflow: "visible",
       }}
       title="Water-Flow Viewport Stream: Click anywhere to jump across time, or drag the highlighted viewing window"
     >
+      {/* Inner clipped wrapper for SVG & viewport track so floating hover tooltip above bar is never clipped */}
+      <div
+        style={{
+          position: "absolute",
+          inset: 0,
+          overflow: "hidden",
+          display: "flex",
+          alignItems: "center",
+        }}
+      >
       {/* Background Water-Flow SVG River Silhouette */}
       <svg
         style={{
@@ -436,6 +446,8 @@ export const WaterFlowViewport: React.FC = () => {
           </div>
         ) : (
           <button
+            type="button"
+            aria-label="Return to latest trading bar"
             onClick={(e) => {
               e.stopPropagation();
               jumpToLatest(screenWidth, screenHeight);
@@ -461,6 +473,7 @@ export const WaterFlowViewport: React.FC = () => {
             <span style={{ opacity: 0.85 }}>({lastCandle?.timestamp})</span>
           </button>
         )}
+      </div>
       </div>
 
       {/* Hover Tooltip Indicator */}

@@ -1,6 +1,7 @@
 import React, { useState, useEffect, useRef } from "react";
 import { useGridState } from "../../store/useGridState";
-import { MenuBarController, useMenuLabels } from "../menu-bar";
+import { MenuBarController } from "../menu-bar/MenuBarController";
+import { useMenuLabels } from "../menu-bar/MenuLabelRegistry";
 import {
   STEEP_ANGLE_KEYS,
   BALANCE_ANGLE_KEYS,

@@ -268,12 +268,9 @@ class MenuLabelRegistryClass {
     // 1. Immediate attempt if pywebview is already injected
     void tryHydrate();
 
-    // 2. Listen for PyWebView readiness event (fires asynchronously in desktop_app.py)
+    // 2. Listen for PyWebView readiness event (tryHydrate merges & saves any local mutations safely — Phase A)
     window.addEventListener("pywebviewready", () => {
       void tryHydrate();
-      if (this.hasLocalMutation) {
-        this.saveToDesktopBridge();
-      }
     });
 
     // 3. Fallback retries in case pywebviewready fired before module registration

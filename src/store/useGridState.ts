@@ -1,4 +1,5 @@
 import { create } from "zustand";
+import { useCursorStore } from "./useCursorStore";
 import { Point2D, GridCoord, SwingPoint, CandleData, ChartDisplayMode, ManualSeedPoint, CustomSeedPoint, ActiveCustomSeedPick } from "../types/gann";
 import { isBullionOrExcluded, getTimeframeLane } from "../utils/indianInstrumentFilter";
 import { verifyKeEAspectRatio, SentinelAuditResult } from "../utils/ratioSentinel";
@@ -2024,11 +2025,12 @@ export const useGridState = create<GridState>((set, get) => ({
     const world = screenToWorld(rx, ry);
     const grid = screenToGrid(rx, ry);
 
-    set({
-      cursorScreen: { x: rx, y: ry },
-      cursorWorld: { x: Math.max(0, Math.round(world.x)), y: Math.max(0, Math.round(world.y)) },
-      cursorGrid: { col: Math.max(0, grid.col), row: Math.max(0, grid.row) },
-    });
+    // Route high-frequency cursor updates to isolated useCursorStore to avoid waking ~150+ useGridState selectors (Phase C)
+    useCursorStore.getState().setCursor(
+      { x: rx, y: ry },
+      { x: Math.max(0, Math.round(world.x)), y: Math.max(0, Math.round(world.y)) },
+      { col: Math.max(0, grid.col), row: Math.max(0, grid.row) }
+    );
   },
 
   setHovered: (hovered) => set({ isHovered: hovered }),
