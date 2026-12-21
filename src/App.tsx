@@ -7,8 +7,6 @@ import { WaterFlowViewport } from "./components/WaterFlowViewport";
 import { getVaultStatus, VaultStatus } from "./utils/vaultBridge";
 import {
   flushWorkspacesNow,
-  getWorkspacesExportPayload,
-  hasWorkspacesHydratedFromDisk,
   rehydrateWorkspacesFromDesktopDisk,
 } from "./utils/scriptWorkspacePersistence";
 import { DataDisplayCoordinator } from "./modules/data-display";
@@ -106,18 +104,6 @@ export const App: React.FC = () => {
     };
 
     if (typeof window !== "undefined") {
-      // Synchronous shutdown capture hook invoked by desktop_app.py on_window_closing() (Beta P1-4)
-      (window as any).__gannCaptureWorkspaceOnClose = () => {
-        try {
-          DataDisplayCoordinator.saveActiveWorkspaceIfLoaded();
-          if (hasWorkspacesHydratedFromDisk()) {
-            return getWorkspacesExportPayload();
-          }
-        } catch {
-          // Non-fatal
-        }
-        return null;
-      };
       window.addEventListener("pywebviewready", handlePyWebViewReady);
       window.addEventListener("beforeunload", handleBeforeUnload);
       window.addEventListener("pagehide", handleBeforeUnload);
@@ -128,7 +114,6 @@ export const App: React.FC = () => {
       isMounted = false;
       DataDisplayCoordinator.stopScheduledSync();
       if (typeof window !== "undefined") {
-        delete (window as any).__gannCaptureWorkspaceOnClose;
         window.removeEventListener("pywebviewready", handlePyWebViewReady);
         window.removeEventListener("beforeunload", handleBeforeUnload);
         window.removeEventListener("pagehide", handleBeforeUnload);

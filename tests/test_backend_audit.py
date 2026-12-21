@@ -173,6 +173,15 @@ class TestDesktopAtomicJsonPersistence(unittest.TestCase):
                 quarantined = list(Path(tmp).glob("custom_timeframes.json.corrupt.*"))
                 self.assertGreaterEqual(len(quarantined), 1)
 
+    def test_on_window_closing_never_calls_evaluate_js(self):
+        """Regression guard: calling window.evaluate_js inside on_window_closing deadlocks WinForms EdgeWebView2."""
+        src = (REPO_ROOT / "desktop_app.py").read_text(encoding="utf-8")
+        marker = "def on_window_closing():"
+        self.assertIn(marker, src)
+        body = src.split(marker, 1)[1].split("window.events.closing", 1)[0]
+        self.assertNotIn("evaluate_js", body)
+        self.assertNotIn("perform_close_sync", body)
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

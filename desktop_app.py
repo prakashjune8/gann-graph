@@ -1857,18 +1857,11 @@ def main():
         )
         vault_api.set_window(window)
 
-        # Window closing hook for clean shutdown (synchronously flushes debounced workspace edits before teardown — Beta P1-4)
+        # Window closing hook: MUST stay strictly non-blocking on the WinForms UI thread.
+        # NEVER call window.evaluate_js() or blocking I/O here — EdgeWebView2 evaluate_js waits on
+        # the UI thread and deadlocks Form.OnFormClosing when clicking the window 'X' button.
         def on_window_closing():
-            try:
-                ws_payload = window.evaluate_js(
-                    "typeof window.__gannCaptureWorkspaceOnClose === 'function' ? window.__gannCaptureWorkspaceOnClose() : null"
-                )
-                if isinstance(ws_payload, dict):
-                    vault_api.save_script_workspaces(ws_payload)
-            except Exception as flush_err:
-                _CRASH_LOGGER.warning("Shutdown workspace sync skipped: %s", flush_err)
             _shutdown_event.set()
-            perform_close_sync()
 
         window.events.closing += on_window_closing
 
@@ -1889,6 +1882,9 @@ def main():
         start_3hour_scheduler(window_container)
 
         webview.start(gui="edgechromium")
+
+        # 3/3: Run final closing sync cleanly AFTER the UI window has closed (zero UI freeze)
+        perform_close_sync()
     except Exception as exc:
         details = traceback.format_exc()
         _CRASH_LOGGER.critical("Fatal startup/runtime error:\n%s", details)

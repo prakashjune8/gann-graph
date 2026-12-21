@@ -395,13 +395,15 @@ function flushWorkspacesToDesktopDisk(): void {
     }
     return;
   }
+  // Short 40ms coalesce window + wsWriteInFlight serializer ensures edits hit disk
+  // almost immediately (well before clicking window 'X') without redundant rapid-fire writes.
   if (wsFlushDebounceTimer !== null) {
     window.clearTimeout(wsFlushDebounceTimer);
   }
   wsFlushDebounceTimer = window.setTimeout(() => {
     wsFlushDebounceTimer = null;
     void flushWorkspacesNow();
-  }, 300);
+  }, 40);
 }
 
 async function hydrateWorkspacesFromDesktopDisk(): Promise<void> {
