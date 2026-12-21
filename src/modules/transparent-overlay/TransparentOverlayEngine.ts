@@ -857,6 +857,13 @@ export function renderTransparentOverlaySheet(params: {
       ? computeCircle360SqrtLevels(anchor.anchorPrice, anchor.direction)
       : [];
 
+  // Affine unclipped world-Y projection so DOWN-mode tiles & custom rays crossing ₹0 never squash 45° geometry (Gamma P0)
+  const yZeroWorld = priceToWorldY(0);
+  const refDeltaPrice = Math.max(1, safePpu);
+  const worldYPerPrice = (priceToWorldY(refDeltaPrice) - yZeroWorld) / refDeltaPrice;
+  const unclippedPriceToWorldY = (p: number): number =>
+    p >= 0 ? priceToWorldY(p) : yZeroWorld + p * worldYPerPrice;
+
   // Render each identical edge-to-edge tile (tx, ty)
   for (const pBand of priceBands) {
     for (const tBand of timeBands) {
@@ -865,8 +872,8 @@ export function renderTransparentOverlaySheet(params: {
       const priceLow = pBand.geomPriceLow;
       const priceHigh = pBand.priceHigh;
 
-      const pBL = worldToScreen(colStart * baseUnit, priceToWorldY(priceLow));
-      const pTR = worldToScreen(colEnd * baseUnit, priceToWorldY(priceHigh));
+      const pBL = worldToScreen(colStart * baseUnit, unclippedPriceToWorldY(priceLow));
+      const pTR = worldToScreen(colEnd * baseUnit, unclippedPriceToWorldY(priceHigh));
 
       const rectLeft = pBL.x;
       const rectRight = pTR.x;
@@ -1047,8 +1054,9 @@ export function renderTransparentOverlaySheet(params: {
           [2 / 3, "2/3"],
         ] as const) {
           const py = Math.round(rectBottom - thirdFrac * rectH) + 0.5;
-          const thirdPrice = Math.max(0, Math.round((priceLow + thirdFrac * (priceHigh - priceLow)) * 100) / 100);
-          if (py >= q1ClipTop + 18 && py <= q1ClipBottom - 10 && rectH >= 90) {
+          const rawThirdPrice = priceLow + thirdFrac * (priceHigh - priceLow);
+          if (rawThirdPrice >= -1e-6 && py >= q1ClipTop + 18 && py <= q1ClipBottom - 10 && rectH >= 90) {
+            const thirdPrice = Math.max(0, Math.round(rawThirdPrice * 100) / 100);
             drawEdgeLabel(ctx, `${lbl} ₹${thirdPrice.toLocaleString("en-IN")}`, visLeftEdge, py, thirdColor, opacity, "left");
           }
           const px = Math.round(rectLeft + thirdFrac * rectW) + 0.5;
@@ -1210,7 +1218,7 @@ export function renderTransparentOverlaySheet(params: {
       const slopePricePerCol = (spec.priceMult / spec.timeMult) * safePpu * mult * sign;
       const endCol = colEnd;
       const rawEndPrice = startPrice + slopePricePerCol * (endCol - startCol);
-      const endPt = worldToScreen(endCol * baseUnit, priceToWorldY(rawEndPrice));
+      const endPt = worldToScreen(endCol * baseUnit, unclippedPriceToWorldY(rawEndPrice));
 
       ctx.strokeStyle = getAngleColor(spec.key);
       ctx.globalAlpha = frameAlpha;
@@ -1313,10 +1321,10 @@ export function renderTransparentOverlaySheet(params: {
 
     for (let bIdx = 0; bIdx < sortedPriceBands.length; bIdx++) {
       const pBand = sortedPriceBands[bIdx];
-      // Use unclipped geomPriceLow so DOWN-mode tiles crossing ₹0 keep exact 50% & unit alignment (P1-8)
+      // Use unclipped geomPriceLow so DOWN-mode tiles crossing ₹0 keep exact 50% & unit alignment (P1-8 + Gamma P0)
       const geomLow = pBand.geomPriceLow;
-      const bBL = worldToScreen(overallColStart * baseUnit, priceToWorldY(geomLow));
-      const bTR = worldToScreen(overallColStart * baseUnit, priceToWorldY(pBand.priceHigh));
+      const bBL = worldToScreen(overallColStart * baseUnit, unclippedPriceToWorldY(geomLow));
+      const bTR = worldToScreen(overallColStart * baseUnit, unclippedPriceToWorldY(pBand.priceHigh));
       const bandBottom = bBL.y;
       const bandTop = bTR.y;
       const bandH = bandBottom - bandTop;

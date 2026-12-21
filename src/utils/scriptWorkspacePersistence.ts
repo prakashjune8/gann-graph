@@ -317,9 +317,42 @@ function writeChartModeLocalStorage(): void {
 }
 
 let wsFlushDebounceTimer: number | null = null;
+let wsFlushPromise: Promise<void> | null = null;
 
-export function flushWorkspacesNow(): void {
-  if (typeof window === "undefined") return;
+/**
+ * Synchronous workspace snapshot getter for PyWebView native window-closing flush (Beta P1-4).
+ */
+export function getWorkspacesExportPayload(): {
+  bySymbol: Record<string, ScriptWorkspaceSnapshot>;
+  chartModeBySymbol: Record<string, ChartDisplayMode>;
+} {
+  return {
+    bySymbol: readAllWorkspaces(),
+    chartModeBySymbol: { ...chartModeBySymbolCache },
+  };
+}
+
+/**
+ * Resets in-memory workspace cache & hydration latch and re-hydrates from desktop disk.
+ * Called after vault restore so stale pre-restore cache never overwrites restored JSONs (Beta P1-3).
+ */
+export async function rehydrateWorkspacesFromDesktopDisk(): Promise<void> {
+  if (wsFlushDebounceTimer !== null && typeof window !== "undefined") {
+    window.clearTimeout(wsFlushDebounceTimer);
+    wsFlushDebounceTimer = null;
+  }
+  workspacesCache = null;
+  chartModeBySymbolCache = {};
+  wsHydratedFromDesktop = false;
+  wsIsHydrating = false;
+  wsDirtySymbols.clear();
+  wsClearedSymbols.clear();
+  wsDirtyChartModeSymbols.clear();
+  await hydrateWorkspacesFromDesktopDisk();
+}
+
+export function flushWorkspacesNow(): Promise<void> {
+  if (typeof window === "undefined") return Promise.resolve();
   if (wsFlushDebounceTimer !== null) {
     window.clearTimeout(wsFlushDebounceTimer);
     wsFlushDebounceTimer = null;
@@ -328,30 +361,30 @@ export function flushWorkspacesNow(): void {
     if (!wsIsHydrating) {
       void hydrateWorkspacesFromDesktopDisk();
     }
-    return;
+    return Promise.resolve();
   }
   const saver = (window as any)?.pywebview?.api?.save_script_workspaces;
-  if (typeof saver !== "function") return;
+  if (typeof saver !== "function") return Promise.resolve();
   if (wsWriteInFlight) {
     wsPendingWrite = true;
-    return;
+    return wsFlushPromise ?? Promise.resolve();
   }
   wsWriteInFlight = true;
   wsPendingWrite = false;
-  const payload = {
-    bySymbol: readAllWorkspaces(),
-    chartModeBySymbol: { ...chartModeBySymbolCache },
-  };
-  void saver(payload)
+  const payload = getWorkspacesExportPayload();
+  const p = Promise.resolve(saver(payload))
     .catch(() => {
       // Non-fatal in browser/dev mode
     })
     .finally(() => {
       wsWriteInFlight = false;
+      wsFlushPromise = null;
       if (wsPendingWrite) {
-        flushWorkspacesNow();
+        void flushWorkspacesNow();
       }
     });
+  wsFlushPromise = p;
+  return p;
 }
 
 function flushWorkspacesToDesktopDisk(): void {
@@ -367,7 +400,7 @@ function flushWorkspacesToDesktopDisk(): void {
   }
   wsFlushDebounceTimer = window.setTimeout(() => {
     wsFlushDebounceTimer = null;
-    flushWorkspacesNow();
+    void flushWorkspacesNow();
   }, 300);
 }
 

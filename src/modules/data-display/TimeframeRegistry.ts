@@ -173,14 +173,30 @@ class TimeframeRegistryClass {
       if (res && res.success) {
         this.hasHydratedFromDesktop = true;
         this.cleanupHydrationHooks();
-        if (this.hasLocalMutation) {
-          void this.saveToDesktopDisk();
+        // If no file exists on disk yet, preserve & push existing localStorage custom timeframes instead of wiping them (Beta P1-5)
+        if (res.hasSaved === false) {
+          if (this.customIntervals.length > 0 || this.hiddenPresets.length > 0 || this.hasLocalMutation) {
+            void this.saveToDesktopDisk();
+          }
           return;
         }
         const diskCustom = this.sanitizeList(res.customIntervals);
         const diskHidden = this.sanitizeList(res.hiddenPresets).filter((tf) =>
           (DEFAULT_INTRADAY_INTERVALS as readonly string[]).includes(tf)
         );
+        if (this.hasLocalMutation) {
+          // Merge disk + pre-hydration local mutations instead of discarding prior disk intervals
+          const mergedCustom = this.sanitizeList([...diskCustom, ...this.customIntervals]);
+          const mergedHidden = this.sanitizeList([...diskHidden, ...this.hiddenPresets]).filter((tf) =>
+            (DEFAULT_INTRADAY_INTERVALS as readonly string[]).includes(tf)
+          );
+          this.customIntervals = mergedCustom;
+          this.hiddenPresets = mergedHidden;
+          this.saveToStorage();
+          this.notify();
+          void this.saveToDesktopDisk();
+          return;
+        }
         const changed =
           JSON.stringify(diskCustom) !== JSON.stringify(this.customIntervals) ||
           JSON.stringify(diskHidden) !== JSON.stringify(this.hiddenPresets);

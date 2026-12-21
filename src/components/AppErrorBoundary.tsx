@@ -1,5 +1,5 @@
 import React from "react";
-import { clearScriptWorkspace } from "../utils/scriptWorkspacePersistence";
+import { clearScriptWorkspace, flushWorkspacesNow } from "../utils/scriptWorkspacePersistence";
 import { useGridState } from "../store/useGridState";
 
 interface AppErrorBoundaryState {
@@ -48,11 +48,16 @@ export class AppErrorBoundary extends React.Component<
     window.location.reload();
   };
 
-  private handleResetAndReload = (): void => {
+  private handleResetAndReload = async (): Promise<void> => {
     try {
       const activeSym = useGridState.getState().activeSymbol || "NIFTY 50";
       clearScriptWorkspace(activeSym);
       useGridState.getState().resetWorkspaceToPureBarGraph();
+      // Await immediate disk flush (bounded by 1200ms) so reload never resurrects the crashed workspace (Delta P0)
+      await Promise.race([
+        flushWorkspacesNow(),
+        new Promise<void>((resolve) => window.setTimeout(resolve, 1200)),
+      ]);
     } catch {
       // Proceed to reload even if store is unavailable
     }

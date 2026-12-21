@@ -1890,19 +1890,20 @@ export const useGridState = create<GridState>((set, get) => ({
   setActiveCustomSeedPick: () => {},
 
   setPan: (pan) => {
-    const { screenWidth, screenHeight, showLeftAxis, showBottomAxis } = get();
-    const clamped = clampPanToQuadrant1(pan, screenWidth, screenHeight, showLeftAxis, showBottomAxis);
+    const { screenWidth, screenHeight, showLeftAxis, showBottomAxis, showTopAxis } = get();
+    const clamped = clampPanToQuadrant1(pan, screenWidth, screenHeight, showLeftAxis, showBottomAxis, showTopAxis);
     set({ pan: clamped });
   },
 
   panBy: (deltaX, deltaY) => {
-    const { pan, screenWidth, screenHeight, showLeftAxis, showBottomAxis } = get();
+    const { pan, screenWidth, screenHeight, showLeftAxis, showBottomAxis, showTopAxis } = get();
     const clamped = clampPanToQuadrant1(
       { x: pan.x + deltaX, y: pan.y + deltaY },
       screenWidth,
       screenHeight,
       showLeftAxis,
-      showBottomAxis
+      showBottomAxis,
+      showTopAxis
     );
     set({ pan: clamped });
   },

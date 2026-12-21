@@ -240,7 +240,9 @@ function detectAngleMcxSession(candles: readonly CandleData[], msArr: number[]):
   const cached = angleMcxSessionCache.get(candles);
   if (cached !== undefined) return cached;
   let isMcx = false;
-  for (let i = Math.max(0, candles.length - 80); i < candles.length; i++) {
+  // Strided full-series scan so midday 1m MCX charts still detect 09:00-23:30 IST sessions (Gamma P2)
+  const stride = Math.max(1, Math.floor(candles.length / 256));
+  for (let i = 0; i < candles.length; i += stride) {
     const ms = msArr[i];
     if (!Number.isFinite(ms)) continue;
     const dt = new Date(ms);

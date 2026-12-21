@@ -47,12 +47,14 @@ export const MissingVaultModal: React.FC<MissingVaultModalProps> = ({
 
   const handleRestoreFile = async () => {
     setIsProcessing(true);
+    let succeeded = false;
     setFeedback({ type: "info", message: "Opening file browser to select backup bundle (.zip or .duckdb)..." });
     try {
       const res = await restoreVaultFromFile();
       if (res.cancelled) {
         setFeedback({ type: "warning", message: "Restore cancelled: No file selected." });
       } else if (res.success) {
+        succeeded = true;
         setFeedback({
           type: "success",
           message: `✓ Success! Restored ${res.recordCount?.toLocaleString() || "market"} records (${res.dateSpan || ""}). Retrying data load...`,
@@ -66,18 +68,20 @@ export const MissingVaultModal: React.FC<MissingVaultModalProps> = ({
     } catch (e) {
       setFeedback({ type: "error", message: `Unexpected Error: ${String(e)}` });
     } finally {
-      setIsProcessing(false);
+      if (!succeeded) setIsProcessing(false);
     }
   };
 
   const handleRestoreFolder = async () => {
     setIsProcessing(true);
+    let succeeded = false;
     setFeedback({ type: "info", message: "Opening folder browser to select external backup directory..." });
     try {
       const res = await restoreVaultFromFolder();
       if (res.cancelled) {
         setFeedback({ type: "warning", message: "Restore cancelled: No folder selected." });
       } else if (res.success) {
+        succeeded = true;
         setFeedback({
           type: "success",
           message: `✓ Success! Vault restored from folder with ${res.recordCount?.toLocaleString() || "market"} records. Retrying data load...`,
@@ -91,16 +95,18 @@ export const MissingVaultModal: React.FC<MissingVaultModalProps> = ({
     } catch (e) {
       setFeedback({ type: "error", message: `Unexpected Error: ${String(e)}` });
     } finally {
-      setIsProcessing(false);
+      if (!succeeded) setIsProcessing(false);
     }
   };
 
   const handleInitializeFresh = async () => {
     setIsProcessing(true);
+    let succeeded = false;
     setFeedback({ type: "info", message: "Bootstrapping fresh directory layout and clean database..." });
     try {
       const res = await initializeFreshVault();
       if (res.success) {
+        succeeded = true;
         setFeedback({
           type: "success",
           message: "✓ Clean Market Data Vault initialized at D:\\GannMarketVault. Launching studio...",
@@ -114,7 +120,7 @@ export const MissingVaultModal: React.FC<MissingVaultModalProps> = ({
     } catch (e) {
       setFeedback({ type: "error", message: `Unexpected Error: ${String(e)}` });
     } finally {
-      setIsProcessing(false);
+      if (!succeeded) setIsProcessing(false);
     }
   };
 

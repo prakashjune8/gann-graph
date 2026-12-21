@@ -330,11 +330,14 @@ export const GannCanvas: React.FC = () => {
   const animFrameRulerRef = useRef<number | null>(null);
   const animFrameCrosshairRef = useRef<number | null>(null);
 
-  // Master Offscreen Canvas Pattern Tile for K&E 8x8 Grid (Audit 4.1 + Phase C Pattern Cache)
+  const [isPanning, setIsPanning] = useState(false);
+  // Master Offscreen Canvas Pattern Tile for K&E 8x8 Grid (Audit 4.1 + Phase C/Alpha Pattern Cache)
   const tileCanvasRef = useRef<HTMLCanvasElement | null>(null);
-  const gridPatternRef = useRef<{ tile: HTMLCanvasElement; pattern: CanvasPattern | null; zoom: number; dpr: number } | null>(null);
+  const tileVersionRef = useRef<number>(0);
+  const gridPatternRef = useRef<{ tile: HTMLCanvasElement; pattern: CanvasPattern | null; zoom: number; dpr: number; version: number } | null>(null);
   const cachedZoomRef = useRef<number>(-1);
   const cachedDprRef = useRef<number>(-1);
+  const cachedGridUnitsRef = useRef<string>("");
 
   // Dirty-Rectangle Tracker for Crosshair Layer (Audit 4.2 & 4.3 Optimization)
   const prevDirtyRectsRef = useRef<DirtyRect[] | null>(null);
@@ -404,9 +407,11 @@ export const GannCanvas: React.FC = () => {
         tileCanvasRef.current = tile;
       }
 
+      const unitsKey = `${majorUnit}:${baseUnit}:${subdivisions}`;
       if (
         cachedZoomRef.current === currentZoom &&
         cachedDprRef.current === currentDpr &&
+        cachedGridUnitsRef.current === unitsKey &&
         tile.width > 0
       ) {
         return tile;
@@ -414,6 +419,8 @@ export const GannCanvas: React.FC = () => {
 
       cachedZoomRef.current = currentZoom;
       cachedDprRef.current = currentDpr;
+      cachedGridUnitsRef.current = unitsKey;
+      tileVersionRef.current += 1;
       const scaledMajor = majorUnit * currentZoom;
       const scaledMinor = baseUnit * currentZoom;
 
@@ -508,12 +515,13 @@ export const GannCanvas: React.FC = () => {
         gridPatternRef.current &&
         gridPatternRef.current.tile === tile &&
         gridPatternRef.current.zoom === zoom &&
-        gridPatternRef.current.dpr === dpr
+        gridPatternRef.current.dpr === dpr &&
+        gridPatternRef.current.version === tileVersionRef.current
       ) {
         pattern = gridPatternRef.current.pattern;
       } else {
         pattern = ctx.createPattern(tile, "repeat");
-        gridPatternRef.current = { tile, pattern, zoom, dpr };
+        gridPatternRef.current = { tile, pattern, zoom, dpr, version: tileVersionRef.current };
       }
       if (pattern) {
         if (pattern.setTransform) {
@@ -2029,6 +2037,8 @@ export const GannCanvas: React.FC = () => {
     highestPrice,
     priceToWorldY,
     worldToScreen,
+    activeSymbol,
+    updateCursor,
   ]);
 
   /**
@@ -2629,6 +2639,7 @@ export const GannCanvas: React.FC = () => {
     basePrice,
     pricePerUnit,
     screenToWorld,
+    activeSymbol,
   ]);
 
   /**
@@ -2658,6 +2669,9 @@ export const GannCanvas: React.FC = () => {
       prevPanZoomRef.current = { panX: pan.x, panY: pan.y, zoom };
       ctx.clearRect(0, 0, width, height);
       prevDirtyRectsRef.current = null;
+      if (isHovered && lastMousePosRef.current) {
+        updateCursor(lastMousePosRef.current.x, lastMousePosRef.current.y);
+      }
     }
 
     // 1. Erase previous microscopic dirty rectangles (if any) or full clear during/after Angle, Line, or Seed Pick Mode
@@ -3609,6 +3623,8 @@ export const GannCanvas: React.FC = () => {
     highestSeed,
     priceToWorldY,
     worldToScreen,
+    activeSymbol,
+    updateCursor,
   ]);
 
   // Request Animation Frame Schedulers for decoupled layers
@@ -3719,9 +3735,10 @@ export const GannCanvas: React.FC = () => {
         }
       });
 
-      // 3. Force OffscreenCanvas grid tile regeneration for the new DPR/zoom
+      // 3. Force OffscreenCanvas grid tile & pattern regeneration for the new DPR/zoom (Alpha P1-2)
       cachedZoomRef.current = -1;
       cachedDprRef.current = -1;
+      gridPatternRef.current = null;
 
       // 4. Ratio Sentinel & Backing Store Integrity Audit
       if (gCanvas) {
@@ -3814,7 +3831,7 @@ export const GannCanvas: React.FC = () => {
     tieredSeedPreviewRef.current = null;
     setAngleContextMenu(null);
     setAngleHoverTooltip(null);
-    setLineHoverCursor("default");
+    setLineHoverCursor(null);
     if (animFrameCrosshairRef.current) cancelAnimationFrame(animFrameCrosshairRef.current);
     animFrameCrosshairRef.current = requestAnimationFrame(renderCrosshair);
   }, [historyRevision, renderCrosshair]);
@@ -4101,6 +4118,7 @@ export const GannCanvas: React.FC = () => {
           } else {
             panBy(deltaX, 0);
           }
+          updateCursor(cursorX, cursorY);
         }
         return;
       }
@@ -4115,13 +4133,14 @@ export const GannCanvas: React.FC = () => {
       const clampedX = Math.max(q1Left, Math.min(q1Right, cursorX));
       const clampedY = Math.max(q1Top, Math.min(q1Bottom, cursorY));
       zoomAt(clampedX, clampedY, zoomMultiplier);
+      updateCursor(cursorX, cursorY);
     };
 
     container.addEventListener("wheel", handleNativeWheel, { passive: false });
     return () => {
       container.removeEventListener("wheel", handleNativeWheel);
     };
-  }, [zoomAt, autoFitY, panHorizontal, panBy]);
+  }, [zoomAt, autoFitY, panHorizontal, panBy, updateCursor]);
 
   /**
    * MOUSE HANDLERS (Master Container Interaction Capture - Pre-Flight Patch 2)
@@ -4303,7 +4322,9 @@ export const GannCanvas: React.FC = () => {
         screenX < leftMargin ||
         screenX > rect.width - rightMargin ||
         screenY < topMargin ||
-        screenY > rect.height - bottomMargin
+        screenY > rect.height - bottomMargin ||
+        screenX < pan.x ||
+        screenY > pan.y
       ) {
         return;
       }
@@ -4494,6 +4515,7 @@ export const GannCanvas: React.FC = () => {
 
     if (e.button === 0 || e.button === 1) {
       isDraggingRef.current = true;
+      setIsPanning(true);
       dragStartRef.current = { x: e.clientX, y: e.clientY };
     }
   };
@@ -4505,15 +4527,6 @@ export const GannCanvas: React.FC = () => {
     const rect = containerRectRef.current ?? container.getBoundingClientRect();
     const screenX = e.clientX - rect.left;
     const screenY = e.clientY - rect.top;
-    // Reject right-clicks over active axis ruler bands (P1-9)
-    if (
-      screenX < (showLeftAxis ? 84 : 0) ||
-      screenX > rect.width - (showRightAxis ? 88 : 0) ||
-      screenY < (showTopAxis ? 30 : 0) ||
-      screenY > rect.height - (showBottomAxis ? 32 : 0)
-    ) {
-      return;
-    }
     lastMousePosRef.current = { x: screenX, y: screenY };
 
     // Guarantee hover state is active even when moving directly from a floating panel onto the canvas
@@ -4710,8 +4723,8 @@ export const GannCanvas: React.FC = () => {
       anglePreviewRef.current = null;
     }
 
-    // Live Magnetic Wick-Tip Preview when 3-Tier Seed Pick Mode is active (suppressed over ruler bands — P2-7)
-    if (activeTieredSeedPick && insidePlotArea) {
+    // Live Magnetic Wick-Tip Preview when 3-Tier Seed Pick Mode is active (suppressed over ruler bands & outside Q1)
+    if (activeTieredSeedPick && insidePlotArea && screenX >= pan.x && screenY <= pan.y) {
       const worldX = (screenX - pan.x) / zoom;
       const worldY = (pan.y - screenY) / zoom;
       const clickedPrice = Math.max(0, worldToPrice(worldY));
@@ -4795,6 +4808,7 @@ export const GannCanvas: React.FC = () => {
       } else {
         panBy(deltaX, deltaY);
       }
+      updateCursor(screenX, screenY);
     }
   };
 
@@ -4865,6 +4879,7 @@ export const GannCanvas: React.FC = () => {
 
     const wasDragging = isDraggingRef.current;
     isDraggingRef.current = false;
+    if (wasDragging) setIsPanning(false);
 
     // Clean click on empty canvas space (< 4px drag) clears selectedLineId / selectedAngleId without interfering with panning
     if (wasDragging && (selectedLineId || selectedAngleId) && activeLineTool === "NONE" && !isAngleDrawMode && activeSeedTool === "NONE" && !activeTieredSeedPick) {
@@ -4922,6 +4937,9 @@ export const GannCanvas: React.FC = () => {
   };
 
   const handleMouseEnter = () => {
+    if (containerRef.current) {
+      containerRectRef.current = containerRef.current.getBoundingClientRect();
+    }
     setHovered(true);
     if (animFrameCrosshairRef.current) cancelAnimationFrame(animFrameCrosshairRef.current);
     animFrameCrosshairRef.current = requestAnimationFrame(renderCrosshair);
@@ -4935,6 +4953,7 @@ export const GannCanvas: React.FC = () => {
       commitLineDrawingDrag(drag.lineId, drag.beforeLine);
     }
     isDraggingRef.current = false;
+    setIsPanning(false);
     setHovered(false);
     setHoveredAngleId(null);
     setHoveredLineId(null);
@@ -4969,7 +4988,7 @@ export const GannCanvas: React.FC = () => {
         cursor:
           isDraggingLine
             ? "grabbing"
-            : isDraggingRef.current
+            : isPanning
             ? "grabbing"
             : lineHoverCursor
             ? lineHoverCursor

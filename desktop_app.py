@@ -162,7 +162,7 @@ class VaultJsApi:
             "status": "ERROR",
             "isHealthy": False,
             "vaultPath": r"D:\GannMarketVault",
-            "dbPath": r"D:\GannMarketVault\03_MASTER_DUCKDB\gann_market_data.duckdb",
+            "dbPath": r"D:\GannMarketVault\04_VAULT_DB\gann_market_data.duckdb",
             "recordCount": 0,
             "dateSpan": "N/A",
             "fileSizeFormatted": "0 MB",
@@ -316,14 +316,18 @@ class VaultJsApi:
                         "path": candidate,
                         "recoveredFromBackup": candidate == bak_path,
                     }
-                except Exception as e:
-                    _CRASH_LOGGER.warning("Failed to load menu labels from %s: %s", candidate, e)
+                except (json.JSONDecodeError, ValueError) as e:
+                    _CRASH_LOGGER.warning("Corrupt menu labels at %s: %s", candidate, e)
                     if candidate == path:
                         try:
                             quarantine = f"{path}.corrupt.{int(time.time())}"
                             os.replace(path, quarantine)
                         except Exception:
                             pass
+                except Exception as e:
+                    _CRASH_LOGGER.warning("Failed to load menu labels from %s: %s", candidate, e)
+                    if candidate == bak_path or not os.path.isfile(bak_path):
+                        return {"success": False, "labels": {}, "path": path, "message": str(e)}
             return {"success": True, "labels": {}, "path": path}
 
     def save_menu_labels(self, labels=None):
@@ -361,10 +365,17 @@ class VaultJsApi:
                         data = json.load(f)
                     if not isinstance(data, dict):
                         raise ValueError("Invalid custom_timeframes schema")
-                    custom = [str(x).strip() for x in (data.get("customIntervals") or []) if isinstance(x, str) and x.strip()]
-                    hidden = [str(x).strip() for x in (data.get("hiddenPresets") or []) if isinstance(x, str) and x.strip()]
+                    raw_custom = data.get("customIntervals")
+                    raw_hidden = data.get("hiddenPresets")
+                    if raw_custom is not None and not isinstance(raw_custom, list):
+                        raise ValueError("customIntervals must be a list")
+                    if raw_hidden is not None and not isinstance(raw_hidden, list):
+                        raise ValueError("hiddenPresets must be a list")
+                    custom = [str(x).strip() for x in (raw_custom or []) if isinstance(x, str) and x.strip()]
+                    hidden = [str(x).strip() for x in (raw_hidden or []) if isinstance(x, str) and x.strip()]
                     return {
                         "success": True,
+                        "hasSaved": True,
                         "customIntervals": custom,
                         "hiddenPresets": hidden,
                         "path": candidate,
@@ -380,8 +391,8 @@ class VaultJsApi:
                 except Exception as e:
                     _CRASH_LOGGER.warning("Failed to load custom timeframes from %s: %s", candidate, e)
                     if candidate == bak_path or not os.path.isfile(bak_path):
-                        return {"success": False, "customIntervals": [], "hiddenPresets": [], "path": path, "message": str(e)}
-            return {"success": True, "customIntervals": [], "hiddenPresets": [], "path": path}
+                        return {"success": False, "hasSaved": False, "customIntervals": [], "hiddenPresets": [], "path": path, "message": str(e)}
+            return {"success": True, "hasSaved": False, "customIntervals": [], "hiddenPresets": [], "path": path}
 
     def save_custom_timeframes(self, payload=None):
         path = self._get_custom_timeframes_path()
@@ -1063,13 +1074,17 @@ class VaultJsApi:
                     if not isinstance(data, dict) or not isinstance(data.get("bySymbol"), dict):
                         continue
                     return {"success": True, "bySymbol": self._sanitize_tbd_configs_map(data["bySymbol"]), "path": candidate}
-                except Exception as e:
-                    _CRASH_LOGGER.warning("Failed to read TBD configs from %s: %s", candidate, e)
+                except (json.JSONDecodeError, ValueError) as e:
+                    _CRASH_LOGGER.warning("Corrupt TBD configs at %s: %s", candidate, e)
                     if candidate == path:
                         try:
                             os.replace(path, f"{path}.corrupt.{int(time.time())}")
                         except Exception:
                             pass
+                except Exception as e:
+                    _CRASH_LOGGER.warning("Failed to read TBD configs from %s: %s", candidate, e)
+                    if candidate == bak_path or not os.path.isfile(bak_path):
+                        return {"success": False, "bySymbol": {}, "path": path, "message": str(e)}
             return {"success": True, "bySymbol": {}, "path": path}
 
     def save_tbd_configs(self, payload=None):
@@ -1683,14 +1698,18 @@ class VaultJsApi:
                         "path": candidate,
                         "recoveredFromBackup": candidate == bak_path,
                     }
-                except Exception as e:
-                    _CRASH_LOGGER.warning("Failed to load tiered seeds from %s: %s", candidate, e)
+                except (json.JSONDecodeError, ValueError) as e:
+                    _CRASH_LOGGER.warning("Corrupt tiered seeds at %s: %s", candidate, e)
                     if candidate == path:
                         try:
                             quarantine = f"{path}.corrupt.{int(time.time())}"
                             os.replace(path, quarantine)
                         except Exception:
                             pass
+                except Exception as e:
+                    _CRASH_LOGGER.warning("Failed to load tiered seeds from %s: %s", candidate, e)
+                    if candidate == bak_path or not os.path.isfile(bak_path):
+                        return {"success": False, "bySymbol": {}, "crossSectorHistoric": {}, "path": path, "message": str(e)}
             return {"success": True, "bySymbol": {}, "crossSectorHistoric": {}, "path": path}
 
     def save_tiered_seeds(self, payload=None):
@@ -1838,8 +1857,16 @@ def main():
         )
         vault_api.set_window(window)
 
-        # Window closing hook for clean shutdown
+        # Window closing hook for clean shutdown (synchronously flushes debounced workspace edits before teardown — Beta P1-4)
         def on_window_closing():
+            try:
+                ws_payload = window.evaluate_js(
+                    "typeof window.__gannCaptureWorkspaceOnClose === 'function' ? window.__gannCaptureWorkspaceOnClose() : null"
+                )
+                if isinstance(ws_payload, dict):
+                    vault_api.save_script_workspaces(ws_payload)
+            except Exception as flush_err:
+                _CRASH_LOGGER.warning("Shutdown workspace sync skipped: %s", flush_err)
             _shutdown_event.set()
             perform_close_sync()
 

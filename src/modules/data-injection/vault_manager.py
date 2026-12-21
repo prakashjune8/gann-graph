@@ -397,10 +397,14 @@ def check_vault_status(vault_root: Path = DEFAULT_VAULT_ROOT, fast: bool = False
     _DUCKDB_LOCK.acquire()
     try:
         conn = _connect_duckdb_with_retry(db_file, read_only=True)
-        # Check table(s) including dedicated lane tables if present (P2-4)
+        # Query active lane tables consistently with _resolve_lane_table so migrated rows are never double-counted (Beta P2)
         tables = conn.execute("SHOW TABLES").fetchall()
         table_names = [t[0].lower() for t in tables]
-        query_tables = [t for t in ("market_data", "market_data_htf", "market_data_intraday") if t in table_names]
+        query_tables: List[str] = []
+        for is_intra in (False, True):
+            tbl = _resolve_lane_table(conn, is_intra)
+            if tbl in table_names and tbl not in query_tables:
+                query_tables.append(tbl)
         if query_tables:
             total_rec = 0
             min_ts = None
@@ -508,6 +512,17 @@ def export_full_vault(
         }
 
     dest_parent = Path(target_parent_dir)
+    # Self-containment guard: never export vault into itself or a subdirectory of itself (Beta P2)
+    try:
+        root_resolved = root.resolve()
+        dest_resolved = dest_parent.resolve()
+        if dest_resolved == root_resolved or root_resolved in dest_resolved.parents:
+            return {
+                "success": False,
+                "message": "Destination folder cannot be inside the Market Vault directory. Please choose an external drive or separate folder.",
+            }
+    except Exception:
+        pass
     if not dest_parent.exists():
         try:
             dest_parent.mkdir(parents=True, exist_ok=True)
@@ -740,35 +755,57 @@ def restore_vault(
                 pass
 
         restored_db_found = False
+        whitelisted_json_files = {
+            "script_workspaces.json",
+            "line_drawings.json",
+            "tiered_seeds.json",
+            "custom_overlay_sheets.json",
+            "menu_labels.json",
+            "custom_timeframes.json",
+            "ephemeris_cache/tbd_configs.json",
+        }
+        staged_dir: Optional[Path] = None
+        staged_json_copies: List[tuple] = []
 
         try:
             # Case A: Source is a .zip file (Mail Bundle or compressed archive)
+            # Stage extraction BEFORE touching live JSON files so failed DB verification never corrupts live configs (Beta P1-7)
             if src.is_file() and src.suffix.lower() == ".zip":
                 logger.info(f"Restoring vault from zip bundle: {src}")
+                stage_ts = datetime.now().strftime("%Y%m%d_%H%M%S")
+                staged_dir = (root / "05_BACKUPS") / f"_restore_stage_{stage_ts}"
+                staged_dir.mkdir(parents=True, exist_ok=True)
+                stage_resolved = staged_dir.resolve()
                 with zipfile.ZipFile(src, "r") as zf:
-                    root_resolved = root.resolve()
                     for member in zf.namelist():
+                        norm_member = member.replace("\\", "/")
+                        if norm_member.endswith("/"):
+                            continue
                         # Zip-Slip path-traversal guard (Phase A Security Hardening)
-                        target_resolved = (root / member).resolve()
-                        if target_resolved != root_resolved and root_resolved not in target_resolved.parents:
+                        target_resolved = (staged_dir / norm_member).resolve()
+                        if target_resolved != stage_resolved and stage_resolved not in target_resolved.parents:
                             logger.warning(f"Skipping unsafe zip entry outside vault root: {member}")
                             continue
-                        # Look for database file
-                        if member.endswith("gann_market_data.duckdb"):
-                            zf.extract(member, root)
-                            extracted = root / member
-                            if extracted != db_dest:
-                                shutil.move(extracted, db_dest)
+                        if norm_member.endswith("gann_market_data.duckdb"):
+                            zf.extract(member, staged_dir)
+                            shutil.move(str(staged_dir / member), str(db_dest))
                             restored_db_found = True
-                        elif member.endswith("gann_market_data.duckdb.wal"):
-                            zf.extract(member, root)
-                            extracted_wal = root / member
-                            if extracted_wal != wal_dest:
-                                shutil.move(extracted_wal, wal_dest)
-                        elif member.startswith("01_DROP_INBOX") or member.startswith("02_PROCESSED_ARCHIVE"):
-                            zf.extract(member, root)
-                        elif member == "README.txt" or member.endswith(".json"):
-                            zf.extract(member, root)
+                        elif norm_member.endswith("gann_market_data.duckdb.wal"):
+                            zf.extract(member, staged_dir)
+                            shutil.move(str(staged_dir / member), str(wal_dest))
+                        else:
+                            # Match canonical whitelisted JSONs even if nested inside a top-level backup folder
+                            matched_rel = None
+                            for wl in whitelisted_json_files:
+                                if norm_member == wl or norm_member.endswith("/" + wl):
+                                    matched_rel = wl
+                                    break
+                            if matched_rel:
+                                zf.extract(member, staged_dir)
+                                staged_json_copies.append((staged_dir / member, root / matched_rel))
+                            elif norm_member == "README.txt" or norm_member.endswith("/README.txt"):
+                                zf.extract(member, staged_dir)
+                                staged_json_copies.append((staged_dir / member, root / "README.txt"))
 
             # Case B: Source is a single .duckdb file
             elif src.is_file() and (src.suffix.lower() == ".duckdb" or src.name.endswith(".db")):
@@ -795,11 +832,13 @@ def restore_vault(
                     shutil.copy2(target_db_source, db_dest)
                     restored_db_found = True
 
-                # Also copy archives and inboxes if present
-                for sub in ["01_DROP_INBOX", "02_PROCESSED_ARCHIVE", "03_FAILED_OR_SKIPPED"]:
-                    sub_src = src / sub
-                    if sub_src.exists():
-                        shutil.copytree(sub_src, root / sub, dirs_exist_ok=True)
+                # Queue whitelisted user JSONs & README for copy AFTER DB verification succeeds (Beta P1-2)
+                for wl in whitelisted_json_files:
+                    src_json = src / wl
+                    if src_json.exists() and src_json.is_file():
+                        staged_json_copies.append((src_json, root / wl))
+                if (src / "README.txt").exists():
+                    staged_json_copies.append((src / "README.txt", root / "README.txt"))
 
             if not restored_db_found or not db_dest.exists():
                 if temp_safety_backup and temp_safety_backup.exists():
@@ -812,7 +851,7 @@ def restore_vault(
                     )
                 }
 
-            # Verify restored database
+            # Verify restored database BEFORE applying user JSONs / folders (Beta P1-7)
             verification = check_vault_status(vault_root)
             if not verification.get("isHealthy", False):
                 if temp_safety_backup and temp_safety_backup.exists():
@@ -821,6 +860,20 @@ def restore_vault(
                     "success": False,
                     "message": f"Restored database could not be verified: {verification.get('message')}"
                 }
+
+            # DB verified healthy — now safely restore whitelisted JSON configs, ephemeris_cache & folders
+            for src_f, dst_f in staged_json_copies:
+                try:
+                    dst_f.parent.mkdir(parents=True, exist_ok=True)
+                    shutil.copy2(src_f, dst_f)
+                except Exception as copy_err:
+                    logger.warning(f"Could not restore config {dst_f.name}: {copy_err}")
+
+            if src.is_dir():
+                for sub in ["01_DROP_INBOX", "02_PROCESSED_ARCHIVE", "03_FAILED_OR_SKIPPED", "ephemeris_cache"]:
+                    sub_src = src / sub
+                    if sub_src.exists():
+                        shutil.copytree(sub_src, root / sub, dirs_exist_ok=True)
 
             return {
                 "success": True,
@@ -833,7 +886,6 @@ def restore_vault(
                     f"market records spanning {verification.get('dateSpan', 'N/A')}."
                 )
             }
-
         except Exception as e:
             logger.error(f"Failed to restore vault from {src}: {e}")
             if temp_safety_backup and temp_safety_backup.exists():
@@ -845,6 +897,12 @@ def restore_vault(
                 "success": False,
                 "message": f"Unexpected error while restoring vault: {e}"
             }
+        finally:
+            if staged_dir and staged_dir.exists():
+                try:
+                    shutil.rmtree(staged_dir, ignore_errors=True)
+                except Exception:
+                    pass
 
 
 def initialize_fresh_vault(vault_root: Path = DEFAULT_VAULT_ROOT) -> Dict[str, Any]:
@@ -1157,7 +1215,11 @@ def list_vault_series(vault_root: Path = DEFAULT_VAULT_ROOT) -> Dict[str, Any]:
     try:
         conn = _connect_duckdb_with_retry(db_file, read_only=True)
         tables = [t[0].lower() for t in conn.execute("SHOW TABLES").fetchall()]
-        candidate_tables = [t for t in ("market_data", "market_data_htf", "market_data_intraday") if t in tables]
+        candidate_tables: List[str] = []
+        for is_intra in (False, True):
+            tbl = _resolve_lane_table(conn, is_intra)
+            if tbl in tables and tbl not in candidate_tables:
+                candidate_tables.append(tbl)
         if not candidate_tables:
             return {
                 "success": False,
@@ -1391,10 +1453,18 @@ def process_drop_inbox(vault_root: Path = DEFAULT_VAULT_ROOT) -> Dict[str, Any]:
                 if hasattr(zerodha_sync, "ensure_duckdb_schema"):
                     zerodha_sync.ensure_duckdb_schema(conn)
 
+                failed_root = root / "03_FAILED_OR_SKIPPED"
+                failed_root.mkdir(parents=True, exist_ok=True)
+
                 # Ingest Nifty Index subfolder
                 nifty_sub = inbox / "nifty_index"
                 if nifty_sub.exists() and any(nifty_sub.iterdir()):
-                    res = zerodha_sync.import_nifty_dir(conn, dir_path=str(nifty_sub))
+                    res = zerodha_sync.import_nifty_dir(
+                        conn,
+                        dir_path=str(nifty_sub),
+                        archive_dir=str(archive_root / "nifty_index"),
+                        failed_dir=str(failed_root),
+                    )
                     total_processed += res.get("processed", 0)
                     total_skipped += res.get("skipped", 0)
                     total_rows += res.get("rows", 0)
@@ -1402,7 +1472,12 @@ def process_drop_inbox(vault_root: Path = DEFAULT_VAULT_ROOT) -> Dict[str, Any]:
                 # Ingest NSE Bhavcopy subfolder
                 nse_sub = inbox / "nse_bhavcopy"
                 if nse_sub.exists() and any(nse_sub.iterdir()):
-                    res = zerodha_sync.import_nse_bhavcopy(conn, dir_path=str(nse_sub))
+                    res = zerodha_sync.import_nse_bhavcopy(
+                        conn,
+                        dir_path=str(nse_sub),
+                        archive_dir=str(archive_root / "nse_bhavcopy"),
+                        failed_dir=str(failed_root),
+                    )
                     total_processed += res.get("processed", 0)
                     total_skipped += res.get("skipped", 0)
                     total_rows += res.get("rows", 0)
@@ -1410,18 +1485,83 @@ def process_drop_inbox(vault_root: Path = DEFAULT_VAULT_ROOT) -> Dict[str, Any]:
                 # Ingest MCX Bhavcopy subfolder
                 mcx_sub = inbox / "mcx_bhavcopy"
                 if mcx_sub.exists() and any(mcx_sub.iterdir()):
-                    res = zerodha_sync.import_mcx_bhavcopy(conn, dir_path=str(mcx_sub))
+                    res = zerodha_sync.import_mcx_bhavcopy(
+                        conn,
+                        dir_path=str(mcx_sub),
+                        archive_dir=str(archive_root / "mcx_bhavcopy"),
+                        failed_dir=str(failed_root),
+                    )
                     total_processed += res.get("processed", 0)
                     total_skipped += res.get("skipped", 0)
                     total_rows += res.get("rows", 0)
 
-                # Ingest Zerodha Exports / API subfolder (Phase B)
+                # Route Zerodha Exports / API subfolder safely with strict bullion & symbol validation (Beta P0)
                 zerodha_sub = inbox / "zerodha_exports_or_api"
                 if zerodha_sub.exists() and any(zerodha_sub.iterdir()):
-                    res = zerodha_sync.import_nifty_dir(conn, dir_path=str(zerodha_sub))
-                    total_processed += res.get("processed", 0)
-                    total_skipped += res.get("skipped", 0)
-                    total_rows += res.get("rows", 0)
+                    for zf_path in sorted(zerodha_sub.iterdir()):
+                        if not zf_path.is_file():
+                            continue
+                        fname_upper = zf_path.name.upper()
+                        # Hard bullion quarantine before any importer runs
+                        if is_bullion_or_excluded(fname_upper):
+                            logger.warning(f"[DROP_INBOX] Quarantining excluded bullion export: {zf_path.name}")
+                            shutil.move(str(zf_path), str(failed_root / zf_path.name))
+                            total_skipped += 1
+                            continue
+                        try:
+                            with open(zf_path, "r", encoding="utf-8-sig", errors="ignore") as f:
+                                head = (f.readline() or "").upper() + " " + (f.readline() or "").upper()
+                        except Exception:
+                            head = ""
+                        if is_bullion_or_excluded(head):
+                            logger.warning(f"[DROP_INBOX] Quarantining bullion CSV content: {zf_path.name}")
+                            shutil.move(str(zf_path), str(failed_root / zf_path.name))
+                            total_skipped += 1
+                            continue
+                        # Only route explicitly NIFTY 50 index CSVs to import_nifty_dir; route bhavcopy formats to their importers
+                        if "TRADDT" in head or "TCKRSYMB" in head or ("SYMBOL" in head and "SERIES" in head):
+                            dest_sub = inbox / "nse_bhavcopy"
+                            dest_sub.mkdir(parents=True, exist_ok=True)
+                            shutil.move(str(zf_path), str(dest_sub / zf_path.name))
+                            res = zerodha_sync.import_nse_bhavcopy(
+                                conn,
+                                dir_path=str(dest_sub),
+                                archive_dir=str(archive_root / "nse_bhavcopy"),
+                                failed_dir=str(failed_root),
+                            )
+                            total_processed += res.get("processed", 0)
+                            total_skipped += res.get("skipped", 0)
+                            total_rows += res.get("rows", 0)
+                        elif "MCX" in head or any(u in head for u in ("CRUDEOIL", "NATURALGAS", "COPPER", "ZINC", "LEAD", "ALUMINIUM")):
+                            dest_sub = inbox / "mcx_bhavcopy"
+                            dest_sub.mkdir(parents=True, exist_ok=True)
+                            shutil.move(str(zf_path), str(dest_sub / zf_path.name))
+                            res = zerodha_sync.import_mcx_bhavcopy(
+                                conn,
+                                dir_path=str(dest_sub),
+                                archive_dir=str(archive_root / "mcx_bhavcopy"),
+                                failed_dir=str(failed_root),
+                            )
+                            total_processed += res.get("processed", 0)
+                            total_skipped += res.get("skipped", 0)
+                            total_rows += res.get("rows", 0)
+                        elif "NIFTY 50" in fname_upper or "NIFTY50" in fname_upper or "NIFTY_50" in fname_upper:
+                            dest_sub = inbox / "nifty_index"
+                            dest_sub.mkdir(parents=True, exist_ok=True)
+                            shutil.move(str(zf_path), str(dest_sub / zf_path.name))
+                            res = zerodha_sync.import_nifty_dir(
+                                conn,
+                                dir_path=str(dest_sub),
+                                archive_dir=str(archive_root / "nifty_index"),
+                                failed_dir=str(failed_root),
+                            )
+                            total_processed += res.get("processed", 0)
+                            total_skipped += res.get("skipped", 0)
+                            total_rows += res.get("rows", 0)
+                        else:
+                            logger.warning(f"[DROP_INBOX] Quarantining unrecognized Zerodha export (prevents NIFTY 50 overwrite): {zf_path.name}")
+                            shutil.move(str(zf_path), str(failed_root / zf_path.name))
+                            total_skipped += 1
             finally:
                 if conn:
                     try:

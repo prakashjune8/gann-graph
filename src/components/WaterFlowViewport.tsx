@@ -159,8 +159,15 @@ export const WaterFlowViewport: React.FC = () => {
       isDraggingRef.current = false;
       window.removeEventListener("mousemove", handleMouseMove);
       window.removeEventListener("mouseup", handleMouseUp);
+      window.removeEventListener("blur", cleanup);
       if (dragCleanupRef.current === cleanup) {
         dragCleanupRef.current = null;
+      }
+      // Reset didDragRef on next tick so same-tick click on streamRef is suppressed, while outside release never swallows next click (Alpha P1-5)
+      if (didDragRef.current) {
+        window.setTimeout(() => {
+          didDragRef.current = false;
+        }, 0);
       }
     };
 
@@ -171,6 +178,7 @@ export const WaterFlowViewport: React.FC = () => {
     dragCleanupRef.current = cleanup;
     window.addEventListener("mousemove", handleMouseMove);
     window.addEventListener("mouseup", handleMouseUp);
+    window.addEventListener("blur", cleanup);
   };
 
   const handleStreamMouseMove = (e: React.MouseEvent<HTMLDivElement>) => {

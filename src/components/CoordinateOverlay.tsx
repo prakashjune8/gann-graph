@@ -20,8 +20,13 @@ export const CoordinateOverlay: React.FC = () => {
   const chartMode = useGridState((s) => s.chartMode);
   const candles = useGridState((s) => s.candles);
   const worldYToPrice = useGridState((s) => s.worldYToPrice);
+  // Subscribe to pricePerUnit & basePrice so cursor price updates immediately on ₹/sq changes (Alpha P2-6)
+  const pricePerUnit = useGridState((s) => s.pricePerUnit);
+  const basePrice = useGridState((s) => s.basePrice);
   const showBottomAxis = useGridState((s) => s.showBottomAxis);
   const showLeftAxis = useGridState((s) => s.showLeftAxis);
+  void pricePerUnit;
+  void basePrice;
 
   const [isExpanded, setIsExpanded] = useState<boolean>(() => {
     if (typeof window === "undefined") return false;

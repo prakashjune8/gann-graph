@@ -12,8 +12,8 @@
  */
 import assert from "node:assert/strict";
 import { isBullionOrExcluded, isPermittedIndianInstrument } from "../src/utils/indianInstrumentFilter";
-import { detectGannSwings } from "../src/modules/autoscale-v2/SwingDetector";
-import { countIntradaySessionBarsBetween } from "../src/modules/time-cycles/TimeCycleEngine";
+import { detectGannSwings, computeDynamicSwingLookback } from "../src/modules/autoscale-v2/SwingDetector";
+import { countIntradaySessionBarsBetween, resolveDateForGridCol } from "../src/modules/time-cycles/TimeCycleEngine";
 import { formatInrPrice } from "../src/modules/line-tools/CoordinateReadoutFormatter";
 import { getTopRightHudRect } from "../src/utils/hudGeometry";
 import { sanitizeTransparentOverlayConfig } from "../src/modules/transparent-overlay/TransparentOverlayEngine";
@@ -72,6 +72,17 @@ function runAllTests(): void {
   const mcxTueStart = Date.UTC(2025, 0, 7, 9, 0, 0);
   const mcxBars = countIntradaySessionBarsBetween(mcxMonStart, mcxTueStart, 15, true);
   assert.equal(mcxBars, 58, `Expected 58 MCX 15m bars per session, got ${mcxBars}`);
+
+  // Future weekend timestamp must never project backwards (Gamma P1 regression)
+  const friClose = Date.UTC(2025, 0, 10, 15, 25, 0); // Fri 15:25 IST
+  const satMorn = Date.UTC(2025, 0, 11, 10, 0, 0);   // Sat 10:00 IST
+  const friToSatBars = countIntradaySessionBarsBetween(friClose, satMorn, 5, false);
+  assert.ok(friToSatBars > 0, `Expected positive Fri->Sat bar count, got ${friToSatBars}`);
+
+  // NaN / Infinity guards in resolveDateForGridCol & SwingDetector (Gamma P2 regressions)
+  assert.equal(resolveDateForGridCol(sampleCandles, Number.NaN, "1D"), "T+0");
+  assert.equal(computeDynamicSwingLookback(Number.NaN), 3);
+  assert.equal(computeDynamicSwingLookback(0.5), 1);
 
   // 4. INR price formatter
   assert.equal(formatInrPrice(0), "₹0");

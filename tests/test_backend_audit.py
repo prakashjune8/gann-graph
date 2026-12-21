@@ -128,6 +128,27 @@ class TestVaultBackupAndZipSlip(unittest.TestCase):
                 self.assertFalse(err_status["isHealthy"])
                 self.assertEqual(err_status["recordCount"], 0)
 
+    def test_export_full_vault_blocks_self_containment_and_folder_restore_preserves_json(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp) / "vault"
+            vault_manager.initialize_fresh_vault(vault_root=root)
+            (root / "script_workspaces.json").write_text('{"bySymbol": {"NIFTY 50": {}}}', encoding="utf-8")
+
+            # Self-containment must be blocked
+            self_res = vault_manager.export_full_vault(str(root / "05_BACKUPS"), vault_root=root)
+            self.assertFalse(self_res.get("success"))
+
+            # Export to external folder, then restore into a fresh vault and confirm JSON restored
+            ext_dir = Path(tmp) / "external_usb"
+            exp_res = vault_manager.export_full_vault(str(ext_dir), vault_root=root)
+            self.assertTrue(exp_res.get("success"), f"export_full_vault failed: {exp_res}")
+            backup_folder = Path(exp_res["targetPath"])
+
+            restored_root = Path(tmp) / "restored_vault"
+            rest_res = vault_manager.restore_vault(str(backup_folder), vault_root=restored_root)
+            self.assertTrue(rest_res.get("success"), f"restore_vault folder failed: {rest_res}")
+            self.assertTrue((restored_root / "script_workspaces.json").exists())
+
 
 class TestDesktopAtomicJsonPersistence(unittest.TestCase):
     def test_custom_timeframes_atomic_save_and_bak_recovery(self):

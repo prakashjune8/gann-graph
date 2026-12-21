@@ -1103,11 +1103,13 @@ export const DraftingToolbar: React.FC<DraftingToolbarProps> = ({
     const sym = (coordinatorState.activeSymbol || "NIFTY 50").trim().toUpperCase();
     setActiveSymbolInStore(sym);
     setIsMoreMenuOpen(false);
-    if (useGridState.getState().candles.length > 0) {
+    const st0 = useGridState.getState();
+    if (st0.candles.length > 0 && !st0.isScriptSwitchInFlight) {
       hydrateTieredSeedsFromDisk(sym);
     }
     const t = setTimeout(() => {
-      if (useGridState.getState().candles.length > 0) {
+      const st1 = useGridState.getState();
+      if (st1.candles.length > 0 && !st1.isScriptSwitchInFlight) {
         hydrateTieredSeedsFromDisk(sym);
       }
     }, 120);
@@ -2813,8 +2815,17 @@ export const DraftingToolbar: React.FC<DraftingToolbarProps> = ({
                 const savedUndo = [...before.undoStack];
                 const savedRedo = [...before.redoStack];
                 DataDisplayCoordinator.saveActiveWorkspaceIfLoaded();
-                await DataDisplayCoordinator.initializeStartupData();
-                if (useGridState.getState().activeSymbol === prevSym && (savedUndo.length > 0 || savedRedo.length > 0)) {
+                const reloadRes = await DataDisplayCoordinator.initializeStartupData();
+                const after = useGridState.getState();
+                if (
+                  reloadRes?.success &&
+                  !reloadRes.superseded &&
+                  after.activeSymbol === prevSym &&
+                  after.candles.length > 0 &&
+                  after.undoStack.length === 0 &&
+                  after.redoStack.length === 0 &&
+                  (savedUndo.length > 0 || savedRedo.length > 0)
+                ) {
                   useGridState.setState({ undoStack: savedUndo, redoStack: savedRedo });
                 }
               }}

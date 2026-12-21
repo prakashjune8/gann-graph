@@ -103,6 +103,7 @@ class DataDisplayCoordinatorEngine {
     useGridState.setState({ isScriptSwitchInFlight: false });
     this.state = {
       ...this.state,
+      isVaultActive: false,
       rawBars: [],
       displayCandles: [],
       displaySwings: [],
@@ -635,6 +636,12 @@ class DataDisplayCoordinatorEngine {
       redoStack: [],
       customAngles: [],
       lineDrawings: [],
+      tieredSeeds: [],
+      lowestSeed: null,
+      highestSeed: null,
+      customSeeds: [],
+      activeTieredSeedPick: null,
+      seedPlacementBanner: null,
       swingPoints: [],
       selectedLineId: null,
       hoveredLineId: null,
@@ -740,11 +747,25 @@ class DataDisplayCoordinatorEngine {
           if (typeof localStorage !== "undefined") {
             localStorage.setItem("gann_active_timeframe", newTimeframe);
           }
+          // If a symbol switch was superseded mid-flight by this timeframe click, complete workspace hydration & clear switch flag (Delta P1)
+          const stNow = useGridState.getState();
+          if (stNow.isScriptSwitchInFlight) {
+            const ws = isWorkspaceResetInSession(sym) ? null : loadScriptWorkspace(sym);
+            clearWorkspaceResetFlag(sym);
+            if (ws) {
+              stNow.applyScriptWorkspaceSnapshot(ws);
+            }
+            this.loadedWorkspaceSymbol = sym;
+            useGridState.setState({ isScriptSwitchInFlight: false });
+          }
           if (this.loadedWorkspaceSymbol === sym && this.canPersistWorkspace()) {
             useGridState.getState().saveCurrentScriptWorkspace(sym, newTimeframe);
           }
         } else if (!res.success && this.state.activeSymbol === sym && this.state.activeTimeframe === newTimeframe) {
           // Keep toolbar activeTimeframe aligned with cleared empty-state prompt so UI and canvas never desync (P1-3)
+          if (useGridState.getState().isScriptSwitchInFlight) {
+            useGridState.setState({ isScriptSwitchInFlight: false });
+          }
           this.state = { ...this.state, activeTimeframe: newTimeframe, isLoading: false };
           this.notify();
         }
@@ -824,8 +845,18 @@ class DataDisplayCoordinatorEngine {
     freshGrid.setSwingPoints(swings);
     this.state = { ...this.state, displaySwings: swings };
     this.notify();
+    if (dispatched.success && freshGrid.isScriptSwitchInFlight) {
+      const symNow = this.state.activeSymbol;
+      const ws = isWorkspaceResetInSession(symNow) ? null : loadScriptWorkspace(symNow);
+      clearWorkspaceResetFlag(symNow);
+      if (ws) {
+        freshGrid.applyScriptWorkspaceSnapshot(ws);
+      }
+      this.loadedWorkspaceSymbol = symNow;
+      useGridState.setState({ isScriptSwitchInFlight: false });
+    }
     if (dispatched.success && this.loadedWorkspaceSymbol === this.state.activeSymbol && this.canPersistWorkspace()) {
-      freshGrid.saveCurrentScriptWorkspace(this.state.activeSymbol, newTimeframe);
+      useGridState.getState().saveCurrentScriptWorkspace(this.state.activeSymbol, newTimeframe);
     }
     return { ...dispatched, swingCount: swings.length };
   }
@@ -918,8 +949,10 @@ class DataDisplayCoordinatorEngine {
       typeof window !== "undefined" ? window.innerHeight : 900
     );
 
-    const candles = gridStore.candles;
-    const swings = gridStore.swingPoints;
+    // Re-read fresh Zustand snapshot after loadSampleDataset() so stale pre-mutation candles never overwrite sample (Delta P1)
+    const freshSampleGrid = useGridState.getState();
+    const candles = freshSampleGrid.candles;
+    const swings = freshSampleGrid.swingPoints;
 
     return this.dispatchToChart(
       "NIFTY 50 (Sample)",

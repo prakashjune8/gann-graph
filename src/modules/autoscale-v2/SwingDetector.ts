@@ -53,7 +53,7 @@ export function parseTimeframeToMinutes(
   sessionMinutes: number = STANDARD_SESSION_MINUTES
 ): ParsedTimeframeDetails {
   if (typeof timeframeOrLookback === "number") {
-    const mins = Math.max(0.1, timeframeOrLookback);
+    const mins = Number.isFinite(timeframeOrLookback) ? Math.max(0.1, timeframeOrLookback) : sessionMinutes;
     const isIntra = mins < sessionMinutes;
     return {
       barMinutes: mins,
@@ -135,9 +135,10 @@ export function computeDynamicSwingLookback(
   candleCount?: number,
   sessionMinutes: number = STANDARD_SESSION_MINUTES
 ): number {
-  if (typeof timeframeOrLookback === "number" && Number.isFinite(timeframeOrLookback) && timeframeOrLookback >= 1) {
-    // Respect explicit numeric lookback with safe upper clamp (eliminates 50 vs 51 discontinuity)
-    const nominal = Math.min(50, Math.round(timeframeOrLookback));
+  if (typeof timeframeOrLookback === "number") {
+    // Handle all numeric inputs cleanly including NaN / sub-1 values (Gamma P2)
+    if (!Number.isFinite(timeframeOrLookback)) return 3;
+    const nominal = Math.max(1, Math.min(50, Math.round(timeframeOrLookback)));
     if (candleCount !== undefined && Number.isFinite(candleCount) && candleCount > 0) {
       const maxSafe = Math.max(1, Math.floor((candleCount - 1) / 2));
       return Math.min(nominal, maxSafe);

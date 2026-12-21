@@ -64,9 +64,15 @@ export function countIntradaySessionBarsBetween(
   const baseDay = startOfDayMs(baseWcMs);
   const targetDay = startOfDayMs(targetWcMs);
   const tradingDays = weekdaysAfterThrough(baseDay, targetDay);
-  const baseIdx = Math.min(barsPerDay - 1, Math.floor(barPosInDay(baseWcMs)));
+  const baseDow = new Date(baseDay).getUTCDay();
   const targetDow = new Date(targetDay).getUTCDay();
-  // Target on a weekend collapses to the session open of the next trading day boundary (no phantom bars)
-  const targetIdx = targetDow === 0 || targetDow === 6 ? 0 : barPosInDay(targetWcMs);
+  const baseIsWeekend = baseDow === 0 || baseDow === 6;
+  const targetIsWeekend = targetDow === 0 || targetDow === 6;
+  if (baseIsWeekend && targetIsWeekend && tradingDays === 0) {
+    return 0;
+  }
+  const baseIdx = baseIsWeekend ? 0 : Math.min(barsPerDay - 1, Math.floor(barPosInDay(baseWcMs)));
+  // Target on a weekend rolls forward to Monday session open (barsPerDay boundary after last weekday — Gamma P1)
+  const targetIdx = targetIsWeekend ? barsPerDay : barPosInDay(targetWcMs);
   return tradingDays * barsPerDay + (targetIdx - baseIdx);
 }

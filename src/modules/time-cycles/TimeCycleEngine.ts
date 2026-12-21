@@ -630,8 +630,8 @@ export function resolveDateForGridCol(
   timePerUnit: string = "1D",
   symbol?: string
 ): string {
-  if (!candles || candles.length === 0 || gridCol < 0) {
-    return `T+${Math.max(0, Math.round(gridCol))}`;
+  if (!candles || candles.length === 0 || !Number.isFinite(gridCol) || gridCol < 0) {
+    return !Number.isFinite(gridCol) ? "T+0" : `T+${Math.max(0, Math.round(gridCol))}`;
   }
 
   const tfMinutes = getTimeframeMinutes(timePerUnit) ?? 1440;
@@ -921,7 +921,7 @@ export function computeImportantDateMarkers(params: {
   const firstDt = new Date(firstParsed.ms);
   const firstYear = firstDt.getUTCFullYear();
   const firstMonth = firstDt.getUTCMonth();
-  const isMcxIntraday = isIntraday ? detectMcxIntradaySession(candles) : false;
+  const isMcxIntraday = isIntraday ? detectMcxIntradaySession(candles, activeSymbol) : false;
   const sessionStartMin = isMcxIntraday ? 9 * 60 : 9 * 60 + 15;
   const sessionEndMin = isMcxIntraday ? 23 * 60 + 30 : 15 * 60 + 30;
   const intradayBarsPerDay = isIntraday
@@ -961,10 +961,12 @@ export function computeImportantDateMarkers(params: {
       }
       return null;
     }
-    // Intraday future projection beyond latest candle anchored to session open (lastParsed.col — P1-5)
-    // Post-Friday weekend dates (wdForward === 0) project forward to Monday open (effectiveWd = 1)
+    // Intraday future projection beyond latest candle anchored to session open (lastParsed.col — P1-5, Gamma P1)
+    // Weekend target dates roll forward to Monday open instead of snapping backward to Friday
     const wdForward = countWeekdaysForward(maxMs, targetDayMs);
-    const effectiveWd = wdForward > 0 ? wdForward : 1;
+    const targetDow = new Date(targetDayMs).getUTCDay();
+    const isTargetWeekend = targetDow === 0 || targetDow === 6;
+    const effectiveWd = isTargetWeekend ? wdForward + 1 : Math.max(1, wdForward);
     const col = Math.max(0, lastParsed.col + effectiveWd * intradayBarsPerDay);
     return { col, date: targetDateStr };
   };
@@ -1079,14 +1081,22 @@ export function computeImportantDateMarkers(params: {
     }
   }
 
-  if (manualSeeds.length === 0 && (!tieredSeeds || tieredSeeds.length === 0 || isHTFTimeframe(activeTf))) {
+  // Strict HTF vs INTRADAY lane isolation on legacy fallback (Gamma P1)
+  if (manualSeeds.length === 0 && !Array.isArray(tieredSeeds)) {
+    const activeIsHtf = isHTFTimeframe(activeTf);
     if (lowestSeed?.date) {
-      const ms = parseISODateUTC(lowestSeed.date);
-      if (ms !== null) pushUniqueSeed(ms, "L");
+      const seedIsHtf = !lowestSeed.exactTimeframe || isHTFTimeframe(lowestSeed.exactTimeframe);
+      if (seedIsHtf === activeIsHtf) {
+        const ms = parseISODateUTC(lowestSeed.date);
+        if (ms !== null) pushUniqueSeed(ms, "L");
+      }
     }
     if (highestSeed?.date) {
-      const ms = parseISODateUTC(highestSeed.date);
-      if (ms !== null) pushUniqueSeed(ms, "H");
+      const seedIsHtf = !highestSeed.exactTimeframe || isHTFTimeframe(highestSeed.exactTimeframe);
+      if (seedIsHtf === activeIsHtf) {
+        const ms = parseISODateUTC(highestSeed.date);
+        if (ms !== null) pushUniqueSeed(ms, "H");
+      }
     }
   }
 

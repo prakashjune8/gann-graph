@@ -350,8 +350,9 @@ export function computeMaster360ScreenBounds(params: {
     direction === "DOWN" ? anchor.anchorPrice - tilePriceSpan * pRep : anchor.anchorPrice;
   const geomPriceHigh =
     direction === "DOWN" ? anchor.anchorPrice : anchor.anchorPrice + tilePriceSpan * pRep;
+  const clampedPriceLow = Math.max(0, geomPriceLow);
 
-  const outerBL = worldToScreen(baseColStart * baseUnit, priceToWorldY(geomPriceLow));
+  const outerBL = worldToScreen(baseColStart * baseUnit, priceToWorldY(clampedPriceLow));
   const outerTR = worldToScreen(overallColEnd * baseUnit, priceToWorldY(geomPriceHigh));
   const rectLeft = outerBL.x;
   const rectRight = outerTR.x;
@@ -367,7 +368,7 @@ export function computeMaster360ScreenBounds(params: {
     rectBottom,
     colStart: baseColStart,
     colEnd: overallColEnd,
-    priceLow: geomPriceLow,
+    priceLow: clampedPriceLow,
     priceHigh: geomPriceHigh,
     scaleFactor,
     timeRepeat: tRep,
@@ -452,14 +453,20 @@ export function renderMaster360CircleSheet(params: {
 
   const baseColStart = safeQ1(anchor.anchorCol);
   const overallColEnd = baseColStart + tileGridCols * tRep;
-  // Use unclipped world geometry for DOWN mode so ±45° diagonals keep true 1:1 slope; Q1 clip hides < ₹0
+  // Affine unclipped world-Y projection so DOWN-mode tiles crossing ₹0 keep exact 1:1 ±45° slope while Q1 clip hides < ₹0 (Gamma P0)
+  const yZeroWorld = priceToWorldY(0);
+  const refDeltaPrice = Math.max(1, safePpu);
+  const worldYPerPrice = (priceToWorldY(refDeltaPrice) - yZeroWorld) / refDeltaPrice;
+  const unclippedPriceToWorldY = (p: number): number =>
+    p >= 0 ? priceToWorldY(p) : yZeroWorld + p * worldYPerPrice;
+
   const geomPriceLow =
     direction === "DOWN" ? anchor.anchorPrice - tilePriceSpan * pRep : anchor.anchorPrice;
   const geomPriceHigh =
     direction === "DOWN" ? anchor.anchorPrice : anchor.anchorPrice + tilePriceSpan * pRep;
 
-  const outerBL = worldToScreen(baseColStart * baseUnit, priceToWorldY(geomPriceLow));
-  const outerTR = worldToScreen(overallColEnd * baseUnit, priceToWorldY(geomPriceHigh));
+  const outerBL = worldToScreen(baseColStart * baseUnit, unclippedPriceToWorldY(geomPriceLow));
+  const outerTR = worldToScreen(overallColEnd * baseUnit, unclippedPriceToWorldY(geomPriceHigh));
 
   const overallLeft = outerBL.x;
   const overallRight = outerTR.x;
