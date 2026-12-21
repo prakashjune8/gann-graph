@@ -2272,8 +2272,15 @@ export const DraftingToolbar: React.FC<DraftingToolbarProps> = ({
               >
                 {getLabel("overlays.sec.AXIS_RULERS", "AXIS RULERS")}
               </div>
-              <div style={{ display: "grid", gridTemplateColumns: "repeat(4, 1fr)", gap: "4px" }}>
+              <div
+                role="group"
+                aria-label="Axis Rulers"
+                style={{ display: "grid", gridTemplateColumns: "repeat(4, 1fr)", gap: "4px" }}
+              >
                 <button
+                  type="button"
+                  aria-pressed={showTopAxis}
+                  aria-label="Top Axis Ruler"
                   onClick={toggleTopAxis}
                   onContextMenu={onRenameContext("overlays.axis.TOP", "Top", "Top Axis Ruler Toggle")}
                   title="Toggle Top Axis Ruler (Right-click to rename)"
@@ -2282,6 +2289,10 @@ export const DraftingToolbar: React.FC<DraftingToolbarProps> = ({
                     padding: "4px 4px",
                     fontSize: "9.5px",
                     justifyContent: "center",
+                    minWidth: 0,
+                    overflow: "hidden",
+                    textOverflow: "ellipsis",
+                    whiteSpace: "nowrap",
                     backgroundColor: showTopAxis ? "#E8F5E9" : "#FFFFFF",
                     borderColor: showTopAxis ? "#2E7D32" : "rgba(74, 120, 102, 0.35)",
                     color: showTopAxis ? "#1B5E20" : "#777",
@@ -2291,6 +2302,9 @@ export const DraftingToolbar: React.FC<DraftingToolbarProps> = ({
                   {getLabel("overlays.axis.TOP", "Top")}
                 </button>
                 <button
+                  type="button"
+                  aria-pressed={showBottomAxis}
+                  aria-label="Bottom Axis Ruler"
                   onClick={toggleBottomAxis}
                   onContextMenu={onRenameContext("overlays.axis.BTM", "Btm", "Bottom Axis Ruler Toggle")}
                   title="Toggle Bottom Axis Ruler (Right-click to rename)"
@@ -2299,6 +2313,10 @@ export const DraftingToolbar: React.FC<DraftingToolbarProps> = ({
                     padding: "4px 4px",
                     fontSize: "9.5px",
                     justifyContent: "center",
+                    minWidth: 0,
+                    overflow: "hidden",
+                    textOverflow: "ellipsis",
+                    whiteSpace: "nowrap",
                     backgroundColor: showBottomAxis ? "#E8F5E9" : "#FFFFFF",
                     borderColor: showBottomAxis ? "#2E7D32" : "rgba(74, 120, 102, 0.35)",
                     color: showBottomAxis ? "#1B5E20" : "#777",
@@ -2308,6 +2326,9 @@ export const DraftingToolbar: React.FC<DraftingToolbarProps> = ({
                   {getLabel("overlays.axis.BTM", "Btm")}
                 </button>
                 <button
+                  type="button"
+                  aria-pressed={showLeftAxis}
+                  aria-label="Left Axis Ruler"
                   onClick={toggleLeftAxis}
                   onContextMenu={onRenameContext("overlays.axis.LEFT", "Left", "Left Axis Ruler Toggle")}
                   title="Toggle Left Axis Ruler (Right-click to rename)"
@@ -2316,6 +2337,10 @@ export const DraftingToolbar: React.FC<DraftingToolbarProps> = ({
                     padding: "4px 4px",
                     fontSize: "9.5px",
                     justifyContent: "center",
+                    minWidth: 0,
+                    overflow: "hidden",
+                    textOverflow: "ellipsis",
+                    whiteSpace: "nowrap",
                     backgroundColor: showLeftAxis ? "#E8F5E9" : "#FFFFFF",
                     borderColor: showLeftAxis ? "#2E7D32" : "rgba(74, 120, 102, 0.35)",
                     color: showLeftAxis ? "#1B5E20" : "#777",
@@ -2325,6 +2350,9 @@ export const DraftingToolbar: React.FC<DraftingToolbarProps> = ({
                   {getLabel("overlays.axis.LEFT", "Left")}
                 </button>
                 <button
+                  type="button"
+                  aria-pressed={showRightAxis}
+                  aria-label="Right Axis Ruler"
                   onClick={toggleRightAxis}
                   onContextMenu={onRenameContext("overlays.axis.RIGHT", "Right", "Right Axis Ruler Toggle")}
                   title="Toggle Right Axis Ruler (Right-click to rename)"
@@ -2333,6 +2361,10 @@ export const DraftingToolbar: React.FC<DraftingToolbarProps> = ({
                     padding: "4px 4px",
                     fontSize: "9.5px",
                     justifyContent: "center",
+                    minWidth: 0,
+                    overflow: "hidden",
+                    textOverflow: "ellipsis",
+                    whiteSpace: "nowrap",
                     backgroundColor: showRightAxis ? "#E8F5E9" : "#FFFFFF",
                     borderColor: showRightAxis ? "#2E7D32" : "rgba(74, 120, 102, 0.35)",
                     color: showRightAxis ? "#1B5E20" : "#777",
@@ -2342,35 +2374,51 @@ export const DraftingToolbar: React.FC<DraftingToolbarProps> = ({
                   {getLabel("overlays.axis.RIGHT", "Right")}
                 </button>
               </div>
-              <button
-                onClick={toggleAxisTransparency}
-                onContextMenu={onRenameContext(
-                  isAxisTransparent ? "overlays.axis.TRANSPARENT" : "overlays.axis.SOLID",
-                  isAxisTransparent ? "Transparent Axes" : "Solid Axes",
-                  isAxisTransparent ? "Transparent Axes Label" : "Solid Axes Label"
-                )}
-                title="Toggle Solid / Transparent Axis Rulers (Right-click to rename)"
-                style={{
-                  ...buttonStyle,
-                  display: "flex",
-                  alignItems: "center",
-                  width: "100%",
-                  justifyContent: "space-between",
-                  padding: "4px 8px",
-                  fontSize: "9.5px",
-                  backgroundColor: isAxisTransparent ? "#E8F5E9" : "#FFFFFF",
-                  borderColor: isAxisTransparent ? "#2E7D32" : "rgba(74, 120, 102, 0.35)",
-                  color: isAxisTransparent ? "#1B5E20" : "#555",
-                  fontWeight: isAxisTransparent ? "bold" : "normal",
-                }}
-              >
-                <span>
-                  {isAxisTransparent
-                    ? `🌓 ${getLabel("overlays.axis.TRANSPARENT", "Transparent Axes")}`
-                    : `🌔 ${getLabel("overlays.axis.SOLID", "Solid Axes")}`}
-                </span>
-                <span>Toggle</span>
-              </button>
+              {(() => {
+                const anyAxisVisible = showTopAxis || showBottomAxis || showLeftAxis || showRightAxis;
+                return (
+                  <button
+                    type="button"
+                    disabled={!anyAxisVisible}
+                    aria-pressed={isAxisTransparent}
+                    aria-label="Toggle Transparent Axis Rulers"
+                    onClick={toggleAxisTransparency}
+                    onContextMenu={onRenameContext(
+                      isAxisTransparent ? "overlays.axis.TRANSPARENT" : "overlays.axis.SOLID",
+                      isAxisTransparent ? "Transparent Axes" : "Solid Axes",
+                      isAxisTransparent ? "Transparent Axes Label" : "Solid Axes Label"
+                    )}
+                    title={
+                      anyAxisVisible
+                        ? "Toggle Solid / Transparent Axis Rulers (Right-click to rename)"
+                        : "All 4 axis rulers are currently hidden — enable at least one ruler to toggle transparency"
+                    }
+                    style={{
+                      ...buttonStyle,
+                      display: "flex",
+                      alignItems: "center",
+                      width: "100%",
+                      justifyContent: "space-between",
+                      padding: "4px 8px",
+                      fontSize: "9.5px",
+                      opacity: anyAxisVisible ? 1 : 0.55,
+                      cursor: anyAxisVisible ? "pointer" : "not-allowed",
+                      backgroundColor: isAxisTransparent && anyAxisVisible ? "#E8F5E9" : "#FFFFFF",
+                      borderColor: isAxisTransparent && anyAxisVisible ? "#2E7D32" : "rgba(74, 120, 102, 0.35)",
+                      color: isAxisTransparent && anyAxisVisible ? "#1B5E20" : "#555",
+                      fontWeight: isAxisTransparent && anyAxisVisible ? "bold" : "normal",
+                    }}
+                  >
+                    <span style={{ overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
+                      <span aria-hidden="true">{isAxisTransparent ? "🌓 " : "🌔 "}</span>
+                      {isAxisTransparent
+                        ? getLabel("overlays.axis.TRANSPARENT", "Transparent Axes")
+                        : getLabel("overlays.axis.SOLID", "Solid Axes")}
+                    </span>
+                    <span style={{ flexShrink: 0 }}>{anyAxisVisible ? "Toggle" : "Hidden"}</span>
+                  </button>
+                );
+              })()}
 
             </div>
           )}

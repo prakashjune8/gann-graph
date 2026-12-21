@@ -197,6 +197,7 @@ const wsTouchedLineDrawingsSymbols = new Set<string>();
 const wsTouchedMeasurementScaleSymbols = new Set<string>();
 const wsTouchedChartModeSymbols = new Set<string>();
 const wsTouchedSwingVisualizerSymbols = new Set<string>();
+const wsTouchedAxisRulersSymbols = new Set<string>();
 const wsSessionResetSymbols = new Set<string>();
 
 export function markScaleTouchedForSymbol(symbol: string): void {
@@ -245,6 +246,13 @@ export function markSwingVisualizerTouchedForSymbol(symbol: string): void {
   const key = normalizeSymbol(symbol);
   if (key && !isExcludedSymbol(key) && !wsHydratedFromDesktop) {
     wsTouchedSwingVisualizerSymbols.add(key);
+  }
+}
+
+export function markAxisRulersTouchedForSymbol(symbol: string): void {
+  const key = normalizeSymbol(symbol);
+  if (key && !isExcludedSymbol(key) && !wsHydratedFromDesktop) {
+    wsTouchedAxisRulersSymbols.add(key);
   }
 }
 
@@ -349,6 +357,11 @@ async function hydrateWorkspacesFromDesktopDisk(): Promise<void> {
             transparentOverlay: sanitizeTransparentOverlayConfig((snap as ScriptWorkspaceSnapshot).transparentOverlay),
             master360Circle: sanitizeMaster360CircleConfig((snap as ScriptWorkspaceSnapshot).master360Circle),
             measurementScaleMode: sanitizeMeasurementScaleMode((snap as ScriptWorkspaceSnapshot).measurementScaleMode),
+            showTopAxis: (snap as ScriptWorkspaceSnapshot).showTopAxis !== false,
+            showBottomAxis: (snap as ScriptWorkspaceSnapshot).showBottomAxis !== false,
+            showLeftAxis: (snap as ScriptWorkspaceSnapshot).showLeftAxis !== false,
+            showRightAxis: (snap as ScriptWorkspaceSnapshot).showRightAxis !== false,
+            isAxisTransparent: (snap as ScriptWorkspaceSnapshot).isAxisTransparent === true,
           };
         }
       }
@@ -392,6 +405,26 @@ async function hydrateWorkspacesFromDesktopDisk(): Promise<void> {
                 wsTouchedSwingVisualizerSymbols.has(dirtySym) || Boolean(loc.showSwingVisualizer)
                   ? Boolean(loc.showSwingVisualizer)
                   : Boolean(diskBase.showSwingVisualizer),
+              showTopAxis:
+                wsTouchedAxisRulersSymbols.has(dirtySym) || loc.showTopAxis === false
+                  ? loc.showTopAxis !== false
+                  : diskBase.showTopAxis !== false,
+              showBottomAxis:
+                wsTouchedAxisRulersSymbols.has(dirtySym) || loc.showBottomAxis === false
+                  ? loc.showBottomAxis !== false
+                  : diskBase.showBottomAxis !== false,
+              showLeftAxis:
+                wsTouchedAxisRulersSymbols.has(dirtySym) || loc.showLeftAxis === false
+                  ? loc.showLeftAxis !== false
+                  : diskBase.showLeftAxis !== false,
+              showRightAxis:
+                wsTouchedAxisRulersSymbols.has(dirtySym) || loc.showRightAxis === false
+                  ? loc.showRightAxis !== false
+                  : diskBase.showRightAxis !== false,
+              isAxisTransparent:
+                wsTouchedAxisRulersSymbols.has(dirtySym) || loc.isAxisTransparent === true
+                  ? loc.isAxisTransparent === true
+                  : diskBase.isAxisTransparent === true,
               pricePerUnit: useLocalScale
                 ? clampPersistedScale(loc.pricePerUnit)
                 : clampPersistedScale(diskBase.pricePerUnit),
@@ -494,6 +527,7 @@ async function hydrateWorkspacesFromDesktopDisk(): Promise<void> {
       wsTouchedMeasurementScaleSymbols.clear();
       wsTouchedChartModeSymbols.clear();
       wsTouchedSwingVisualizerSymbols.clear();
+      wsTouchedAxisRulersSymbols.clear();
       wsHydratedFromDesktop = true;
       if (hadDirty) {
         flushWorkspacesToDesktopDisk();
@@ -633,6 +667,11 @@ export function saveScriptWorkspace(symbol: string, snap: ScriptWorkspaceSnapsho
     showMonthlyImportantDays: Object.values(cleanMonthlyZones).some(Boolean),
     monthlyImportantLookbackMonths: sanitizeMonthlyLookbackMonths(snap.monthlyImportantLookbackMonths),
     monthlyImportantMode: sanitizeMonthlyImportantMode(snap.monthlyImportantMode),
+    showTopAxis: snap.showTopAxis !== false,
+    showBottomAxis: snap.showBottomAxis !== false,
+    showLeftAxis: snap.showLeftAxis !== false,
+    showRightAxis: snap.showRightAxis !== false,
+    isAxisTransparent: snap.isAxisTransparent === true,
     lowestSeed: snap.lowestSeed,
     highestSeed: snap.highestSeed,
     customSeeds: snap.customSeeds || [],
@@ -686,7 +725,8 @@ export function saveScriptWorkspace(symbol: string, snap: ScriptWorkspaceSnapsho
     all[key] ||
     wsTouchedScaleSymbols.has(key) ||
     wsTouchedCustomAnglesSymbols.has(key) ||
-    wsTouchedSwingVisualizerSymbols.has(key)
+    wsTouchedSwingVisualizerSymbols.has(key) ||
+    wsTouchedAxisRulersSymbols.has(key)
   ) {
     // Reserve wsClearedSymbols strictly for explicit clearScriptWorkspace so pre-hydration toggles never wipe unseen disk work (P0-4)
     all[key] = sanitizedSnap;
@@ -776,6 +816,11 @@ export function loadScriptWorkspace(symbol: string): ScriptWorkspaceSnapshot | n
       scaleLockMode: "AUTO_FIT",
     }),
     chartMode: cleanChartMode,
+    showTopAxis: snap?.showTopAxis !== false,
+    showBottomAxis: snap?.showBottomAxis !== false,
+    showLeftAxis: snap?.showLeftAxis !== false,
+    showRightAxis: snap?.showRightAxis !== false,
+    isAxisTransparent: snap?.isAxisTransparent === true,
     xAxisTimeMode: sanitizeXAxisTimeMode(snap?.xAxisTimeMode),
     pricePerUnit: safePricePerUnit,
     autoFitY: migratedAutoFitY,
@@ -827,6 +872,7 @@ export function clearScriptWorkspace(symbol: string): void {
     wsDirtyChartModeSymbols.add(key);
     wsTouchedChartModeSymbols.add(key);
     wsTouchedSwingVisualizerSymbols.add(key);
+    wsTouchedAxisRulersSymbols.add(key);
     wsClearedSymbols.add(key);
     wsDirtySymbols.delete(key);
   }

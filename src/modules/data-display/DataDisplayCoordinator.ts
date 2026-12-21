@@ -629,6 +629,7 @@ class DataDisplayCoordinatorEngine {
     // Synchronously clear Undo/Redo stacks and outgoing symbol's drawings before switching activeSymbol
     // so an in-flight Ctrl+Z or store mutation can never write Script A's drawings under Script B's key (P0-4, P0-5)
     useGridState.setState({
+      isScriptSwitchInFlight: true,
       undoStack: [],
       redoStack: [],
       customAngles: [],
@@ -639,6 +640,11 @@ class DataDisplayCoordinatorEngine {
       activeLineTool: "NONE",
       chartMode: savedWorkspace ? sanitizeChartMode(savedWorkspace.chartMode) : getChartModeForSymbol(symbol),
       showSwingVisualizer: Boolean(savedWorkspace?.showSwingVisualizer),
+      showTopAxis: savedWorkspace?.showTopAxis !== false,
+      showBottomAxis: savedWorkspace?.showBottomAxis !== false,
+      showLeftAxis: savedWorkspace?.showLeftAxis !== false,
+      showRightAxis: savedWorkspace?.showRightAxis !== false,
+      isAxisTransparent: savedWorkspace?.isAxisTransparent === true,
       measurementScaleMode: sanitizeMeasurementScaleMode(savedWorkspace?.measurementScaleMode),
     });
     gridStore.setActiveSymbol(symbol);
@@ -675,6 +681,7 @@ class DataDisplayCoordinatorEngine {
     if (res.success && latestWorkspace) {
       gridStore.applyScriptWorkspaceSnapshot(latestWorkspace);
       this.loadedWorkspaceSymbol = symbol;
+      useGridState.setState({ isScriptSwitchInFlight: false });
       const updated = useGridState.getState();
       updated.jumpToLatest(
         updated.screenWidth || window.innerWidth,
@@ -683,6 +690,7 @@ class DataDisplayCoordinatorEngine {
     } else if (res.success) {
       gridStore.resetWorkspaceToPureBarGraph();
       this.loadedWorkspaceSymbol = symbol;
+      useGridState.setState({ isScriptSwitchInFlight: false });
       const updated = useGridState.getState();
       updated.jumpToLatest(
         updated.screenWidth || window.innerWidth,
@@ -691,6 +699,7 @@ class DataDisplayCoordinatorEngine {
     } else {
       // Target vault query failed/0-records: reset visual workspace but keep loadedWorkspaceSymbol = null so disk is never wiped (P0-1)
       this.loadedWorkspaceSymbol = null;
+      useGridState.setState({ isScriptSwitchInFlight: false });
       gridStore.resetWorkspaceToPureBarGraph();
     }
     return res;

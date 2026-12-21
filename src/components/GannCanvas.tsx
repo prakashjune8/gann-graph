@@ -2016,7 +2016,8 @@ export const GannCanvas: React.FC = () => {
         : 1;
     const majorStep = Math.max(subdivisions, tickStep);
 
-    // 1. LEFT PRICE TRACK (Y-AXIS - Strictly positive Y >= 0, Clipped to [mainTop, mainBottom], Batched Ticks, Spaced Labels)
+    // 1. LEFT PRICE TRACK (Y-AXIS - Strictly positive Y >= 0, Clipped to [mainTop, mainBottom], World-Anchored Labels, ₹0 Origin Preserved)
+    const yLabelStep = majorStep * Math.max(1, Math.ceil(16 / Math.max(1, majorStep * scaledBase)));
     if (showLeftAxis) {
       const axisY = Math.round(pan.y);
       const rulerBottom = axisY >= 0 ? Math.min(mainBottom, axisY) : 0;
@@ -2032,13 +2033,14 @@ export const GannCanvas: React.FC = () => {
         ctx.strokeStyle = rulerBorder;
         ctx.lineWidth = 1.2;
         ctx.beginPath();
-        ctx.moveTo(Math.round(leftRulerWidth) + 0.5, mainTop);
-        ctx.lineTo(Math.round(leftRulerWidth) + 0.5, mainBottom);
+        ctx.moveTo(Math.round(leftRulerWidth) - 0.5, mainTop);
+        ctx.lineTo(Math.round(leftRulerWidth) - 0.5, mainBottom);
         ctx.stroke();
 
         const effectiveStartRow = Math.max(0, startRow);
         const firstStepRow = Math.ceil(effectiveStartRow / tickStep) * tickStep;
         const firstMajorRow = Math.ceil(effectiveStartRow / majorStep) * majorStep;
+        const firstYLabelRow = Math.ceil(effectiveStartRow / yLabelStep) * yLabelStep;
 
         if (tickStep < subdivisions) {
           ctx.strokeStyle = minorTickStroke;
@@ -2047,7 +2049,7 @@ export const GannCanvas: React.FC = () => {
           for (let row = firstStepRow; row <= endRow; row += tickStep) {
             if (row % subdivisions === 0) continue;
             const sy = Math.round(pan.y - row * scaledBase) + 0.5;
-            if (sy < mainTop || sy > mainBottom || sy > rulerBottom) continue;
+            if (sy < mainTop || sy > mainBottom || sy > rulerBottom + 0.5) continue;
             const tickLength = row % 2 === 0 ? 5 : 3;
             ctx.moveTo(leftRulerWidth, sy);
             ctx.lineTo(leftRulerWidth - tickLength, sy);
@@ -2060,39 +2062,43 @@ export const GannCanvas: React.FC = () => {
         ctx.beginPath();
         for (let row = firstMajorRow; row <= endRow; row += majorStep) {
           const sy = Math.round(pan.y - row * scaledBase) + 0.5;
-          if (sy < mainTop || sy > mainBottom || sy > rulerBottom) continue;
+          if (sy < mainTop || sy > mainBottom || sy > rulerBottom + 0.5) continue;
           ctx.moveTo(leftRulerWidth, sy);
           ctx.lineTo(leftRulerWidth - 8, sy);
         }
         ctx.stroke();
 
         ctx.textBaseline = "middle";
-        let lastLeftLabelY = Infinity;
-        for (let row = firstMajorRow; row <= endRow; row += majorStep) {
+        for (let row = firstYLabelRow; row <= endRow; row += yLabelStep) {
           const sy = Math.round(pan.y - row * scaledBase) + 0.5;
-          if (sy < mainTop + 6 || sy > mainBottom - 6 || sy > rulerBottom) continue;
-          if (Math.abs(lastLeftLabelY - sy) < 16) continue;
-          lastLeftLabelY = sy;
+          if (sy < mainTop + 6 || sy > mainBottom - 6 || sy > rulerBottom + 0.5) continue;
 
           const priceVal = Math.max(0, (basePrice || 0) + row * safePricePerUnit);
-          const priceStr = `\u20B9${priceVal.toLocaleString("en-IN")}`;
+          const priceStr = formatInrPrice(priceVal);
           const inchStr = `${row / subdivisions}"`;
+
+          ctx.font = "bold 10px 'Courier New', Courier, monospace";
+          const priceW = ctx.measureText(priceStr).width;
+          ctx.font = "8px 'Courier New', Courier, monospace";
+          const inchW = ctx.measureText(inchStr).width;
 
           ctx.fillStyle = charcoal;
           ctx.font = "bold 10px 'Courier New', Courier, monospace";
           ctx.textAlign = "left";
-          ctx.fillText(priceStr, 6, sy);
+          ctx.fillText(priceStr, 6, sy, leftRulerWidth - 16);
 
-          ctx.fillStyle = "rgba(74, 120, 102, 0.70)";
-          ctx.font = "8px 'Courier New', Courier, monospace";
-          ctx.textAlign = "right";
-          ctx.fillText(inchStr, leftRulerWidth - 10, sy);
+          if (priceW + inchW + 18 <= leftRulerWidth) {
+            ctx.fillStyle = "rgba(74, 120, 102, 0.70)";
+            ctx.font = "8px 'Courier New', Courier, monospace";
+            ctx.textAlign = "right";
+            ctx.fillText(inchStr, leftRulerWidth - 10, sy);
+          }
         }
         ctx.restore();
       }
     }
 
-    // 2. RIGHT PRICE TRACK (Y-AXIS - Strictly positive Y >= 0, Clipped to [mainTop, mainBottom], Batched Ticks, Spaced Labels)
+    // 2. RIGHT PRICE TRACK (Y-AXIS - Strictly positive Y >= 0, Clipped to [mainTop, mainBottom], World-Anchored Labels, ₹0 Origin Preserved)
     if (showRightAxis) {
       const axisY = Math.round(pan.y);
       const rulerBottom = axisY >= 0 ? Math.min(mainBottom, axisY) : 0;
@@ -2115,6 +2121,7 @@ export const GannCanvas: React.FC = () => {
         const effectiveStartRow = Math.max(0, startRow);
         const firstStepRow = Math.ceil(effectiveStartRow / tickStep) * tickStep;
         const firstMajorRow = Math.ceil(effectiveStartRow / majorStep) * majorStep;
+        const firstYLabelRow = Math.ceil(effectiveStartRow / yLabelStep) * yLabelStep;
 
         if (tickStep < subdivisions) {
           ctx.strokeStyle = minorTickStroke;
@@ -2123,7 +2130,7 @@ export const GannCanvas: React.FC = () => {
           for (let row = firstStepRow; row <= endRow; row += tickStep) {
             if (row % subdivisions === 0) continue;
             const sy = Math.round(pan.y - row * scaledBase) + 0.5;
-            if (sy < mainTop || sy > mainBottom || sy > rulerBottom) continue;
+            if (sy < mainTop || sy > mainBottom || sy > rulerBottom + 0.5) continue;
             const tickLength = row % 2 === 0 ? 5 : 3;
             ctx.moveTo(mainRight, sy);
             ctx.lineTo(mainRight + tickLength, sy);
@@ -2136,33 +2143,37 @@ export const GannCanvas: React.FC = () => {
         ctx.beginPath();
         for (let row = firstMajorRow; row <= endRow; row += majorStep) {
           const sy = Math.round(pan.y - row * scaledBase) + 0.5;
-          if (sy < mainTop || sy > mainBottom || sy > rulerBottom) continue;
+          if (sy < mainTop || sy > mainBottom || sy > rulerBottom + 0.5) continue;
           ctx.moveTo(mainRight, sy);
           ctx.lineTo(mainRight + 8, sy);
         }
         ctx.stroke();
 
         ctx.textBaseline = "middle";
-        let lastRightLabelY = Infinity;
-        for (let row = firstMajorRow; row <= endRow; row += majorStep) {
+        for (let row = firstYLabelRow; row <= endRow; row += yLabelStep) {
           const sy = Math.round(pan.y - row * scaledBase) + 0.5;
-          if (sy < mainTop + 6 || sy > mainBottom - 6 || sy > rulerBottom) continue;
-          if (Math.abs(lastRightLabelY - sy) < 16) continue;
-          lastRightLabelY = sy;
+          if (sy < mainTop + 6 || sy > mainBottom - 6 || sy > rulerBottom + 0.5) continue;
 
           const priceVal = Math.max(0, (basePrice || 0) + row * safePricePerUnit);
-          const priceStr = `\u20B9${priceVal.toLocaleString("en-IN")}`;
+          const priceStr = formatInrPrice(priceVal);
           const inchStr = `${row / subdivisions}"`;
+
+          ctx.font = "bold 10px 'Courier New', Courier, monospace";
+          const priceW = ctx.measureText(priceStr).width;
+          ctx.font = "8px 'Courier New', Courier, monospace";
+          const inchW = ctx.measureText(inchStr).width;
 
           ctx.fillStyle = charcoal;
           ctx.font = "bold 10px 'Courier New', Courier, monospace";
           ctx.textAlign = "left";
-          ctx.fillText(priceStr, mainRight + 10, sy);
+          ctx.fillText(priceStr, mainRight + 10, sy, rightRulerWidth - 18);
 
-          ctx.fillStyle = "rgba(74, 120, 102, 0.70)";
-          ctx.font = "8px 'Courier New', Courier, monospace";
-          ctx.textAlign = "right";
-          ctx.fillText(inchStr, width - 8, sy);
+          if (priceW + inchW + 20 <= rightRulerWidth) {
+            ctx.fillStyle = "rgba(74, 120, 102, 0.70)";
+            ctx.font = "8px 'Courier New', Courier, monospace";
+            ctx.textAlign = "right";
+            ctx.fillText(inchStr, width - 8, sy);
+          }
         }
         ctx.restore();
       }
@@ -2320,7 +2331,7 @@ export const GannCanvas: React.FC = () => {
         let colStr = "";
         let nextDatePart: string | null = prevTopDatePart;
         if (xAxisTimeMode === "CALENDAR_DATES") {
-          const iso = resolveDateForGridCol(candles, col, timePerUnit);
+          const iso = resolveDateForGridCol(candles, col, timePerUnit, activeSymbol);
           const fmt = formatAxisCalendarTick(iso, prevTopDatePart);
           colStr = fmt.label;
           nextDatePart = fmt.datePart;
@@ -2432,7 +2443,7 @@ export const GannCanvas: React.FC = () => {
         let colStr = "";
         let nextDatePart: string | null = prevBottomDatePart;
         if (xAxisTimeMode === "CALENDAR_DATES") {
-          const iso = resolveDateForGridCol(candles, col, timePerUnit);
+          const iso = resolveDateForGridCol(candles, col, timePerUnit, activeSymbol);
           const fmt = formatAxisCalendarTick(iso, prevBottomDatePart);
           colStr = fmt.label;
           nextDatePart = fmt.datePart;
@@ -2490,7 +2501,7 @@ export const GannCanvas: React.FC = () => {
       ctx.fillStyle = rulerBg;
       ctx.fillRect(0, 0, leftRulerWidth, topRulerHeight);
       ctx.strokeStyle = rulerBorder;
-      ctx.strokeRect(0, 0, leftRulerWidth, topRulerHeight);
+      ctx.strokeRect(0.5, 0.5, leftRulerWidth - 1, topRulerHeight - 1);
       ctx.fillStyle = gannGreen;
       ctx.font = "bold 9px 'Courier New', Courier, monospace";
       ctx.fillText("K&E 8x8", leftRulerWidth / 2, topRulerHeight / 2);
@@ -2500,7 +2511,7 @@ export const GannCanvas: React.FC = () => {
       ctx.fillStyle = rulerBg;
       ctx.fillRect(mainRight, 0, rightRulerWidth, topRulerHeight);
       ctx.strokeStyle = rulerBorder;
-      ctx.strokeRect(mainRight, 0, rightRulerWidth, topRulerHeight);
+      ctx.strokeRect(mainRight + 0.5, 0.5, rightRulerWidth - 1, topRulerHeight - 1);
       ctx.fillStyle = gannGreen;
       ctx.font = "bold 9px 'Courier New', Courier, monospace";
       ctx.fillText("K&E 8x8", mainRight + rightRulerWidth / 2, topRulerHeight / 2);
@@ -2510,7 +2521,7 @@ export const GannCanvas: React.FC = () => {
       ctx.fillStyle = rulerBg;
       ctx.fillRect(0, mainBottom, leftRulerWidth, bottomRulerHeight);
       ctx.strokeStyle = rulerBorder;
-      ctx.strokeRect(0, mainBottom, leftRulerWidth, bottomRulerHeight);
+      ctx.strokeRect(0.5, mainBottom + 0.5, leftRulerWidth - 1, bottomRulerHeight - 1);
       ctx.fillStyle = gannGreen;
       ctx.font = "bold 9px 'Courier New', Courier, monospace";
       ctx.fillText("K&E 8x8", leftRulerWidth / 2, mainBottom + bottomRulerHeight / 2);
@@ -2520,7 +2531,7 @@ export const GannCanvas: React.FC = () => {
       ctx.fillStyle = rulerBg;
       ctx.fillRect(mainRight, mainBottom, rightRulerWidth, bottomRulerHeight);
       ctx.strokeStyle = rulerBorder;
-      ctx.strokeRect(mainRight, mainBottom, rightRulerWidth, bottomRulerHeight);
+      ctx.strokeRect(mainRight + 0.5, mainBottom + 0.5, rightRulerWidth - 1, bottomRulerHeight - 1);
       ctx.fillStyle = gannGreen;
       ctx.font = "bold 9px 'Courier New', Courier, monospace";
       ctx.fillText("K&E 8x8", mainRight + rightRulerWidth / 2, mainBottom + bottomRulerHeight / 2);
@@ -3250,50 +3261,62 @@ export const GannCanvas: React.FC = () => {
 
     ctx.save();
 
-    // 2. Render Snapped Dashed Lines Strictly within Quadrant I (+x >= 0, +y >= 0)
-    ctx.lineWidth = 1.0;
-    ctx.strokeStyle = "rgba(55, 71, 79, 0.85)";
-    ctx.setLineDash([4, 4]);
+    // 2. Render Snapped Dashed Lines & Reticle Strictly inside Quadrant I Plot Rect (never over ruler tracks — P2-2)
+    const chClipLeft = Math.max(mainLeft, Math.round(pan.x));
+    const chClipTop = mainTop;
+    const chClipRight = mainRight;
+    const chClipBottom = Math.min(mainBottom, Math.round(pan.y));
+    const chClipW = Math.max(0, chClipRight - chClipLeft);
+    const chClipH = Math.max(0, chClipBottom - chClipTop);
 
-    const lineBottom = Math.min(height, Math.round(pan.y));
-    const lineLeft = Math.max(0, Math.round(pan.x));
+    if (chClipW > 0 && chClipH > 0) {
+      ctx.save();
+      ctx.beginPath();
+      ctx.rect(chClipLeft, chClipTop, chClipW, chClipH);
+      ctx.clip();
 
-    ctx.beginPath();
-    ctx.moveTo(cx + 0.5, 0);
-    ctx.lineTo(cx + 0.5, lineBottom);
-    ctx.stroke();
-    newDirtyRects.push({ x: cx - 2, y: 0, w: 5, h: lineBottom });
+      ctx.lineWidth = 1.0;
+      ctx.strokeStyle = "rgba(55, 71, 79, 0.85)";
+      ctx.setLineDash([4, 4]);
 
-    ctx.beginPath();
-    ctx.moveTo(lineLeft, cy + 0.5);
-    ctx.lineTo(width, cy + 0.5);
-    ctx.stroke();
-    newDirtyRects.push({ x: lineLeft, y: cy - 2, w: Math.max(0, width - lineLeft), h: 5 });
+      ctx.beginPath();
+      ctx.moveTo(cx + 0.5, chClipTop);
+      ctx.lineTo(cx + 0.5, chClipBottom);
+      ctx.stroke();
+      newDirtyRects.push({ x: cx - 2, y: chClipTop, w: 5, h: chClipH + 2 });
 
-    // 3. Precision Drafting Reticle Target (Circle + 4 Brackets)
-    ctx.setLineDash([]);
-    ctx.lineWidth = 1.2;
-    ctx.strokeStyle = "#1E2A24";
-    ctx.fillStyle = "rgba(46, 125, 50, 0.90)";
-    ctx.beginPath();
-    ctx.arc(cx, cy, 3, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.stroke();
+      ctx.beginPath();
+      ctx.moveTo(chClipLeft, cy + 0.5);
+      ctx.lineTo(chClipRight, cy + 0.5);
+      ctx.stroke();
+      newDirtyRects.push({ x: chClipLeft, y: cy - 2, w: chClipW + 2, h: 5 });
 
-    const gap = 5;
-    const arm = 10;
-    ctx.beginPath();
-    ctx.moveTo(cx - arm, cy); ctx.lineTo(cx - gap, cy);
-    ctx.moveTo(cx + gap, cy); ctx.lineTo(cx + arm, cy);
-    ctx.moveTo(cx, cy - arm); ctx.lineTo(cx, cy - gap);
-    ctx.moveTo(cx, cy + gap); ctx.lineTo(cx, cy + arm);
-    ctx.stroke();
-    newDirtyRects.push({ x: cx - 16, y: cy - 16, w: 32, h: 32 });
+      // 3. Precision Drafting Reticle Target (Circle + 4 Brackets)
+      ctx.setLineDash([]);
+      ctx.lineWidth = 1.2;
+      ctx.strokeStyle = "#1E2A24";
+      ctx.fillStyle = "rgba(46, 125, 50, 0.90)";
+      ctx.beginPath();
+      ctx.arc(cx, cy, 3, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+
+      const gap = 5;
+      const arm = 10;
+      ctx.beginPath();
+      ctx.moveTo(cx - arm, cy); ctx.lineTo(cx - gap, cy);
+      ctx.moveTo(cx + gap, cy); ctx.lineTo(cx + arm, cy);
+      ctx.moveTo(cx, cy - arm); ctx.lineTo(cx, cy - gap);
+      ctx.moveTo(cx, cy + gap); ctx.lineTo(cx, cy + arm);
+      ctx.stroke();
+      newDirtyRects.push({ x: cx - 16, y: cy - 16, w: 32, h: 32 });
+      ctx.restore();
+    }
 
     // 4. Snapped Coordinate HUD Floating Badge (respects Measurement Scale mode; suppressed during active line preview or seed hover to prevent pill collisions)
     const inchX = (cursorGrid.col / subdivisions).toFixed(2);
     const inchY = (cursorGrid.row / subdivisions).toFixed(2);
-    const cursorDateStr = resolveDateForGridCol(candles, cursorGrid.col, timePerUnit);
+    const cursorDateStr = resolveDateForGridCol(candles, cursorGrid.col, timePerUnit, activeSymbol);
     const hasCalendarDate = Boolean(cursorDateStr && !cursorDateStr.startsWith("T+"));
     const activeDateMarker =
       markerByCol.get(cursorGrid.col) ||
@@ -3400,30 +3423,31 @@ export const GannCanvas: React.FC = () => {
       newDirtyRects.push({ x: bX - 3, y: bY - 14, w: bW + 6, h: bH + 6 });
     }
 
-    // 5. Live Snapped Indicators on Axis Tracks
+    // 5. Live Snapped Indicators on Axis Tracks (clamped inside [mainTop, mainBottom] so corner junctions are never overlapped — P1-4, P2-2)
     ctx.textBaseline = "middle";
+    const clampedTagTop = Math.max(mainTop, Math.min(mainBottom - 18, cy - 9));
     // Left Price Indicator (strictly positive Y >= 0, no -y axis)
     if (showLeftAxis && cy >= mainTop && cy <= mainBottom && cy <= Math.round(pan.y)) {
-      const pStr = `\u20B9${snappedPrice.toLocaleString("en-IN")}`;
+      const pStr = formatInrPrice(snappedPrice);
       ctx.fillStyle = "#1B5E20";
-      ctx.fillRect(0, cy - 9, leftRulerWidth, 18);
+      ctx.fillRect(0, clampedTagTop, leftRulerWidth, 18);
       ctx.fillStyle = "#FFFFFF";
       ctx.font = "bold 9px 'Courier New', Courier, monospace";
       ctx.textAlign = "center";
-      ctx.fillText(pStr, leftRulerWidth / 2, cy);
-      newDirtyRects.push({ x: 0, y: cy - 11, w: leftRulerWidth + 1, h: 22 });
+      ctx.fillText(pStr, leftRulerWidth / 2, clampedTagTop + 9, leftRulerWidth - 6);
+      newDirtyRects.push({ x: 0, y: clampedTagTop - 2, w: leftRulerWidth + 1, h: 22 });
     }
 
     // Right Price Indicator (strictly positive Y >= 0, no -y axis)
     if (showRightAxis && cy >= mainTop && cy <= mainBottom && cy <= Math.round(pan.y)) {
-      const pStr = `\u20B9${snappedPrice.toLocaleString("en-IN")}`;
+      const pStr = formatInrPrice(snappedPrice);
       ctx.fillStyle = "#1B5E20";
-      ctx.fillRect(mainRight, cy - 9, rightRulerWidth, 18);
+      ctx.fillRect(mainRight, clampedTagTop, rightRulerWidth, 18);
       ctx.fillStyle = "#FFFFFF";
       ctx.font = "bold 9px 'Courier New', Courier, monospace";
       ctx.textAlign = "center";
-      ctx.fillText(pStr, mainRight + rightRulerWidth / 2, cy);
-      newDirtyRects.push({ x: mainRight - 1, y: cy - 11, w: rightRulerWidth + 2, h: 22 });
+      ctx.fillText(pStr, mainRight + rightRulerWidth / 2, clampedTagTop + 9, rightRulerWidth - 6);
+      newDirtyRects.push({ x: mainRight - 1, y: clampedTagTop - 2, w: rightRulerWidth + 2, h: 22 });
     }
 
     // Top Time Indicator (Always shows T+no, exact Calendar Date when loaded, and active cycle tag + ⚡N× confluence if present — P2-6)
@@ -4007,7 +4031,15 @@ export const GannCanvas: React.FC = () => {
       }
 
       const { zoomMultiplier } = normalizeWheelEvent(e);
-      zoomAt(cursorX, cursorY, zoomMultiplier);
+      // Clamp zoom anchor strictly inside active Quadrant I plot bounds so wheel zoom over ruler bands never drifts (P2-6)
+      const st = useGridState.getState();
+      const q1Left = Math.max(st.showLeftAxis ? 84 : 0, Math.round(st.pan.x));
+      const q1Right = Math.max(q1Left, Math.round(rect.width - (st.showRightAxis ? 88 : 0)));
+      const q1Top = st.showTopAxis ? 30 : 0;
+      const q1Bottom = Math.max(q1Top, Math.min(rect.height - (st.showBottomAxis ? 32 : 0), Math.round(st.pan.y)));
+      const clampedX = Math.max(q1Left, Math.min(q1Right, cursorX));
+      const clampedY = Math.max(q1Top, Math.min(q1Bottom, cursorY));
+      zoomAt(clampedX, clampedY, zoomMultiplier);
     };
 
     container.addEventListener("wheel", handleNativeWheel, { passive: false });
@@ -4309,9 +4341,14 @@ export const GannCanvas: React.FC = () => {
         const q1R = Math.round(rect.width - (showRightAxis ? 88 : 0));
         const q1T = showTopAxis ? 30 : 0;
         const q1B = Math.min(rect.height - (showBottomAxis ? 32 : 0), Math.round(pan.y));
+        const insidePlot =
+          screenX >= (showLeftAxis ? 84 : 0) &&
+          screenX <= rect.width - (showRightAxis ? 88 : 0) &&
+          screenY >= (showTopAxis ? 30 : 0) &&
+          screenY <= rect.height - (showBottomAxis ? 32 : 0);
 
-        // 2a. Independent Line Drawing Hit-Test Selection & Drag-to-Adjust / Extend
-        if (lineDrawings.length > 0) {
+        // 2a. Independent Line Drawing Hit-Test Selection & Drag-to-Adjust / Extend (strictly inside plot area — P1-9)
+        if (insidePlot && lineDrawings.length > 0) {
           const hitLine = hitTestIndependentLines({
             screenX,
             screenY,
@@ -4355,8 +4392,8 @@ export const GannCanvas: React.FC = () => {
           }
         }
 
-        // 2b. Single-Angle On-Graph Hit-Test Selection (within ~9px perpendicular distance)
-        if (customAngles.length > 0) {
+        // 2b. Single-Angle On-Graph Hit-Test Selection (within ~9px perpendicular distance, strictly inside plot area — P1-9)
+        if (insidePlot && customAngles.length > 0) {
           const hit = hitTestCustomAngles({
             screenX,
             screenY,
@@ -4393,6 +4430,15 @@ export const GannCanvas: React.FC = () => {
     const rect = container.getBoundingClientRect();
     const screenX = e.clientX - rect.left;
     const screenY = e.clientY - rect.top;
+    // Reject right-clicks over active axis ruler bands (P1-9)
+    if (
+      screenX < (showLeftAxis ? 84 : 0) ||
+      screenX > rect.width - (showRightAxis ? 88 : 0) ||
+      screenY < (showTopAxis ? 30 : 0) ||
+      screenY > rect.height - (showBottomAxis ? 32 : 0)
+    ) {
+      return;
+    }
     lastMousePosRef.current = { x: screenX, y: screenY };
 
     // Guarantee hover state is active even when moving directly from a floating panel onto the canvas
@@ -4505,8 +4551,15 @@ export const GannCanvas: React.FC = () => {
       linePreviewRef.current = null;
     }
 
-    // Hover Hit-Testing for Independent Line Drawings (when idle)
+    const insidePlotArea =
+      screenX >= (showLeftAxis ? 84 : 0) &&
+      screenX <= rect.width - (showRightAxis ? 88 : 0) &&
+      screenY >= (showTopAxis ? 30 : 0) &&
+      screenY <= rect.height - (showBottomAxis ? 32 : 0);
+
+    // Hover Hit-Testing for Independent Line Drawings (when idle, strictly inside plot area — P1-9)
     if (
+      insidePlotArea &&
       activeLineTool === "NONE" &&
       !isAngleDrawMode &&
       activeSeedTool === "NONE" &&
@@ -4582,8 +4635,8 @@ export const GannCanvas: React.FC = () => {
       anglePreviewRef.current = null;
     }
 
-    // Live Magnetic Wick-Tip Preview when 3-Tier Seed Pick Mode is active
-    if (activeTieredSeedPick) {
+    // Live Magnetic Wick-Tip Preview when 3-Tier Seed Pick Mode is active (suppressed over ruler bands — P2-7)
+    if (activeTieredSeedPick && insidePlotArea) {
       const worldX = (screenX - pan.x) / zoom;
       const worldY = (pan.y - screenY) / zoom;
       const clickedPrice = Math.max(0, worldToPrice(worldY));
@@ -4610,8 +4663,8 @@ export const GannCanvas: React.FC = () => {
       tieredSeedPreviewRef.current = null;
     }
 
-    // On-Graph Hover Hit-Testing for Drawn Custom Gann Angles (when not drawing line/angle, picking seed, or dragging)
-    if (activeLineTool === "NONE" && !isAngleDrawMode && activeSeedTool === "NONE" && !activeTieredSeedPick && !isDraggingRef.current && customAngles.length > 0) {
+    // On-Graph Hover Hit-Testing for Drawn Custom Gann Angles (strictly inside plot area — P1-9)
+    if (insidePlotArea && activeLineTool === "NONE" && !isAngleDrawMode && activeSeedTool === "NONE" && !activeTieredSeedPick && !isDraggingRef.current && customAngles.length > 0) {
       const hit = hitTestCustomAngles({
         screenX,
         screenY,
@@ -4783,6 +4836,15 @@ export const GannCanvas: React.FC = () => {
     const rect = container.getBoundingClientRect();
     const screenX = e.clientX - rect.left;
     const screenY = e.clientY - rect.top;
+    // Reject right-clicks over active axis ruler bands (P1-9)
+    if (
+      screenX < (showLeftAxis ? 84 : 0) ||
+      screenX > rect.width - (showRightAxis ? 88 : 0) ||
+      screenY < (showTopAxis ? 30 : 0) ||
+      screenY > rect.height - (showBottomAxis ? 32 : 0)
+    ) {
+      return;
+    }
     lastMousePosRef.current = { x: screenX, y: screenY };
 
     const hit = hitTestCustomAngles({

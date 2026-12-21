@@ -18,7 +18,7 @@ const SCALE_CARD_HEIGHT = 34;
  * Always renders on the top-most UI layer (zIndex: 250) above canvas candles, overlays, and pattern labels,
  * locked strictly in top-right screen coordinates so zoom in/out and pan NEVER move it.
  *
- * Both cards (Graph Scale & Active Overlay Scale) share identical pixel dimensions (352px × 66px),
+ * Both cards (Graph Scale & Active Overlay Scale) share identical pixel dimensions (312px × 34px),
  * default to Transparent mode with pointerEvents: "none" (except the toggle button),
  * and stay cleanly clear of the K&E 8×8 toolbar at every window width.
  */
@@ -28,6 +28,7 @@ export const BaseUnitCornerReadout: React.FC = () => {
   const pricePerUnit = useGridState((s) => s.pricePerUnit);
   const timePerUnit = useGridState((s) => s.timePerUnit);
   const showTopAxis = useGridState((s) => s.showTopAxis);
+  const showLeftAxis = useGridState((s) => s.showLeftAxis);
   const showRightAxis = useGridState((s) => s.showRightAxis);
   const scaleLockMode = useGridState((s) => s.scaleLockMode);
   const customScaleLocked = useGridState((s) => s.customScaleLocked);
@@ -49,6 +50,7 @@ export const BaseUnitCornerReadout: React.FC = () => {
   useEffect(() => {
     const baseTop = showTopAxis ? 34 : 8;
     const rightOffset = showRightAxis ? 96 : 16;
+    const targetToolbarLeft = showLeftAxis ? 90 : 10;
 
     let ro: ResizeObserver | null = null;
     let observedEl: HTMLElement | null = null;
@@ -70,11 +72,13 @@ export const BaseUnitCornerReadout: React.FC = () => {
         observedEl = tb;
       }
       const tbRect = tb.getBoundingClientRect();
-      // Measure true rendered/scrolled right edge so collision guard works even if children overflow (P0-2)
-      const effectiveRight = tbRect.left + Math.max(tbRect.width, tb.scrollWidth);
+      // Deterministic target right edge & bottom so 180ms CSS left/top transition never causes overlap (P1-7)
+      const measuredWidth = Math.max(tbRect.width, tb.scrollWidth);
+      const effectiveRight = Math.max(tbRect.left, targetToolbarLeft) + measuredWidth;
+      const targetBottom = baseTop + Math.ceil(tbRect.height);
       const stackLeft = window.innerWidth - rightOffset - SCALE_CARD_WIDTH;
       if (effectiveRight + 8 > stackLeft) {
-        setSafeTop(Math.max(baseTop, Math.ceil(tbRect.bottom) + 8));
+        setSafeTop(Math.max(baseTop, targetBottom + 8));
       } else {
         setSafeTop(baseTop);
       }
@@ -82,6 +86,8 @@ export const BaseUnitCornerReadout: React.FC = () => {
 
     computeSafeTop();
     window.addEventListener("resize", computeSafeTop);
+    const tbInitial = document.getElementById("gann-drafting-toolbar");
+    tbInitial?.addEventListener("transitionend", computeSafeTop);
     let mo: MutationObserver | null = null;
     if (typeof MutationObserver !== "undefined" && document.body) {
       mo = new MutationObserver(() => {
@@ -94,10 +100,11 @@ export const BaseUnitCornerReadout: React.FC = () => {
     }
     return () => {
       window.removeEventListener("resize", computeSafeTop);
+      tbInitial?.removeEventListener("transitionend", computeSafeTop);
       ro?.disconnect();
       mo?.disconnect();
     };
-  }, [showTopAxis, showRightAxis]);
+  }, [showTopAxis, showLeftAxis, showRightAxis]);
 
   // Format cleanly up to 4 decimals without noisy trailing zeros (e.g. 25, 12.5, 3.125, 33.3333)
   const safePpu = Number.isFinite(pricePerUnit) && pricePerUnit > 0 && pricePerUnit <= 10000 ? pricePerUnit : 25;

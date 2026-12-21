@@ -19,6 +19,7 @@ import {
   markMeasurementScaleTouchedForSymbol,
   markChartModeTouchedForSymbol,
   markSwingVisualizerTouchedForSymbol,
+  markAxisRulersTouchedForSymbol,
 } from "../utils/scriptWorkspacePersistence";
 import {
   CustomGannAngle,
@@ -61,6 +62,7 @@ const userTouchedLineDrawingsSymbols = new Set<string>();
 const userTouchedMeasurementScaleSymbols = new Set<string>();
 const userTouchedChartModeSymbols = new Set<string>();
 const userTouchedSwingVisualizerSymbols = new Set<string>();
+const userTouchedAxisRulersSymbols = new Set<string>();
 let overlaySaveDebounceTimer: ReturnType<typeof setTimeout> | null = null;
 function cancelPendingOverlayWorkspaceSave(): void {
   if (overlaySaveDebounceTimer) {
@@ -356,6 +358,7 @@ export interface GridState {
   customScaleLocked: boolean;
   scaleLockMode: "AUTO_FIT" | "CUSTOM";
   isBaseUnitCardTransparent: boolean;
+  isScriptSwitchInFlight: boolean;
   toggleBaseUnitCardTransparent: () => void;
   setBaseUnitCardTransparent: (transparent: boolean) => void;
 
@@ -585,6 +588,7 @@ export const useGridState = create<GridState>((set, get) => ({
   showSwingVisualizer: false,
 
   // Four-Sided Axis Defaults
+  isScriptSwitchInFlight: false,
   showTopAxis: true,
   showBottomAxis: true,
   showLeftAxis: true,
@@ -2170,11 +2174,11 @@ export const useGridState = create<GridState>((set, get) => ({
       monthlyImportantMode: sanitizeMonthlyImportantMode(snap.monthlyImportantMode),
       monthlyZoneToggles: cleanMonthlyZones,
       showSwingVisualizer: Boolean(snap.showSwingVisualizer),
-      showTopAxis: snap.showTopAxis !== undefined ? Boolean(snap.showTopAxis) : true,
-      showBottomAxis: snap.showBottomAxis !== undefined ? Boolean(snap.showBottomAxis) : true,
-      showLeftAxis: snap.showLeftAxis !== undefined ? Boolean(snap.showLeftAxis) : true,
-      showRightAxis: snap.showRightAxis !== undefined ? Boolean(snap.showRightAxis) : true,
-      isAxisTransparent: Boolean(snap.isAxisTransparent),
+      showTopAxis: snap.showTopAxis !== false,
+      showBottomAxis: snap.showBottomAxis !== false,
+      showLeftAxis: snap.showLeftAxis !== false,
+      showRightAxis: snap.showRightAxis !== false,
+      isAxisTransparent: snap.isAxisTransparent === true,
       xAxisTimeMode: sanitizeXAxisTimeMode(snap.xAxisTimeMode),
       chartMode: sanitizeChartMode(snap.chartMode),
       pricePerUnit:
@@ -2236,29 +2240,97 @@ export const useGridState = create<GridState>((set, get) => ({
     });
   },
   toggleTopAxis: () => {
-    set((s) => ({ showTopAxis: !s.showTopAxis }));
+    const s0 = get();
+    const sym = (s0.activeSymbol || "NIFTY 50").trim().toUpperCase();
+    if (isBullionOrExcluded(sym)) return;
+    userTouchedAxisRulersSymbols.add(sym);
+    markAxisRulersTouchedForSymbol(sym);
+    set((s) => {
+      const nextTop = !s.showTopAxis;
+      const clampedPan = clampPanToQuadrant1(
+        s.pan,
+        s.screenWidth,
+        s.screenHeight,
+        s.showLeftAxis,
+        s.showBottomAxis,
+        nextTop
+      );
+      return { showTopAxis: nextTop, pan: clampedPan };
+    });
     const s = get();
-    s.saveCurrentScriptWorkspace(s.activeSymbol, s.timePerUnit);
+    if (!s.isScriptSwitchInFlight) {
+      s.saveCurrentScriptWorkspace(s.activeSymbol, s.timePerUnit);
+    }
   },
   toggleBottomAxis: () => {
-    set((s) => ({ showBottomAxis: !s.showBottomAxis }));
+    const s0 = get();
+    const sym = (s0.activeSymbol || "NIFTY 50").trim().toUpperCase();
+    if (isBullionOrExcluded(sym)) return;
+    userTouchedAxisRulersSymbols.add(sym);
+    markAxisRulersTouchedForSymbol(sym);
+    set((s) => {
+      const nextBottom = !s.showBottomAxis;
+      const clampedPan = clampPanToQuadrant1(
+        s.pan,
+        s.screenWidth,
+        s.screenHeight,
+        s.showLeftAxis,
+        nextBottom,
+        s.showTopAxis
+      );
+      return { showBottomAxis: nextBottom, pan: clampedPan };
+    });
     const s = get();
-    s.saveCurrentScriptWorkspace(s.activeSymbol, s.timePerUnit);
+    if (!s.isScriptSwitchInFlight) {
+      s.saveCurrentScriptWorkspace(s.activeSymbol, s.timePerUnit);
+    }
   },
   toggleLeftAxis: () => {
-    set((s) => ({ showLeftAxis: !s.showLeftAxis }));
+    const s0 = get();
+    const sym = (s0.activeSymbol || "NIFTY 50").trim().toUpperCase();
+    if (isBullionOrExcluded(sym)) return;
+    userTouchedAxisRulersSymbols.add(sym);
+    markAxisRulersTouchedForSymbol(sym);
+    set((s) => {
+      const nextLeft = !s.showLeftAxis;
+      const clampedPan = clampPanToQuadrant1(
+        s.pan,
+        s.screenWidth,
+        s.screenHeight,
+        nextLeft,
+        s.showBottomAxis,
+        s.showTopAxis
+      );
+      return { showLeftAxis: nextLeft, pan: clampedPan };
+    });
     const s = get();
-    s.saveCurrentScriptWorkspace(s.activeSymbol, s.timePerUnit);
+    if (!s.isScriptSwitchInFlight) {
+      s.saveCurrentScriptWorkspace(s.activeSymbol, s.timePerUnit);
+    }
   },
   toggleRightAxis: () => {
+    const s0 = get();
+    const sym = (s0.activeSymbol || "NIFTY 50").trim().toUpperCase();
+    if (isBullionOrExcluded(sym)) return;
+    userTouchedAxisRulersSymbols.add(sym);
+    markAxisRulersTouchedForSymbol(sym);
     set((s) => ({ showRightAxis: !s.showRightAxis }));
     const s = get();
-    s.saveCurrentScriptWorkspace(s.activeSymbol, s.timePerUnit);
+    if (!s.isScriptSwitchInFlight) {
+      s.saveCurrentScriptWorkspace(s.activeSymbol, s.timePerUnit);
+    }
   },
   toggleAxisTransparency: () => {
+    const s0 = get();
+    const sym = (s0.activeSymbol || "NIFTY 50").trim().toUpperCase();
+    if (isBullionOrExcluded(sym)) return;
+    userTouchedAxisRulersSymbols.add(sym);
+    markAxisRulersTouchedForSymbol(sym);
     set((s) => ({ isAxisTransparent: !s.isAxisTransparent }));
     const s = get();
-    s.saveCurrentScriptWorkspace(s.activeSymbol, s.timePerUnit);
+    if (!s.isScriptSwitchInFlight) {
+      s.saveCurrentScriptWorkspace(s.activeSymbol, s.timePerUnit);
+    }
   },
   toggleCrosshair: () => set((s) => ({ showCrosshair: !s.showCrosshair })),
 
@@ -2777,11 +2849,13 @@ onWorkspacesHydrated(() => {
     updates.showSwingVisualizer = true;
   }
   if (snap) {
-    if (snap.showTopAxis === false && s.showTopAxis) updates.showTopAxis = false;
-    if (snap.showBottomAxis === false && s.showBottomAxis) updates.showBottomAxis = false;
-    if (snap.showLeftAxis === false && s.showLeftAxis) updates.showLeftAxis = false;
-    if (snap.showRightAxis === false && s.showRightAxis) updates.showRightAxis = false;
-    if (snap.isAxisTransparent === true && !s.isAxisTransparent) updates.isAxisTransparent = true;
+    if (!userTouchedAxisRulersSymbols.has(sym)) {
+      if (snap.showTopAxis === false && s.showTopAxis) updates.showTopAxis = false;
+      if (snap.showBottomAxis === false && s.showBottomAxis) updates.showBottomAxis = false;
+      if (snap.showLeftAxis === false && s.showLeftAxis) updates.showLeftAxis = false;
+      if (snap.showRightAxis === false && s.showRightAxis) updates.showRightAxis = false;
+      if (snap.isAxisTransparent === true && !s.isAxisTransparent) updates.isAxisTransparent = true;
+    }
     if (snap.transparentOverlay?.enabled && !s.transparentOverlay.enabled && !userTouchedTransparentOverlaySymbols.has(sym)) {
       updates.transparentOverlay = sanitizeTransparentOverlayConfig(snap.transparentOverlay);
     }

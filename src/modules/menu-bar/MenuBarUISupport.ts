@@ -315,14 +315,16 @@ export const MenuBarUISupport = {
     showLeftAxis: boolean
   ): ToolbarLayoutMetrics {
     const leftPx = showLeftAxis ? 90 : 10;
+    const targetTopPx = showTopAxis ? 34 : 8;
     const isCompactViewport = typeof window !== "undefined" ? window.innerWidth < 1260 : false;
-    let bottomPx = showTopAxis ? 76 : 50;
     let heightPx = 36;
+    let bottomPx = targetTopPx + heightPx + 8;
 
     if (toolbarEl) {
       const rect = toolbarEl.getBoundingClientRect();
-      bottomPx = Math.ceil(rect.bottom + 8);
-      heightPx = Math.ceil(rect.height);
+      heightPx = Math.ceil(rect.height || 36);
+      // Compute deterministically from target top + height so 180ms CSS transition never leaves stale --gann-toolbar-bottom (P2-5)
+      bottomPx = targetTopPx + heightPx + 8;
     }
 
     if (typeof document !== "undefined") {
@@ -362,9 +364,12 @@ export function useMenuBarLayout(
       ro = new ResizeObserver(update);
       ro.observe(toolbarRef.current);
     }
+    const el = toolbarRef.current;
+    el?.addEventListener("transitionend", update);
     window.addEventListener("resize", update);
     return () => {
       ro?.disconnect();
+      el?.removeEventListener("transitionend", update);
       window.removeEventListener("resize", update);
       if (typeof document !== "undefined" && !document.getElementById("gann-drafting-toolbar")) {
         const root = document.documentElement;

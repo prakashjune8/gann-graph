@@ -1,5 +1,6 @@
 import React, { useState } from "react";
 import { useGridState } from "../store/useGridState";
+import { formatInrPrice } from "../modules/line-tools";
 
 const HUD_EXPANDED_KEY = "gann_drafting_hud_expanded_v1";
 
@@ -48,9 +49,7 @@ export const CoordinateOverlay: React.FC = () => {
   const inchCol = (cursorGrid.col / 8).toFixed(2);
   const inchRow = (cursorGrid.row / 8).toFixed(2);
   const rawPrice = worldYToPrice(cursorWorld.y);
-  const cursorPrice = Number.isFinite(rawPrice)
-    ? Math.max(0, rawPrice).toLocaleString("en-IN", { maximumFractionDigits: 1 })
-    : "0";
+  const cursorPrice = formatInrPrice(rawPrice);
 
   const crispHalo = "0 0 3px rgba(255, 255, 255, 0.92), 0 0 6px rgba(250, 249, 245, 0.88)";
 
@@ -82,7 +81,7 @@ export const CoordinateOverlay: React.FC = () => {
         title="Click to expand W.D. Gann Drafting HUD details (Price, Grid Squares, Inches, Bars, Patterns)"
       >
         <span>📊 HUD ▴</span>
-        <span style={{ color: "#111827" }}>₹{cursorPrice}</span>
+        <span style={{ color: "#111827" }}>{cursorPrice}</span>
         <span style={{ color: "#37474F" }}>{zoomPercent}%</span>
       </button>
     );
@@ -162,7 +161,7 @@ export const CoordinateOverlay: React.FC = () => {
       <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: "2px 10px" }}>
         <div title="Exact price in ₹ at your cursor's vertical position">
           <span style={{ color: "#2E5945" }}>Price:</span>{" "}
-          <strong style={{ color: "#14532D" }}>₹{cursorPrice}</strong>
+          <strong style={{ color: "#14532D" }}>{cursorPrice}</strong>
         </div>
         <div title="Current chart zoom level (1:1 aspect ratio preserved)">
           <span style={{ color: "#2E5945" }}>Zoom:</span>{" "}

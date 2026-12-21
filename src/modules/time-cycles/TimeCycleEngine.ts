@@ -518,13 +518,19 @@ function parseWallClockMs(ts: string | undefined): number | null {
  * Detects whether an intraday series belongs to MCX (09:00–23:30 IST) vs NSE/BSE (09:15–15:30 IST)
  * by inspecting recent candle wall-clock times (cached per candles array reference via WeakMap).
  */
+const MCX_INTRADAY_SYMBOL_RE = /(?:CRUDEOIL|NATURALGAS|NATGAS|COPPER|ZINC|ALUMINIUM|ALUMINUM|LEAD|NICKEL|MCX)/i;
+
 const mcxSessionCache = new WeakMap<readonly CandleData[], boolean>();
-export function detectMcxIntradaySession(candles: readonly CandleData[]): boolean {
+export function detectMcxIntradaySession(candles: readonly CandleData[], symbol?: string): boolean {
+  if (symbol && MCX_INTRADAY_SYMBOL_RE.test(symbol)) {
+    return true;
+  }
   const cached = mcxSessionCache.get(candles);
   if (cached !== undefined) return cached;
-  const start = Math.max(0, candles.length - 80);
   let isMcx = false;
-  for (let i = start; i < candles.length; i++) {
+  // Strided scan across the full series so midday 1m/5m MCX charts (10:35–15:55 IST) never misclassify as NSE (P1-3)
+  const stride = Math.max(1, Math.floor(candles.length / 200));
+  for (let i = 0; i < candles.length; i += stride) {
     const wc = parseWallClockMs(candles[i]?.timestamp);
     if (wc === null) continue;
     const dt = new Date(wc);
@@ -532,6 +538,19 @@ export function detectMcxIntradaySession(candles: readonly CandleData[]): boolea
     if (mins >= 16 * 60 || (mins >= 9 * 60 && mins < 9 * 60 + 15)) {
       isMcx = true;
       break;
+    }
+  }
+  if (!isMcx) {
+    const tailStart = Math.max(0, candles.length - 80);
+    for (let i = tailStart; i < candles.length; i++) {
+      const wc = parseWallClockMs(candles[i]?.timestamp);
+      if (wc === null) continue;
+      const dt = new Date(wc);
+      const mins = dt.getUTCHours() * 60 + dt.getUTCMinutes();
+      if (mins >= 16 * 60 || (mins >= 9 * 60 && mins < 9 * 60 + 15)) {
+        isMcx = true;
+        break;
+      }
     }
   }
   mcxSessionCache.set(candles, isMcx);
@@ -608,7 +627,8 @@ function formatWallClockDateTime(ms: number): string {
 export function resolveDateForGridCol(
   candles: CandleData[],
   gridCol: number,
-  timePerUnit: string = "1D"
+  timePerUnit: string = "1D",
+  symbol?: string
 ): string {
   if (!candles || candles.length === 0 || gridCol < 0) {
     return `T+${Math.max(0, Math.round(gridCol))}`;
@@ -658,7 +678,7 @@ export function resolveDateForGridCol(
     const baseWc = parseWallClockMs(baseCandle.timestamp);
     if (baseWc === null) return baseCandle.timestamp.slice(0, 16);
     if (diffCols === 0) return formatWallClockDateTime(baseWc);
-    const isMcx = detectMcxIntradaySession(candles);
+    const isMcx = detectMcxIntradaySession(candles, symbol);
     return formatWallClockDateTime(stepIntradaySessionMs(baseWc, diffCols, tfMinutes, isMcx));
   }
 
