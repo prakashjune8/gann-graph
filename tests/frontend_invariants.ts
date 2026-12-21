@@ -128,15 +128,16 @@ function runAllTests(): void {
     { id: "t3", timestamp: "2025-02-06", open: 105, high: 107, low: 99, close: 100, volume: 10, gridCol: 3 },
     // Bar 4: DOWN continuation (low 94) -> tracks 94
     { id: "t4", timestamp: "2025-02-07", open: 100, high: 102, low: 94, close: 95, volume: 10, gridCol: 4 },
-    // Bar 5: Outside bar (high 108 > 102 AND low 90 < 94) -> deterministic flip to UP at 108 (independent of close vs open)
-    { id: "t5", timestamp: "2025-02-10", open: 106, high: 108, low: 90, close: 92, volume: 10, gridCol: 5 },
+    // Bar 5: Outside green bar (high 108 > 102 AND low 90 < 94, close 107 > open 92) -> same-day two-point switch: (5, 90) -> (5, 108)
+    { id: "t5", timestamp: "2025-02-10", open: 92, high: 108, low: 90, close: 107, volume: 10, gridCol: 5 },
     // Bar 6: Invalid / zero / NaN OHLC bar -> MUST be rejected cleanly
     { id: "t6", timestamp: "2025-02-11", open: 0, high: Number.NaN, low: -5, close: 0, volume: 0, gridCol: 6 },
     // Bar 7: Negative gridCol -> MUST be rejected cleanly
     { id: "t7", timestamp: "2025-02-12", open: 100, high: 110, low: 95, close: 105, volume: 10, gridCol: -1 },
   ];
   const trendRes = computeMechanicalTrend1D(trendCandles);
-  assert.equal(trendRes.vertices.length, 6, "Invalid OHLC & negative gridCol bars must be filtered out");
+  // 6 valid bars + 1 extra switchover vertex on outside bar 5 = 7 vertices
+  assert.equal(trendRes.vertices.length, 7, "Invalid OHLC & negative gridCol bars must be filtered out");
   assert.equal(trendRes.vertices[0].leg, "UP");
   assert.equal(trendRes.vertices[0].price, 105);
   assert.equal(trendRes.vertices[1].leg, "UP");
@@ -154,11 +155,18 @@ function runAllTests(): void {
   // DOWN continuation
   assert.equal(trendRes.vertices[4].leg, "DOWN");
   assert.equal(trendRes.vertices[4].price, 94);
-  // Outside bar deterministic resolution (flips UP to 108 even though close < open)
-  assert.equal(trendRes.vertices[5].leg, "UP");
-  assert.equal(trendRes.vertices[5].anchorType, "HIGH");
-  assert.equal(trendRes.vertices[5].price, 108);
-  assert.equal(trendRes.vertices[5].isReversalFlip, true);
+  // Outside green bar two-point same-day switchover: (5, 90) [DOWN/LOW] -> (5, 108) [UP/HIGH]
+  assert.equal(trendRes.vertices[5].gridCol, 5);
+  assert.equal(trendRes.vertices[5].leg, "DOWN");
+  assert.equal(trendRes.vertices[5].anchorType, "LOW");
+  assert.equal(trendRes.vertices[5].price, 90);
+  assert.equal(trendRes.vertices[5].isIntraBarSwitchover, true);
+  assert.equal(trendRes.vertices[6].gridCol, 5);
+  assert.equal(trendRes.vertices[6].leg, "UP");
+  assert.equal(trendRes.vertices[6].anchorType, "HIGH");
+  assert.equal(trendRes.vertices[6].price, 108);
+  assert.equal(trendRes.vertices[6].isReversalFlip, true);
+  assert.equal(trendRes.vertices[6].isIntraBarSwitchover, true);
   assert.ok(trendRes.vertices.every((v) => v.price >= 0 && v.gridCol >= 0));
 
   // Non-repainting check: appending a new live bar must NOT alter any prior confirmed vertex
@@ -166,7 +174,7 @@ function runAllTests(): void {
     ...trendCandles.slice(0, 6),
     { id: "t8", timestamp: "2025-02-11", open: 108, high: 115, low: 105, close: 114, volume: 10, gridCol: 6 },
   ]);
-  assert.deepEqual(extendedRes.vertices.slice(0, 6), trendRes.vertices, "Historical vertices must never repaint on new bars");
+  assert.deepEqual(extendedRes.vertices.slice(0, 7), trendRes.vertices, "Historical vertices must never repaint on new bars");
 
   // 8. Test 1 Same-Day Two-Point Intra-Bar Switchover invariants (UP->DOWN & DOWN->UP)
   const test1Candles: CandleData[] = [
@@ -220,6 +228,26 @@ function runAllTests(): void {
     { id: "s6", timestamp: "2025-03-11", open: 107, high: 114, low: 105, close: 112, volume: 10, gridCol: 6 },
   ]);
   assert.deepEqual(t1Extended.vertices.slice(0, 8), t1Res.vertices, "Test 1 confirmed vertices must never repaint");
+
+  // Exact Green -> Red outside-bar top formation on primary computeMechanicalTrend1D:
+  // Green bar high -> Red outside bar HIGH (top) -> same-day switch to Red bar LOW -> next Red bar LOW
+  const greenToRedTop = computeMechanicalTrend1D([
+    { id: "g1", timestamp: "2026-10-15", open: 100, high: 110, low: 98, close: 108, volume: 10, gridCol: 0 },
+    { id: "g2", timestamp: "2026-10-16", open: 108, high: 115, low: 104, close: 114, volume: 10, gridCol: 1 },
+    { id: "r3", timestamp: "2026-10-19", open: 115, high: 117, low: 101, close: 103, volume: 10, gridCol: 2 },
+    { id: "r4", timestamp: "2026-10-20", open: 103, high: 112, low: 94, close: 96, volume: 10, gridCol: 3 },
+  ]);
+  assert.deepEqual(
+    greenToRedTop.vertices.map((v) => [v.gridCol, v.price, v.leg]),
+    [
+      [0, 110, "UP"],
+      [1, 115, "UP"],
+      [2, 117, "UP"],
+      [2, 101, "DOWN"],
+      [3, 94, "DOWN"],
+    ],
+    "Green->Red outside bar must form top at red high, switch same-day to red low, then flow to next low"
+  );
 
   console.log("ALL FRONTEND INVARIANT TESTS PASSED (8/8 groups).");
 }

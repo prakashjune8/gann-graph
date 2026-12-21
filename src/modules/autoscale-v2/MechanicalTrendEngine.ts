@@ -75,7 +75,7 @@ export function computeMechanicalTrend1D(candles: readonly CandleData[]): Mechan
   }
 
   // Collect valid Quadrant I candles with their original barIndex
-  const valid: Array<{ barIndex: number; gridCol: number; high: number; low: number }> = [];
+  const valid: Array<{ barIndex: number; gridCol: number; open: number; high: number; low: number; close: number }> = [];
   for (let i = 0; i < candles.length; i++) {
     const c = candles[i];
     if (!isValidOhlcCandle(c)) continue;
@@ -84,8 +84,10 @@ export function computeMechanicalTrend1D(candles: readonly CandleData[]): Mechan
     valid.push({
       barIndex: i,
       gridCol: c.gridCol,
+      open: Math.max(0, c.open),
       high,
       low,
+      close: Math.max(0, c.close),
     });
   }
 
@@ -111,8 +113,7 @@ export function computeMechanicalTrend1D(candles: readonly CandleData[]): Mechan
       break;
     }
     if (higherHigh && lowerLow) {
-      // Deterministic outside-bar bootstrap: default UP when no prior leg exists yet
-      initialLeg = "UP";
+      initialLeg = b.close < b.open ? "UP" : "DOWN";
       break;
     }
     // Inside bar: keep probing without changing probeRefHigh/probeRefLow
@@ -133,6 +134,7 @@ export function computeMechanicalTrend1D(candles: readonly CandleData[]): Mechan
     anchorType: leg === "UP" ? "HIGH" : "LOW",
     isInsideFlat: false,
     isReversalFlip: false,
+    isIntraBarSwitchover: false,
   });
 
   for (let i = 1; i < valid.length; i++) {
@@ -150,31 +152,85 @@ export function computeMechanicalTrend1D(candles: readonly CandleData[]): Mechan
         anchorType: leg === "UP" ? "HIGH" : "LOW",
         isInsideFlat: true,
         isReversalFlip: false,
+        isIntraBarSwitchover: false,
       });
       continue;
     }
 
     if (isOutside) {
-      // Deterministic outside-bar rule: resolve against active trend direction (no close>=open repainting)
-      // An outside bar breaks the opposite side of the active leg, so we flip deterministically:
-      // - In UP leg, breaking below refLow flips to DOWN (drops to b.low)
-      // - In DOWN leg, breaking above refHigh flips to UP (lifts to b.high)
-      // Wait: to keep strictly deterministic and non-repainting against active trend direction:
-      const nextLeg: MechanicalTrendLeg = leg === "UP" ? "DOWN" : "UP";
-      leg = nextLeg;
-      flipCount += 1;
-      lastAnchorPrice = Math.max(0, leg === "UP" ? b.high : b.low);
+      // Outside-bar same-day two-point switchover rule:
+      // - Red outside bar (close < open, or doji closing nearer low / tie in UP leg):
+      //   connects to HIGH first (forming the true top) then switches same-day to LOW -> DOWN leg.
+      // - Green outside bar (close > open, or doji closing nearer high / tie in DOWN leg):
+      //   connects to LOW first (forming the true bottom) then switches same-day to HIGH -> UP leg.
+      const distToLow = b.close - b.low;
+      const distToHigh = b.high - b.close;
+      const highFirstThenLow =
+        b.close < b.open
+          ? true
+          : b.close > b.open
+          ? false
+          : distToLow < distToHigh
+          ? true
+          : distToHigh < distToLow
+          ? false
+          : leg === "UP";
+
+      if (highFirstThenLow) {
+        const firstFlips = leg === "DOWN";
+        if (firstFlips) flipCount += 1;
+        vertices.push({
+          barIndex: b.barIndex,
+          gridCol: b.gridCol,
+          price: Math.max(0, b.high),
+          leg: "UP",
+          anchorType: "HIGH",
+          isInsideFlat: false,
+          isReversalFlip: firstFlips,
+          isIntraBarSwitchover: true,
+        });
+        flipCount += 1;
+        leg = "DOWN";
+        lastAnchorPrice = Math.max(0, b.low);
+        vertices.push({
+          barIndex: b.barIndex,
+          gridCol: b.gridCol,
+          price: lastAnchorPrice,
+          leg: "DOWN",
+          anchorType: "LOW",
+          isInsideFlat: false,
+          isReversalFlip: true,
+          isIntraBarSwitchover: true,
+        });
+      } else {
+        const firstFlips = leg === "UP";
+        if (firstFlips) flipCount += 1;
+        vertices.push({
+          barIndex: b.barIndex,
+          gridCol: b.gridCol,
+          price: Math.max(0, b.low),
+          leg: "DOWN",
+          anchorType: "LOW",
+          isInsideFlat: false,
+          isReversalFlip: firstFlips,
+          isIntraBarSwitchover: true,
+        });
+        flipCount += 1;
+        leg = "UP";
+        lastAnchorPrice = Math.max(0, b.high);
+        vertices.push({
+          barIndex: b.barIndex,
+          gridCol: b.gridCol,
+          price: lastAnchorPrice,
+          leg: "UP",
+          anchorType: "HIGH",
+          isInsideFlat: false,
+          isReversalFlip: true,
+          isIntraBarSwitchover: true,
+        });
+      }
       refHigh = b.high;
       refLow = b.low;
-      vertices.push({
-        barIndex: b.barIndex,
-        gridCol: b.gridCol,
-        price: lastAnchorPrice,
-        leg,
-        anchorType: leg === "UP" ? "HIGH" : "LOW",
-        isInsideFlat: false,
-        isReversalFlip: true,
-      });
       continue;
     }
 
