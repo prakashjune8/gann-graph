@@ -64,10 +64,12 @@ export function parseTimeframeToMinutes(
 
   const raw = String(timeframeOrLookback || "1D").trim();
 
-  // 1. Strict Monthly Check (case-sensitive for '1M' vs '1m', handles "1 Month", "Monthly")
-  if (raw === "1M" || /^(\d+\s*)?(mo|mon|month|months|monthly)$/i.test(raw)) {
-    const mins = sessionMinutes * 21;
-    return { barMinutes: mins, category: "MONTHLY", sessionDensity: 1 / 21 };
+  // 1. Strict Monthly Check (case-sensitive for '1M', '2M', '3M' vs '1m', handles "1 Month", "Monthly") (P2-2)
+  const upperMonthMatch = raw.match(/^(\d+)\s*M$/);
+  if (upperMonthMatch || /^(\d+\s*)?(mo|mon|month|months|monthly)$/i.test(raw)) {
+    const mult = upperMonthMatch ? Math.max(1, parseInt(upperMonthMatch[1], 10)) : 1;
+    const mins = sessionMinutes * 21 * mult;
+    return { barMinutes: mins, category: "MONTHLY", sessionDensity: 1 / (21 * mult) };
   }
 
   const lower = raw.toLowerCase();
@@ -195,13 +197,17 @@ export function getFractalSwingLookback(
 }
 
 /**
- * Detects mechanical Gann swing nodes using a symmetrical lookback scan.
- * Dynamically adapts lookback based on timeframe or raw number with safe clamping.
+ * Detects mechanical W.D. Gann N-bar swing nodes using a forward-only reversal state machine (P0-1):
+ * - Daily (1D): 3 consecutive lower lows reverse an uptrend; 3 consecutive higher highs reverse a downtrend.
+ * - Weekly (1W) / Monthly (1M): 2-bar reversal rule; Intraday: dynamically scaled from session bar density.
+ * - Strictly ignores inside bars (high <= refHigh && low >= refLow) so consolidation never triggers false pivots.
+ * - Resolves outside bars (high > refHigh && low < refLow) against the active trend first.
+ * - Eliminates first/last-bar blind spots and guarantees confirmed pivots are immutable (zero historical repainting).
  *
  * @param candles Full array of chronological OHLC candlestick data
  * @param lookbackOrTimeframe Lookback number or timeframe string (e.g., 3, "1D", "15m", "5m", "1m")
  * @param sessionMinutes Optional trading session duration in minutes (375 NSE / 870 MCX)
- * @returns Filtered, alternating array of Gann swing nodes (HH / LL)
+ * @returns Strictly alternating array of confirmed Gann swing nodes (HH / LL)
  */
 export function detectGannSwings(
   candles: CandleData[],
@@ -212,120 +218,182 @@ export function detectGannSwings(
     return [];
   }
 
-  const lookback = getFractalSwingLookback(lookbackOrTimeframe, candles.length, sessionMinutes);
-  if (candles.length < lookback * 2 + 1) {
-    return [];
+  const requiredBars = Math.max(
+    1,
+    getFractalSwingLookback(lookbackOrTimeframe, candles.length, sessionMinutes)
+  );
+
+  interface BarExtreme {
+    col: number;
+    price: number;
+    date: string;
   }
 
-  const rawSwings: SwingNode[] = [];
+  const confirmed: SwingNode[] = [];
+  let trend: "UP" | "DOWN" | null = null;
+  let refHigh = NaN;
+  let refLow = NaN;
+  let extremeBar: BarExtreme | null = null;
+  let revCount = 0;
+  let revExtremeBar: BarExtreme | null = null;
 
-  // 1. Fractal Bar Scan with finite/positive guards & asymmetric double-top/bottom plateau tie-break
-  for (let i = lookback; i < candles.length - lookback; i++) {
-    const current = candles[i];
+  for (let i = 0; i < candles.length; i++) {
+    const c = candles[i];
     if (
-      !Number.isFinite(current.high) ||
-      !Number.isFinite(current.low) ||
-      current.high <= 0 ||
-      current.low <= 0
+      !c ||
+      !Number.isFinite(c.gridCol) ||
+      c.gridCol < 0 ||
+      !Number.isFinite(c.high) ||
+      !Number.isFinite(c.low) ||
+      c.high <= 0 ||
+      c.low <= 0
     ) {
       continue;
     }
 
-    // Detect Swing High (HH): asymmetric left/right check keeps rightmost bar of exact double-tops
-    let isHH = true;
-    for (let offset = 1; offset <= lookback; offset++) {
-      const lHigh = candles[i - offset].high;
-      const rHigh = candles[i + offset].high;
-      if ((Number.isFinite(lHigh) && lHigh > current.high) || (Number.isFinite(rHigh) && rHigh >= current.high)) {
-        isHH = false;
-        break;
-      }
-    }
+    const openOk = Number.isFinite(c.open) && c.open > 0;
+    const closeOk = Number.isFinite(c.close) && c.close > 0;
+    const hi = Math.max(c.high, c.low, openOk ? c.open : c.high, closeOk ? c.close : c.high);
+    const lo = Math.min(c.high, c.low, openOk ? c.open : c.low, closeOk ? c.close : c.low);
+    const col = c.gridCol;
+    const date = c.timestamp || "";
 
-    // Detect Swing Low (LL): asymmetric left/right check keeps rightmost bar of exact double-bottoms
-    let isLL = true;
-    for (let offset = 1; offset <= lookback; offset++) {
-      const lLow = candles[i - offset].low;
-      const rLow = candles[i + offset].low;
-      if (
-        (Number.isFinite(lLow) && lLow > 0 && lLow < current.low) ||
-        (Number.isFinite(rLow) && rLow > 0 && rLow <= current.low)
-      ) {
-        isLL = false;
-        break;
-      }
-    }
-
-    // In the rare event a single bar satisfies both (e.g. extreme outside expansion),
-    // prioritize the stronger directional excursion
-    if (isHH && !isLL) {
-      rawSwings.push({
-        col: current.gridCol,
-        price: current.high,
-        type: "HH",
-        date: current.timestamp,
-      });
-    } else if (isLL && !isHH) {
-      rawSwings.push({
-        col: current.gridCol,
-        price: current.low,
-        type: "LL",
-        date: current.timestamp,
-      });
-    } else if (isHH && isLL) {
-      // Outside key reversal: pick the node based on finite close vs open direction
-      const hasFiniteOC = Number.isFinite(current.open) && Number.isFinite(current.close);
-      const preferHigh = hasFiniteOC ? current.close >= current.open : true;
-      if (preferHigh) {
-        rawSwings.push({
-          col: current.gridCol,
-          price: current.high,
-          type: "HH",
-          date: current.timestamp,
-        });
-      } else {
-        rawSwings.push({
-          col: current.gridCol,
-          price: current.low,
-          type: "LL",
-          date: current.timestamp,
-        });
-      }
-    }
-  }
-
-  if (rawSwings.length <= 1) {
-    return rawSwings;
-  }
-
-  // 2. Consolidation & Strict Alternation Filter
-  // Eliminates consecutive nodes of the same type:
-  // - Consecutive 'HH': Keep only the absolute highest high
-  // - Consecutive 'LL': Keep only the absolute lowest low
-  const consolidated: SwingNode[] = [];
-
-  for (const node of rawSwings) {
-    if (consolidated.length === 0) {
-      consolidated.push(node);
+    // Seed initial reference bar from the first valid candle (zero leading blind spot)
+    if (!Number.isFinite(refHigh) || !Number.isFinite(refLow)) {
+      refHigh = hi;
+      refLow = lo;
+      extremeBar = { col, price: hi, date };
       continue;
     }
 
-    const last = consolidated[consolidated.length - 1];
+    // 1. Inside bar: strictly ignored per W.D. Gann mechanical swing rules
+    if (hi <= refHigh && lo >= refLow) {
+      continue;
+    }
 
-    if (node.type === last.type) {
-      if (node.type === "HH") {
-        if (node.price > last.price) {
-          consolidated[consolidated.length - 1] = node;
-        }
+    const madeHH = hi > refHigh;
+    const madeLL = lo < refLow;
+    const isOutside = madeHH && madeLL;
+
+    // 2. Establish initial trend direction from first non-inside bar
+    if (trend === null) {
+      if (madeHH && !madeLL) {
+        trend = "UP";
+        extremeBar = { col, price: hi, date };
+      } else if (madeLL && !madeHH) {
+        trend = "DOWN";
+        extremeBar = { col, price: lo, date };
       } else {
-        if (node.price < last.price) {
-          consolidated[consolidated.length - 1] = node;
+        const bullishOutside = openOk && closeOk ? c.close >= c.open : true;
+        if (bullishOutside) {
+          trend = "UP";
+          extremeBar = { col, price: hi, date };
+        } else {
+          trend = "DOWN";
+          extremeBar = { col, price: lo, date };
+        }
+      }
+      revCount = 0;
+      revExtremeBar = null;
+      refHigh = hi;
+      refLow = lo;
+      continue;
+    }
+
+    if (trend === "UP") {
+      if (madeHH) {
+        if (!extremeBar || hi >= extremeBar.price) {
+          extremeBar = { col, price: hi, date };
+        }
+        if (isOutside && openOk && closeOk && c.close < c.open) {
+          // Bearish outside reversal: advance UP extreme first, then count 1 reversal bar
+          revCount = 1;
+          revExtremeBar = { col, price: lo, date };
+          if (revCount >= requiredBars && extremeBar) {
+            confirmed.push({
+              col: extremeBar.col,
+              price: extremeBar.price,
+              type: "HH",
+              date: extremeBar.date,
+            });
+            trend = "DOWN";
+            extremeBar = revExtremeBar;
+            revCount = 0;
+            revExtremeBar = null;
+          }
+        } else {
+          revCount = 0;
+          revExtremeBar = null;
+        }
+      } else if (madeLL) {
+        revCount++;
+        if (!revExtremeBar || lo <= revExtremeBar.price) {
+          revExtremeBar = { col, price: lo, date };
+        }
+        if (revCount >= requiredBars && extremeBar && revExtremeBar) {
+          // Confirm immutable HH pivot (never mutated again — zero historical repaint)
+          confirmed.push({
+            col: extremeBar.col,
+            price: extremeBar.price,
+            type: "HH",
+            date: extremeBar.date,
+          });
+          trend = "DOWN";
+          extremeBar = revExtremeBar;
+          revCount = 0;
+          revExtremeBar = null;
         }
       }
     } else {
-      consolidated.push(node);
+      // trend === "DOWN"
+      if (madeLL) {
+        if (!extremeBar || lo <= extremeBar.price) {
+          extremeBar = { col, price: lo, date };
+        }
+        if (isOutside && openOk && closeOk && c.close > c.open) {
+          // Bullish outside reversal: advance DOWN extreme first, then count 1 reversal bar
+          revCount = 1;
+          revExtremeBar = { col, price: hi, date };
+          if (revCount >= requiredBars && extremeBar) {
+            confirmed.push({
+              col: extremeBar.col,
+              price: extremeBar.price,
+              type: "LL",
+              date: extremeBar.date,
+            });
+            trend = "UP";
+            extremeBar = revExtremeBar;
+            revCount = 0;
+            revExtremeBar = null;
+          }
+        } else {
+          revCount = 0;
+          revExtremeBar = null;
+        }
+      } else if (madeHH) {
+        revCount++;
+        if (!revExtremeBar || hi >= revExtremeBar.price) {
+          revExtremeBar = { col, price: hi, date };
+        }
+        if (revCount >= requiredBars && extremeBar && revExtremeBar) {
+          // Confirm immutable LL pivot (never mutated again — zero historical repaint)
+          confirmed.push({
+            col: extremeBar.col,
+            price: extremeBar.price,
+            type: "LL",
+            date: extremeBar.date,
+          });
+          trend = "UP";
+          extremeBar = revExtremeBar;
+          revCount = 0;
+          revExtremeBar = null;
+        }
+      }
     }
+
+    refHigh = hi;
+    refLow = lo;
   }
 
-  return consolidated;
+  return confirmed;
 }

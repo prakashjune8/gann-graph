@@ -17,6 +17,8 @@ import {
   markSeedsTouchedForSymbol,
   markLinesTouchedForSymbol,
   markMeasurementScaleTouchedForSymbol,
+  markChartModeTouchedForSymbol,
+  markSwingVisualizerTouchedForSymbol,
 } from "../utils/scriptWorkspacePersistence";
 import {
   CustomGannAngle,
@@ -57,6 +59,8 @@ const userTouchedScaleSymbols = new Set<string>();
 const userTouchedCustomAnglesSymbols = new Set<string>();
 const userTouchedLineDrawingsSymbols = new Set<string>();
 const userTouchedMeasurementScaleSymbols = new Set<string>();
+const userTouchedChartModeSymbols = new Set<string>();
+const userTouchedSwingVisualizerSymbols = new Set<string>();
 let overlaySaveDebounceTimer: ReturnType<typeof setTimeout> | null = null;
 function cancelPendingOverlayWorkspaceSave(): void {
   if (overlaySaveDebounceTimer) {
@@ -2027,11 +2031,21 @@ export const useGridState = create<GridState>((set, get) => ({
 
   setChartMode: (mode) =>
     set((s) => {
+      const sym = (s.activeSymbol || "NIFTY 50").trim().toUpperCase();
+      if (isBullionOrExcluded(sym)) return s;
       const cleanMode = sanitizeChartMode(mode);
-      saveChartModeForSymbol(s.activeSymbol, cleanMode);
+      if (s.chartMode === cleanMode) return s;
+      userTouchedChartModeSymbols.add(sym);
+      markChartModeTouchedForSymbol(sym);
+      saveChartModeForSymbol(sym, cleanMode);
       return { chartMode: cleanMode };
     }),
   setShowSwingVisualizer: (show) => {
+    const s0 = get();
+    const sym = (s0.activeSymbol || "NIFTY 50").trim().toUpperCase();
+    if (isBullionOrExcluded(sym)) return;
+    userTouchedSwingVisualizerSymbols.add(sym);
+    markSwingVisualizerTouchedForSymbol(sym);
     set({ showSwingVisualizer: show });
     const s = get();
     s.saveCurrentScriptWorkspace(s.activeSymbol, s.timePerUnit);
@@ -2750,15 +2764,16 @@ LineDiskBridge.onHydrated(() => {
 onWorkspacesHydrated(() => {
   const s = useGridState.getState();
   const sym = (s.activeSymbol || "NIFTY 50").trim().toUpperCase();
+  if (isBullionOrExcluded(sym)) return;
   const updates: Partial<GridState> = {};
-  if (s.chartMode === "CANDLESTICK") {
+  if (s.chartMode === "CANDLESTICK" && !userTouchedChartModeSymbols.has(sym)) {
     const diskMode = getChartModeForSymbol(sym);
     if (diskMode !== "CANDLESTICK") {
       updates.chartMode = diskMode;
     }
   }
   const snap = loadScriptWorkspace(sym);
-  if (snap && !s.showSwingVisualizer && snap.showSwingVisualizer) {
+  if (snap && !s.showSwingVisualizer && snap.showSwingVisualizer && !userTouchedSwingVisualizerSymbols.has(sym)) {
     updates.showSwingVisualizer = true;
   }
   if (snap) {

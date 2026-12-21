@@ -2067,6 +2067,10 @@ export const DraftingToolbar: React.FC<DraftingToolbarProps> = ({
         {/* 2. DEDICATED OVERLAYS SECTION */}
         <div style={{ position: "relative" }}>
           <button
+            type="button"
+            aria-expanded={openMenu === "OVERLAYS"}
+            aria-haspopup="true"
+            aria-label={getLabel("frontline.OVERLAYS", "Overlays")}
             onClick={() => {
               setIsMoreMenuOpen(false);
               MenuBarController.toggleFrontline("OVERLAYS");
@@ -2089,7 +2093,11 @@ export const DraftingToolbar: React.FC<DraftingToolbarProps> = ({
           {openMenu === "OVERLAYS" && (
             <div
               style={{
-                ...MenuBarUISupport.getPopoverStyle({ width: "312px", borderColor: "#2E7D32" }),
+                ...MenuBarUISupport.getPopoverStyle({
+                  width: "312px",
+                  borderColor: "#2E7D32",
+                  alignRight: barLayout.isCompactViewport,
+                }),
                 padding: "9px",
                 gap: "7px",
               }}
@@ -2108,7 +2116,28 @@ export const DraftingToolbar: React.FC<DraftingToolbarProps> = ({
               >
                 {getLabel("overlays.sec.CHART_MODE", "CHART DISPLAY MODE")}
               </div>
-              <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: "4px" }}>
+              <div
+                role="radiogroup"
+                aria-label="Chart Display Mode"
+                onKeyDown={(e) => {
+                  const idx = modes.findIndex((item) => item.id === chartMode);
+                  if (idx < 0) return;
+                  let nextIdx = idx;
+                  if (e.key === "ArrowRight" || e.key === "ArrowDown") {
+                    nextIdx = (idx + 1) % modes.length;
+                  } else if (e.key === "ArrowLeft" || e.key === "ArrowUp") {
+                    nextIdx = (idx - 1 + modes.length) % modes.length;
+                  } else {
+                    return;
+                  }
+                  e.preventDefault();
+                  const nextId = modes[nextIdx].id;
+                  if (chartMode !== nextId) setChartMode(nextId);
+                  const el = e.currentTarget.querySelector<HTMLButtonElement>(`[data-chart-mode="${nextId}"]`);
+                  el?.focus();
+                }}
+                style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: "4px" }}
+              >
                 {modes.map((m) => {
                   const isActive = chartMode === m.id;
                   const modeKey = `overlays.mode.${m.id}`;
@@ -2116,9 +2145,16 @@ export const DraftingToolbar: React.FC<DraftingToolbarProps> = ({
                   return (
                     <button
                       key={m.id}
-                      onClick={() => setChartMode(m.id)}
-                      onContextMenu={onRenameContext(modeKey, defaultLabel, `Chart Display Mode: ${defaultLabel}`)}
-                      title={`Switch chart display to ${defaultLabel} (Right-click to rename)`}
+                      type="button"
+                      role="radio"
+                      aria-checked={isActive}
+                      data-chart-mode={m.id}
+                      tabIndex={isActive ? 0 : -1}
+                      onClick={() => {
+                        if (chartMode !== m.id) setChartMode(m.id);
+                      }}
+                      onContextMenu={onRenameContext(modeKey, defaultLabel, `Chart Display Mode: ${m.label}`)}
+                      title={`Switch chart display to ${m.label} (Right-click to rename)`}
                       style={{
                         ...buttonStyle,
                         padding: "4px 6px",
@@ -2160,6 +2196,8 @@ export const DraftingToolbar: React.FC<DraftingToolbarProps> = ({
                 return (
                   <button
                     key={`${tool.moduleId}-${tool.id}`}
+                    type="button"
+                    aria-pressed={isActive}
                     onClick={() => {
                       tool.onClick(GridBridge);
                       setOverlayVersion((v) => v + 1);
@@ -2190,6 +2228,7 @@ export const DraftingToolbar: React.FC<DraftingToolbarProps> = ({
 
               {activeOverlayCount > 0 && (
                 <button
+                  type="button"
                   onClick={() => {
                     for (const tool of overlayModuleTools) {
                       if (tool.isActive && tool.isActive(GridBridge)) {
@@ -2197,6 +2236,7 @@ export const DraftingToolbar: React.FC<DraftingToolbarProps> = ({
                       }
                     }
                     setOverlayVersion((v) => v + 1);
+                    MenuBarController.showToast("🧹 Cleared active overlays");
                   }}
                   onContextMenu={onRenameContext("overlays.DELETE_ALL", "Delete All Overlays", "Delete All Overlays Button")}
                   title="Delete / clear all active overlays at once (Right-click to rename)"
@@ -2852,14 +2892,16 @@ export const DraftingToolbar: React.FC<DraftingToolbarProps> = ({
               description: `Analysis Tool (${t.moduleId})`,
             })
           ),
-          ...overlayModuleTools.map(
-            (t): MenuLabelDefinition => ({
-              key: `overlays.module.${t.id}`,
-              group: "OVERLAYS",
-              defaultLabel: t.label,
-              description: `Overlay Plugin (${t.moduleId})`,
-            })
-          ),
+          ...overlayModuleTools
+            .filter((t) => t.id !== "toggle-gann-swings-v2")
+            .map(
+              (t): MenuLabelDefinition => ({
+                key: `overlays.module.${t.id}`,
+                group: "OVERLAYS",
+                defaultLabel: t.label,
+                description: `Overlay Plugin (${t.moduleId})`,
+              })
+            ),
           ...OverlaySheetRegistry.getState().generalSheets
             .filter((g) => g.isCustom)
             .map(
@@ -2915,6 +2957,5 @@ const buttonStyle: React.CSSProperties = {
   fontFamily: "'Courier New', Courier, monospace",
   cursor: "pointer",
   borderRadius: 3,
-  outline: "none",
   transition: "all 0.15s ease",
 };

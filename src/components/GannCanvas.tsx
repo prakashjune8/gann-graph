@@ -6,7 +6,7 @@ import { normalizeWheelEvent } from "../utils/wheelNormalizer";
 import { GridBridge } from "../core-bridge/GridBridge";
 import { DataDisplayCoordinator } from "../modules/data-display/DataDisplayCoordinator";
 import { MenuBarController, useMenuLabels } from "../modules/menu-bar";
-import { getTimeframeMinutes } from "../utils/indianInstrumentFilter";
+import { getTimeframeMinutes, getTimeframeLane } from "../utils/indianInstrumentFilter";
 import {
   computeCustomAngleEndpoint,
   resolveAngleAnchorPreview,
@@ -121,6 +121,17 @@ export const GannCanvas: React.FC = () => {
   const isHovered = useGridState((s) => s.isHovered);
   const candles = useGridState((s) => s.candles);
   const swingPoints = useGridState((s) => s.swingPoints);
+  const validSwings = useMemo(
+    () =>
+      swingPoints.filter(
+        (pt) =>
+          Number.isFinite(pt.gridCol) &&
+          Number.isFinite(pt.price) &&
+          pt.gridCol >= 0 &&
+          pt.price >= 0
+      ),
+    [swingPoints]
+  );
   const basePrice = useGridState((s) => s.basePrice);
   const pricePerUnit = useGridState((s) => s.pricePerUnit);
   const priceCeiling = useGridState((s) => s.priceCeiling);
@@ -760,19 +771,12 @@ export const GannCanvas: React.FC = () => {
       }
 
       // 2. Gann Right-Angle Swing Steps (Rendered behind candlesticks in HYBRID mode so wicks/bodies are never obscured)
-      // Strictly validated, Quadrant I culled, and horizontally frustum-culled
+      // Strictly validated (memoized), Quadrant I culled, LOD-batched, and HUD-collision-safe (P1-4, P1-5, P1-8)
       if (
         (chartMode === "SWING_STEP" || chartMode === "HYBRID_CANDLE_SWING") &&
-        swingPoints.length > 0
+        validSwings.length > 0
       ) {
-        const validSwings = swingPoints.filter(
-          (pt) =>
-            Number.isFinite(pt.gridCol) &&
-            Number.isFinite(pt.price) &&
-            pt.gridCol >= 0 &&
-            pt.price >= 0
-        );
-        if (validSwings.length > 0) {
+        {
           // Binary search visible swing range, keeping 1 flanking vertex on each side for edge-crossing step segments
           let sLo = 0;
           let sHi = validSwings.length - 1;
@@ -830,50 +834,86 @@ export const GannCanvas: React.FC = () => {
             ctx.stroke();
             ctx.setLineDash([]);
 
-            // Swing Vertex Nodes & Zoom-Gated De-Overlapped Labels
-            const placedSwingLabels: { x: number; y: number; w: number; h: number }[] = [];
-            const showSwingLabels = chartMode === "SWING_STEP" && scaledBase >= 3.0;
-            if (showSwingLabels) {
-              ctx.font = "600 10px 'Courier New', monospace";
-            }
+            // Unified peak/trough colors matching SwingVisualizerModule (Crimson peaks, Emerald troughs — P1-4)
+            const peakFill = isHybrid ? "rgba(211, 47, 47, 0.72)" : "#D32F2F";
+            const troughFill = isHybrid ? "rgba(46, 125, 50, 0.72)" : "#2E7D32";
+            const nodeSize = isHybrid ? 5 : 6;
 
-            for (let i = swingStart; i <= swingEnd; i++) {
-              const pt = validSwings[i];
-              const sx = pan.x + pt.gridCol * scaledBase;
-              const sy = pan.y - (pt.price - basePriceZero) * pxPerRupee;
-              if (sx < q1PlotLeft - 12 || sx > q1PlotRight + 12 || sy < q1PlotTop - 12 || sy > q1PlotBottom + 12) {
-                continue;
+            if (scaledBase < 3.0) {
+              // 2-path batched LOD for zoomed-out large intraday series (P1-5)
+              const lodSize = 4;
+              ctx.fillStyle = peakFill;
+              ctx.beginPath();
+              for (let i = swingStart; i <= swingEnd; i++) {
+                const pt = validSwings[i];
+                if (pt.type !== "SWING_HIGH") continue;
+                const sx = pan.x + pt.gridCol * scaledBase;
+                const sy = pan.y - (pt.price - basePriceZero) * pxPerRupee;
+                if (sx < q1PlotLeft - 6 || sx > q1PlotRight + 6 || sy < q1PlotTop - 6 || sy > q1PlotBottom + 6) continue;
+                ctx.rect(sx - lodSize / 2, sy - lodSize / 2, lodSize, lodSize);
               }
+              ctx.fill();
 
-              const nodeSize = isHybrid ? 5 : 6;
-              ctx.fillStyle =
-                pt.type === "SWING_HIGH"
-                  ? isHybrid
-                    ? "rgba(46, 125, 50, 0.70)"
-                    : "#2E7D32"
-                  : isHybrid
-                  ? "rgba(198, 40, 40, 0.70)"
-                  : "#C62828";
-              ctx.fillRect(sx - nodeSize / 2, sy - nodeSize / 2, nodeSize, nodeSize);
-              ctx.strokeStyle = "#FFFFFF";
-              ctx.lineWidth = 1;
-              ctx.strokeRect(sx - nodeSize / 2, sy - nodeSize / 2, nodeSize, nodeSize);
+              ctx.fillStyle = troughFill;
+              ctx.beginPath();
+              for (let i = swingStart; i <= swingEnd; i++) {
+                const pt = validSwings[i];
+                if (pt.type !== "SWING_LOW") continue;
+                const sx = pan.x + pt.gridCol * scaledBase;
+                const sy = pan.y - (pt.price - basePriceZero) * pxPerRupee;
+                if (sx < q1PlotLeft - 6 || sx > q1PlotRight + 6 || sy < q1PlotTop - 6 || sy > q1PlotBottom + 6) continue;
+                ctx.rect(sx - lodSize / 2, sy - lodSize / 2, lodSize, lodSize);
+              }
+              ctx.fill();
+            } else {
+              // Swing Vertex Nodes & Zoom-Gated De-Overlapped Labels with Top-Right HUD Avoidance (P1-8)
+              const placedSwingLabels: { x: number; y: number; w: number; h: number }[] = [];
+              const showSwingLabels = chartMode === "SWING_STEP";
+              const activeOverlayCardCount =
+                (transparentOverlay.enabled ? 1 : 0) + (master360Circle.enabled ? 1 : 0);
+              const cornerHudLeft = q1PlotRight - 332;
+              const cornerHudBottom =
+                q1PlotTop +
+                (activeOverlayCardCount >= 2 ? 136 : activeOverlayCardCount === 1 ? 96 : 56) +
+                (width < 1180 ? 40 : 0);
 
               if (showSwingLabels) {
-                const dynamicRow = Math.round((pt.price - basePriceZero) / safePricePerUnit);
-                const tag = `[${pt.gridCol},${dynamicRow}] \u20B9${pt.price.toLocaleString("en-IN")}`;
-                const tagW = ctx.measureText(tag).width + 6;
-                const tagH = 13;
-                const lx = sx + 8;
-                const ly = sy + (pt.type === "SWING_HIGH" ? -10 : 16);
-                const boxTop = ly - 10;
-                const collides = placedSwingLabels.some(
-                  (r) => lx < r.x + r.w && lx + tagW > r.x && boxTop < r.y + r.h && boxTop + tagH > r.y
-                );
-                if (!collides && lx + tagW <= q1PlotRight - 4 && boxTop >= q1PlotTop + 2 && boxTop + tagH <= q1PlotBottom - 2) {
-                  ctx.fillStyle = "#1E2A24";
-                  ctx.fillText(tag, lx, ly);
-                  placedSwingLabels.push({ x: lx, y: boxTop, w: tagW, h: tagH });
+                ctx.font = "600 10px 'Courier New', monospace";
+              }
+
+              for (let i = swingStart; i <= swingEnd; i++) {
+                const pt = validSwings[i];
+                const sx = pan.x + pt.gridCol * scaledBase;
+                const sy = pan.y - (pt.price - basePriceZero) * pxPerRupee;
+                if (sx < q1PlotLeft - 12 || sx > q1PlotRight + 12 || sy < q1PlotTop - 12 || sy > q1PlotBottom + 12) {
+                  continue;
+                }
+
+                ctx.fillStyle = pt.type === "SWING_HIGH" ? peakFill : troughFill;
+                ctx.fillRect(sx - nodeSize / 2, sy - nodeSize / 2, nodeSize, nodeSize);
+                ctx.strokeStyle = "#FFFFFF";
+                ctx.lineWidth = 1;
+                ctx.strokeRect(sx - nodeSize / 2, sy - nodeSize / 2, nodeSize, nodeSize);
+
+                if (showSwingLabels) {
+                  const dynamicRow = Math.round((pt.price - basePriceZero) / safePricePerUnit);
+                  const tag = `[${pt.gridCol},${dynamicRow}] \u20B9${pt.price.toLocaleString("en-IN")}`;
+                  const tagW = ctx.measureText(tag).width + 6;
+                  const tagH = 13;
+                  const lx = sx + 8;
+                  const ly = sy + (pt.type === "SWING_HIGH" ? -10 : 16);
+                  const boxTop = ly - 10;
+                  const hitsCornerHud = lx + tagW > cornerHudLeft && boxTop < cornerHudBottom;
+                  const collides =
+                    hitsCornerHud ||
+                    placedSwingLabels.some(
+                      (r) => lx < r.x + r.w && lx + tagW > r.x && boxTop < r.y + r.h && boxTop + tagH > r.y
+                    );
+                  if (!collides && lx + tagW <= q1PlotRight - 4 && boxTop >= q1PlotTop + 2 && boxTop + tagH <= q1PlotBottom - 2) {
+                    ctx.fillStyle = "#1E2A24";
+                    ctx.fillText(tag, lx, ly);
+                    placedSwingLabels.push({ x: lx, y: boxTop, w: tagW, h: tagH });
+                  }
                 }
               }
             }
@@ -882,7 +922,7 @@ export const GannCanvas: React.FC = () => {
         }
       }
 
-      // 3. Japanese Candlesticks (2-Path Batched LOD when scaledBase < 3.0px with Zero-OHL/Doji visibility)
+      // 3. Japanese Candlesticks (2-Path Batched LOD when scaledBase < 3.0px with finite/>0 OHLC guards — P1-1)
       if (
         (chartMode === "CANDLESTICK" || chartMode === "HYBRID_CANDLE_SWING") &&
         visEndIdx > visStartIdx
@@ -894,11 +934,27 @@ export const GannCanvas: React.FC = () => {
           ctx.beginPath();
           for (let i = visStartIdx; i < visEndIdx; i++) {
             const c = candles[i];
-            if (c.gridCol < 0 || c.low < 0 || c.close < c.open) continue;
+            if (
+              !Number.isFinite(c.gridCol) ||
+              c.gridCol < 0 ||
+              !Number.isFinite(c.open) ||
+              !Number.isFinite(c.high) ||
+              !Number.isFinite(c.low) ||
+              !Number.isFinite(c.close) ||
+              c.open <= 0 ||
+              c.high <= 0 ||
+              c.low <= 0 ||
+              c.close <= 0 ||
+              c.close < c.open
+            ) {
+              continue;
+            }
             const sx = Math.round(pan.x + c.gridCol * scaledBase) + 0.5;
             if (sx < q1PlotLeft - 4 || sx > q1PlotRight + 4) continue;
-            let highY = pan.y - (c.high - basePriceZero) * pxPerRupee;
-            let lowY = pan.y - (c.low - basePriceZero) * pxPerRupee;
+            const hi = Math.max(c.high, c.open, c.close);
+            const lo = Math.min(c.low, c.open, c.close);
+            let highY = pan.y - (hi - basePriceZero) * pxPerRupee;
+            let lowY = pan.y - (lo - basePriceZero) * pxPerRupee;
             if (Math.abs(lowY - highY) < 1.0) {
               const midY = (highY + lowY) * 0.5;
               highY = midY - 0.75;
@@ -913,11 +969,27 @@ export const GannCanvas: React.FC = () => {
           ctx.beginPath();
           for (let i = visStartIdx; i < visEndIdx; i++) {
             const c = candles[i];
-            if (c.gridCol < 0 || c.low < 0 || c.close >= c.open) continue;
+            if (
+              !Number.isFinite(c.gridCol) ||
+              c.gridCol < 0 ||
+              !Number.isFinite(c.open) ||
+              !Number.isFinite(c.high) ||
+              !Number.isFinite(c.low) ||
+              !Number.isFinite(c.close) ||
+              c.open <= 0 ||
+              c.high <= 0 ||
+              c.low <= 0 ||
+              c.close <= 0 ||
+              c.close >= c.open
+            ) {
+              continue;
+            }
             const sx = Math.round(pan.x + c.gridCol * scaledBase) + 0.5;
             if (sx < q1PlotLeft - 4 || sx > q1PlotRight + 4) continue;
-            let highY = pan.y - (c.high - basePriceZero) * pxPerRupee;
-            let lowY = pan.y - (c.low - basePriceZero) * pxPerRupee;
+            const hi = Math.max(c.high, c.open, c.close);
+            const lo = Math.min(c.low, c.open, c.close);
+            let highY = pan.y - (hi - basePriceZero) * pxPerRupee;
+            let lowY = pan.y - (lo - basePriceZero) * pxPerRupee;
             if (Math.abs(lowY - highY) < 1.0) {
               const midY = (highY + lowY) * 0.5;
               highY = midY - 0.75;
@@ -935,13 +1007,28 @@ export const GannCanvas: React.FC = () => {
 
           for (let i = visStartIdx; i < visEndIdx; i++) {
             const c = candles[i];
-            if (c.gridCol < 0 || c.low < 0) continue;
+            if (
+              !Number.isFinite(c.gridCol) ||
+              c.gridCol < 0 ||
+              !Number.isFinite(c.open) ||
+              !Number.isFinite(c.high) ||
+              !Number.isFinite(c.low) ||
+              !Number.isFinite(c.close) ||
+              c.open <= 0 ||
+              c.high <= 0 ||
+              c.low <= 0 ||
+              c.close <= 0
+            ) {
+              continue;
+            }
             const screenColX = pan.x + c.gridCol * scaledBase;
             if (screenColX < q1PlotLeft - 60 || screenColX > q1PlotRight + 60) continue;
 
+            const hi = Math.max(c.high, c.open, c.close);
+            const lo = Math.min(c.low, c.open, c.close);
             const openScreenY = pan.y - (c.open - basePriceZero) * pxPerRupee;
-            const highScreenY = pan.y - (c.high - basePriceZero) * pxPerRupee;
-            const lowScreenY = pan.y - (c.low - basePriceZero) * pxPerRupee;
+            const highScreenY = pan.y - (hi - basePriceZero) * pxPerRupee;
+            const lowScreenY = pan.y - (lo - basePriceZero) * pxPerRupee;
             const closeScreenY = pan.y - (c.close - basePriceZero) * pxPerRupee;
 
             const isBull = c.close >= c.open;
@@ -987,7 +1074,7 @@ export const GannCanvas: React.FC = () => {
         }
       }
 
-      // 3b. Western OHLC Bar Graphs (with batched zoom-out LOD and Zero-OHL/Doji visibility when scaledBase < 3.0px)
+      // 3b. Western OHLC Bar Graphs (with batched zoom-out LOD and finite/>0 OHLC guards — P1-1)
       if (chartMode === "OHLC_BAR" && visEndIdx > visStartIdx) {
         ctx.save();
         if (scaledBase < 3.0) {
@@ -996,11 +1083,27 @@ export const GannCanvas: React.FC = () => {
           ctx.beginPath();
           for (let i = visStartIdx; i < visEndIdx; i++) {
             const c = candles[i];
-            if (c.gridCol < 0 || c.low < 0 || c.close < c.open) continue;
+            if (
+              !Number.isFinite(c.gridCol) ||
+              c.gridCol < 0 ||
+              !Number.isFinite(c.open) ||
+              !Number.isFinite(c.high) ||
+              !Number.isFinite(c.low) ||
+              !Number.isFinite(c.close) ||
+              c.open <= 0 ||
+              c.high <= 0 ||
+              c.low <= 0 ||
+              c.close <= 0 ||
+              c.close < c.open
+            ) {
+              continue;
+            }
             const sx = Math.round(pan.x + c.gridCol * scaledBase) + 0.5;
             if (sx < q1PlotLeft - 4 || sx > q1PlotRight + 4) continue;
-            let highY = pan.y - (c.high - basePriceZero) * pxPerRupee;
-            let lowY = pan.y - (c.low - basePriceZero) * pxPerRupee;
+            const hi = Math.max(c.high, c.open, c.close);
+            const lo = Math.min(c.low, c.open, c.close);
+            let highY = pan.y - (hi - basePriceZero) * pxPerRupee;
+            let lowY = pan.y - (lo - basePriceZero) * pxPerRupee;
             if (Math.abs(lowY - highY) < 1.0) {
               const midY = (highY + lowY) * 0.5;
               highY = midY - 0.75;
@@ -1015,11 +1118,27 @@ export const GannCanvas: React.FC = () => {
           ctx.beginPath();
           for (let i = visStartIdx; i < visEndIdx; i++) {
             const c = candles[i];
-            if (c.gridCol < 0 || c.low < 0 || c.close >= c.open) continue;
+            if (
+              !Number.isFinite(c.gridCol) ||
+              c.gridCol < 0 ||
+              !Number.isFinite(c.open) ||
+              !Number.isFinite(c.high) ||
+              !Number.isFinite(c.low) ||
+              !Number.isFinite(c.close) ||
+              c.open <= 0 ||
+              c.high <= 0 ||
+              c.low <= 0 ||
+              c.close <= 0 ||
+              c.close >= c.open
+            ) {
+              continue;
+            }
             const sx = Math.round(pan.x + c.gridCol * scaledBase) + 0.5;
             if (sx < q1PlotLeft - 4 || sx > q1PlotRight + 4) continue;
-            let highY = pan.y - (c.high - basePriceZero) * pxPerRupee;
-            let lowY = pan.y - (c.low - basePriceZero) * pxPerRupee;
+            const hi = Math.max(c.high, c.open, c.close);
+            const lo = Math.min(c.low, c.open, c.close);
+            let highY = pan.y - (hi - basePriceZero) * pxPerRupee;
+            let lowY = pan.y - (lo - basePriceZero) * pxPerRupee;
             if (Math.abs(lowY - highY) < 1.0) {
               const midY = (highY + lowY) * 0.5;
               highY = midY - 0.75;
@@ -1033,13 +1152,28 @@ export const GannCanvas: React.FC = () => {
           const tickWidth = Math.max(3, Math.round(scaledBase * 0.42));
           for (let i = visStartIdx; i < visEndIdx; i++) {
             const c = candles[i];
-            if (c.gridCol < 0 || c.low < 0) continue;
+            if (
+              !Number.isFinite(c.gridCol) ||
+              c.gridCol < 0 ||
+              !Number.isFinite(c.open) ||
+              !Number.isFinite(c.high) ||
+              !Number.isFinite(c.low) ||
+              !Number.isFinite(c.close) ||
+              c.open <= 0 ||
+              c.high <= 0 ||
+              c.low <= 0 ||
+              c.close <= 0
+            ) {
+              continue;
+            }
             const screenColX = Math.round(pan.x + c.gridCol * scaledBase) + 0.5;
             if (screenColX < q1PlotLeft - 50 || screenColX > q1PlotRight + 50) continue;
 
+            const hi = Math.max(c.high, c.open, c.close);
+            const lo = Math.min(c.low, c.open, c.close);
             const openScreenY = Math.round(pan.y - (c.open - basePriceZero) * pxPerRupee) + 0.5;
-            const highScreenY = Math.round(pan.y - (c.high - basePriceZero) * pxPerRupee) + 0.5;
-            const lowScreenY = Math.round(pan.y - (c.low - basePriceZero) * pxPerRupee) + 0.5;
+            const highScreenY = Math.round(pan.y - (hi - basePriceZero) * pxPerRupee) + 0.5;
+            const lowScreenY = Math.round(pan.y - (lo - basePriceZero) * pxPerRupee) + 0.5;
             const closeScreenY = Math.round(pan.y - (c.close - basePriceZero) * pxPerRupee) + 0.5;
 
             const isBull = c.close >= c.open;
@@ -1059,56 +1193,50 @@ export const GannCanvas: React.FC = () => {
         ctx.restore();
       }
 
-      ctx.restore();
-    }
+      // 4.5. Dynamic +10% Upper Ceiling & Headroom Guideline (Strictly clipped inside Quadrant I & active rulers — P1-2)
+      if (candles.length > 0 && priceCeiling > 0 && q1PlotRight > q1PlotLeft) {
+        const ceilingWorldY = priceToWorldY(priceCeiling);
+        const ceilingScreenPos = worldToScreen(0, ceilingWorldY);
+        const ceilingScreenY = Math.round(ceilingScreenPos.y) + 0.5;
 
+        if (ceilingScreenY >= q1PlotTop && ceilingScreenY <= q1PlotBottom) {
+          ctx.save();
+          ctx.strokeStyle = "rgba(180, 50, 40, 0.70)";
+          ctx.lineWidth = 1.2;
+          ctx.setLineDash([8, 4]);
 
+          ctx.beginPath();
+          ctx.moveTo(q1PlotLeft, ceilingScreenY);
+          ctx.lineTo(q1PlotRight, ceilingScreenY);
+          ctx.stroke();
 
-    // 4.5. Dynamic +10% Upper Ceiling & Headroom Guideline
-    // Sets the upper price scale bound to maxHigh * 1.10 and dynamically elongates whenever a new high is made.
-    if (candles.length > 0 && priceCeiling > 0) {
-      const ceilingWorldY = priceToWorldY(priceCeiling);
-      const ceilingScreenPos = worldToScreen(0, ceilingWorldY);
-      const ceilingScreenY = Math.round(ceilingScreenPos.y) + 0.5;
+          // Architectural Ceiling Badge Pill (clamped inside Q1 & shifted left of top-right BaseUnitCornerReadout)
+          ctx.setLineDash([]);
+          const ceilingText = `▲ +10% DYNAMIC CEILING: \u20B9${priceCeiling.toLocaleString("en-IN")} (HIGH: \u20B9${(highestPrice || 0).toLocaleString("en-IN")})`;
+          ctx.font = "bold 9px 'Courier New', monospace";
+          const textWidth = ctx.measureText(ceilingText).width;
+          const badgeWidth = textWidth + 14;
+          const badgeY = Math.max(q1PlotTop + 2, Math.min(q1PlotBottom - 15, ceilingScreenY - 15));
+          const badgeX =
+            badgeY < q1PlotTop + 120
+              ? Math.max(q1PlotLeft + 12, q1PlotRight - badgeWidth - 332)
+              : Math.max(q1PlotLeft + 12, q1PlotRight - badgeWidth - 12);
 
-      if (ceilingScreenY >= -40 && ceilingScreenY <= height + 40) {
-        ctx.save();
-        ctx.strokeStyle = "rgba(180, 50, 40, 0.70)";
-        ctx.lineWidth = 1.2;
-        ctx.setLineDash([8, 4]);
+          ctx.fillStyle = "rgba(255, 245, 245, 0.92)";
+          ctx.fillRect(badgeX, badgeY, badgeWidth, 13);
+          ctx.strokeStyle = "rgba(180, 50, 40, 0.55)";
+          ctx.lineWidth = 1;
+          ctx.strokeRect(badgeX, badgeY, badgeWidth, 13);
 
-        const drawLeft = Math.max(showLeftAxis ? 84 : 0, Math.round(pan.x));
-        const drawRight = width - (showRightAxis ? 88 : 0);
-
-        ctx.beginPath();
-        ctx.moveTo(drawLeft, ceilingScreenY);
-        ctx.lineTo(drawRight, ceilingScreenY);
-        ctx.stroke();
-
-        // Architectural Ceiling Badge Pill (shift left of top-right BaseUnitCornerReadout when near top)
-        ctx.setLineDash([]);
-        const ceilingText = `▲ +10% DYNAMIC CEILING: \u20B9${priceCeiling.toLocaleString("en-IN")} (HIGH: \u20B9${(highestPrice || 0).toLocaleString("en-IN")})`;
-        ctx.font = "bold 9px 'Courier New', monospace";
-        const textWidth = ctx.measureText(ceilingText).width;
-        const badgeWidth = textWidth + 14;
-        const badgeY = ceilingScreenY - 15;
-        const badgeX =
-          badgeY < 118
-            ? Math.max(drawLeft + 12, drawRight - badgeWidth - 332)
-            : drawRight - badgeWidth - 12;
-
-        ctx.fillStyle = "rgba(255, 245, 245, 0.92)";
-        ctx.fillRect(badgeX, badgeY, badgeWidth, 13);
-        ctx.strokeStyle = "rgba(180, 50, 40, 0.55)";
-        ctx.lineWidth = 1;
-        ctx.strokeRect(badgeX, badgeY, badgeWidth, 13);
-
-        ctx.fillStyle = "#B71C1C";
-        ctx.textAlign = "left";
-        ctx.textBaseline = "middle";
-        ctx.fillText(ceilingText, badgeX + 6, badgeY + 6.5);
-        ctx.restore();
+          ctx.fillStyle = "#B71C1C";
+          ctx.textAlign = "left";
+          ctx.textBaseline = "middle";
+          ctx.fillText(ceilingText, badgeX + 6, badgeY + 6.5);
+          ctx.restore();
+        }
       }
+
+      ctx.restore();
     }
 
     // 5. Lightweight Empty State Prompt (Active when vault has 0 rows for selected symbol/timeframe)
@@ -1117,7 +1245,7 @@ export const GannCanvas: React.FC = () => {
       const emptyTitle = coordState.statusNotice
         ? coordState.statusNotice
         : `K&E 8x8 Drafting Desk — No ${timePerUnit} Data Loaded`;
-      const emptySub = ["60m", "15m", "5m", "1m"].includes(timePerUnit)
+      const emptySub = getTimeframeLane(timePerUnit) === "INTRADAY"
         ? `Only historical 1D data is stored. Switch to 1D / 1W / 1M or ingest ${timePerUnit} intraday candles into the DuckDB Vault.`
         : "Select a series from the toolbar or load from the Master DuckDB Vault";
 
@@ -1803,7 +1931,7 @@ export const GannCanvas: React.FC = () => {
     showTopAxis,
     showBottomAxis,
     candles,
-    swingPoints,
+    validSwings,
     customAngles,
     importantDateMarkers,
     monthlyImportantBands,

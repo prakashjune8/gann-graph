@@ -662,6 +662,7 @@ class VaultJsApi:
                 mz = {"CORE_10": False, "FIXED_MONTHLY": False, "FULL_12_MONTH": False}
             entry["monthlyZoneToggles"] = mz
             entry["showMonthlyImportantDays"] = any(mz.values())
+            entry["showSwingVisualizer"] = entry.get("showSwingVisualizer") is True
             entry["transparentOverlay"] = self._sanitize_transparent_overlay(entry.get("transparentOverlay"))
             entry["master360Circle"] = self._sanitize_master_360_circle(entry.get("master360Circle"))
             if isinstance(entry.get("tieredSeeds"), list):

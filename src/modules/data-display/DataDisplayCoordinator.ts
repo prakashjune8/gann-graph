@@ -20,6 +20,8 @@ import {
   hasWorkspacesHydratedFromDisk,
   isWorkspaceResetInSession,
   clearWorkspaceResetFlag,
+  sanitizeChartMode,
+  getChartModeForSymbol,
 } from "../../utils/scriptWorkspacePersistence";
 import {
   isPermittedIndianInstrument,
@@ -427,6 +429,8 @@ class DataDisplayCoordinatorEngine {
         symbol
       );
       freshGrid.setSwingPoints(swings);
+      this.state = { ...this.state, displaySwings: swings };
+      this.notify();
       return { ...dispatched, swingCount: swings.length };
     } catch (err) {
       if (reqId !== this.requestSeq) {
@@ -629,9 +633,12 @@ class DataDisplayCoordinatorEngine {
       redoStack: [],
       customAngles: [],
       lineDrawings: [],
+      swingPoints: [],
       selectedLineId: null,
       hoveredLineId: null,
       activeLineTool: "NONE",
+      chartMode: savedWorkspace ? sanitizeChartMode(savedWorkspace.chartMode) : getChartModeForSymbol(symbol),
+      showSwingVisualizer: Boolean(savedWorkspace?.showSwingVisualizer),
       measurementScaleMode: sanitizeMeasurementScaleMode(savedWorkspace?.measurementScaleMode),
     });
     gridStore.setActiveSymbol(symbol);
@@ -695,7 +702,6 @@ class DataDisplayCoordinatorEngine {
    * so daily (1D) data NEVER leaks into 60m / 15m / 5m / 1m charts.
    */
   public setTimeframe(rawTimeframe: DisplayTimeframe): DisplayDispatchResult {
-    const prevTf = this.state.activeTimeframe;
     const newTimeframe = (normalizeTimeframe(rawTimeframe) || rawTimeframe) as DisplayTimeframe;
 
     const targetLane = getTimeframeLane(newTimeframe);
@@ -728,7 +734,8 @@ class DataDisplayCoordinatorEngine {
             useGridState.getState().saveCurrentScriptWorkspace(sym, newTimeframe);
           }
         } else if (!res.success && this.state.activeSymbol === sym && this.state.activeTimeframe === newTimeframe) {
-          this.state = { ...this.state, activeTimeframe: prevTf };
+          // Keep toolbar activeTimeframe aligned with cleared empty-state prompt so UI and canvas never desync (P1-3)
+          this.state = { ...this.state, activeTimeframe: newTimeframe, isLoading: false };
           this.notify();
         }
       });
@@ -805,6 +812,8 @@ class DataDisplayCoordinatorEngine {
       this.state.activeSymbol
     );
     freshGrid.setSwingPoints(swings);
+    this.state = { ...this.state, displaySwings: swings };
+    this.notify();
     if (dispatched.success && this.loadedWorkspaceSymbol === this.state.activeSymbol && this.canPersistWorkspace()) {
       freshGrid.saveCurrentScriptWorkspace(this.state.activeSymbol, newTimeframe);
     }

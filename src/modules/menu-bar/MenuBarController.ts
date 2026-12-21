@@ -138,7 +138,7 @@ export const FRONTLINE_SHELF_SPECS: FrontlineShelfSpec[] = [
     id: "OVERLAYS",
     icon: "🗂",
     label: "Overlays",
-    title: "Overlays Shelf: Candlestick Patterns, Volume Bars, Gann 45° Ray & Plugin Overlays",
+    title: "Overlays Shelf: Hybrid, Candlesticks, OHLC Bars, Swing Steps, 3-Day Swings & Axis Rulers",
     accentColor: "#1B5E20",
     activeBg: "#E8F5E9",
   },

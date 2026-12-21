@@ -305,6 +305,20 @@ export function extractDisplaySwings(
   for (let i = 1; i < candles.length; i++) {
     const prev = candles[i - 1];
     const curr = candles[i];
+    if (
+      !prev ||
+      !curr ||
+      !Number.isFinite(prev.high) ||
+      !Number.isFinite(prev.low) ||
+      prev.high <= 0 ||
+      prev.low <= 0 ||
+      !Number.isFinite(curr.high) ||
+      !Number.isFinite(curr.low) ||
+      curr.high <= 0 ||
+      curr.low <= 0
+    ) {
+      continue;
+    }
 
     if (isUpTrend === null) {
       if (curr.high > prev.high) {
@@ -322,9 +336,9 @@ export function extractDisplaySwings(
         extremeBar = curr;
       }
       // 2-Bar Down Reversal
-      if (curr.low < prev.low && i >= 2 && prev.low < candles[i - 2].low) {
+      if (curr.low < prev.low && i >= 2 && Number.isFinite(candles[i - 2]?.low) && prev.low < candles[i - 2].low) {
         fbHighCount++;
-        const row = Math.round((extremeBar.high - basePrice) / safePPU);
+        const row = Math.round((extremeBar.high - safeBase) / safePPU);
         const isHigher = Number.isFinite(fallbackLastHigh) && fallbackLastHigh > 0
           ? extremeBar.high >= fallbackLastHigh
           : true;
@@ -346,9 +360,9 @@ export function extractDisplaySwings(
         extremeBar = curr;
       }
       // 2-Bar Up Reversal
-      if (curr.high > prev.high && i >= 2 && prev.high > candles[i - 2].high) {
+      if (curr.high > prev.high && i >= 2 && Number.isFinite(candles[i - 2]?.high) && prev.high > candles[i - 2].high) {
         fbLowCount++;
-        const row = Math.round((extremeBar.low - basePrice) / safePPU);
+        const row = Math.round((extremeBar.low - safeBase) / safePPU);
         const isHigher = Number.isFinite(fallbackLastLow) && fallbackLastLow < Infinity
           ? extremeBar.low >= fallbackLastLow
           : false;

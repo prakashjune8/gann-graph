@@ -45,8 +45,8 @@ function registerSwingOverlay(bridge: IGridBridge): () => void {
     if (!st.showSwingVisualizer) return;
 
     const candles = b.getCandles();
-    // Aligned with lookback = 2 on 1W/1M (minimum 5 bars required)
-    if (!candles || candles.length < 5) return;
+    // Canonical minimum 3 bars matching detectGannSwings / DisplaySeriesFormatter (P1-4)
+    if (!candles || candles.length < 3) return;
 
     const tf = b.getTimePerUnit();
     const sessionMinutes = getSessionMinutesForSymbol(st.activeSymbol);
@@ -74,7 +74,10 @@ function registerSwingOverlay(bridge: IGridBridge): () => void {
     const baseUnit = b.getBaseUnit();
     const zoom = b.getZoom();
     const scaledBase = baseUnit * zoom;
-    const safePricePerUnit = Number.isFinite(st.pricePerUnit) && st.pricePerUnit > 0 ? st.pricePerUnit : 25;
+    const safePricePerUnit =
+      Number.isFinite(st.pricePerUnit) && st.pricePerUnit > 0
+        ? Math.min(10000, Math.max(0.01, st.pricePerUnit))
+        : 25;
     const pxPerRupee = scaledBase / safePricePerUnit;
     const basePriceZero = st.basePrice || 0;
     const panX = st.pan.x;
@@ -146,7 +149,7 @@ function registerSwingOverlay(bridge: IGridBridge): () => void {
       ctx.beginPath();
       for (let i = startIdx; i <= endIdx; i++) {
         const node = swings[i];
-        if (node.type !== "HH") continue;
+        if (node.type !== "HH" || !Number.isFinite(node.col) || node.col < 0 || !Number.isFinite(node.price) || node.price < 0) continue;
         const sx = Math.round(panX + node.col * scaledBase);
         const sy = Math.round(panY - (node.price - basePriceZero) * pxPerRupee) - 5;
         if (sx < clipL - 4 || sx > clipR + 4 || sy < clipT - 4 || sy > clipB + 4) continue;
@@ -159,7 +162,7 @@ function registerSwingOverlay(bridge: IGridBridge): () => void {
       ctx.beginPath();
       for (let i = startIdx; i <= endIdx; i++) {
         const node = swings[i];
-        if (node.type !== "LL") continue;
+        if (node.type !== "LL" || !Number.isFinite(node.col) || node.col < 0 || !Number.isFinite(node.price) || node.price < 0) continue;
         const sx = Math.round(panX + node.col * scaledBase);
         const sy = Math.round(panY - (node.price - basePriceZero) * pxPerRupee) + 5;
         if (sx < clipL - 4 || sx > clipR + 4 || sy < clipT - 4 || sy > clipB + 4) continue;
@@ -171,9 +174,20 @@ function registerSwingOverlay(bridge: IGridBridge): () => void {
       ctx.font = "bold 9px 'Courier New', Courier, monospace";
       ctx.textAlign = "center";
       const placedLabels: { x: number; y: number; w: number; h: number }[] = [];
+      // Top-right BaseUnitCornerReadout HUD collision zone (P1-8)
+      const activeOverlayCardCount =
+        (st.transparentOverlay?.enabled ? 1 : 0) + (st.master360Circle?.enabled ? 1 : 0);
+      const cornerHudLeft = clipR - 332;
+      const cornerHudBottom =
+        clipT +
+        (activeOverlayCardCount >= 2 ? 136 : activeOverlayCardCount === 1 ? 96 : 56) +
+        (dims.width < 1180 ? 40 : 0);
 
       for (let i = startIdx; i <= endIdx; i++) {
         const node = swings[i];
+        if (!Number.isFinite(node.col) || node.col < 0 || !Number.isFinite(node.price) || node.price < 0) {
+          continue;
+        }
         const sx = Math.round(panX + node.col * scaledBase);
         const rawSy = Math.round(panY - (node.price - basePriceZero) * pxPerRupee);
         if (sx < clipL - 20 || sx > clipR + 20 || rawSy < clipT - 20 || rawSy > clipB + 20) {
@@ -197,19 +211,22 @@ function registerSwingOverlay(bridge: IGridBridge): () => void {
         ctx.strokeStyle = "#FFFFFF";
         ctx.stroke();
 
-        // 2D AABB collision guard for HH / LH / LL / HL labels
+        // 2D AABB + top-right HUD collision guard for HH / LH / LL / HL labels (P1-8)
         const lbl = node.structureLabel;
         const lblW = 18;
         const lblH = 11;
         const boxLeft = sx - lblW / 2;
         const boxTop = isPeak ? y - 3 - lblH : y + 3;
-        const collides = placedLabels.some(
-          (r) =>
-            boxLeft - 2 < r.x + r.w &&
-            boxLeft + lblW + 2 > r.x &&
-            boxTop - 1 < r.y + r.h &&
-            boxTop + lblH + 1 > r.y
-        );
+        const hitsCornerHud = boxLeft + lblW > cornerHudLeft && boxTop < cornerHudBottom;
+        const collides =
+          hitsCornerHud ||
+          placedLabels.some(
+            (r) =>
+              boxLeft - 2 < r.x + r.w &&
+              boxLeft + lblW + 2 > r.x &&
+              boxTop - 1 < r.y + r.h &&
+              boxTop + lblH + 1 > r.y
+          );
         if (
           !collides &&
           boxLeft >= clipL + 2 &&
@@ -244,7 +261,8 @@ export const SwingVisualizerModule: GannModule = {
   tools: [
     {
       id: "toggle-gann-swings-v2",
-      label: "📈 3-Day Swings",
+      icon: "📈",
+      label: "3-Day Swings",
       title: "Toggle Gann 3-Day Mechanical Swing Visualizer (HH / LH / LL / HL)",
       variant: "toggle",
       isActive: (bridge: IGridBridge) => bridge.getState().showSwingVisualizer,

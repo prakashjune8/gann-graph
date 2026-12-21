@@ -89,6 +89,7 @@ export const MENU_LABEL_DEFINITIONS: readonly MenuLabelDefinition[] = [
   { key: "overlays.mode.OHLC_BAR", group: "OVERLAYS", defaultLabel: "OHLC Bars", description: "OHLC Bars Chart Display Mode button" },
   { key: "overlays.mode.SWING_STEP", group: "OVERLAYS", defaultLabel: "Swing Steps", description: "Swing Steps Chart Display Mode button" },
   { key: "overlays.sec.GANN_OVERLAYS", group: "OVERLAYS", defaultLabel: "GANN & CHART OVERLAYS", description: "Gann & Chart Overlays section header" },
+  { key: "overlays.module.toggle-gann-swings-v2", group: "OVERLAYS", defaultLabel: "3-Day Swings", description: "Gann 3-Day Mechanical Swing Visualizer toggle" },
   { key: "overlays.DELETE_ALL", group: "OVERLAYS", defaultLabel: "Delete All Overlays", description: "Delete All Overlays button" },
   { key: "overlays.sec.AXIS_RULERS", group: "OVERLAYS", defaultLabel: "AXIS RULERS", description: "Axis Rulers section header" },
   { key: "overlays.axis.TOP", group: "OVERLAYS", defaultLabel: "Top", description: "Top Axis Ruler toggle" },

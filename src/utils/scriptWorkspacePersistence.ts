@@ -195,6 +195,8 @@ const wsClearedAnglesSymbols = new Set<string>();
 const wsTouchedSeedsSymbols = new Set<string>();
 const wsTouchedLineDrawingsSymbols = new Set<string>();
 const wsTouchedMeasurementScaleSymbols = new Set<string>();
+const wsTouchedChartModeSymbols = new Set<string>();
+const wsTouchedSwingVisualizerSymbols = new Set<string>();
 const wsSessionResetSymbols = new Set<string>();
 
 export function markScaleTouchedForSymbol(symbol: string): void {
@@ -229,6 +231,20 @@ export function markLinesTouchedForSymbol(symbol: string): void {
   const key = normalizeSymbol(symbol);
   if (key && !isExcludedSymbol(key) && !wsHydratedFromDesktop) {
     wsTouchedLineDrawingsSymbols.add(key);
+  }
+}
+
+export function markChartModeTouchedForSymbol(symbol: string): void {
+  const key = normalizeSymbol(symbol);
+  if (key && !isExcludedSymbol(key) && !wsHydratedFromDesktop) {
+    wsTouchedChartModeSymbols.add(key);
+  }
+}
+
+export function markSwingVisualizerTouchedForSymbol(symbol: string): void {
+  const key = normalizeSymbol(symbol);
+  if (key && !isExcludedSymbol(key) && !wsHydratedFromDesktop) {
+    wsTouchedSwingVisualizerSymbols.add(key);
   }
 }
 
@@ -366,6 +382,16 @@ async function hydrateWorkspacesFromDesktopDisk(): Promise<void> {
             mergedWorkspaces[dirtySym] = {
               ...diskBase,
               ...loc,
+              chartMode:
+                wsTouchedChartModeSymbols.has(dirtySym) ||
+                wsDirtyChartModeSymbols.has(dirtySym) ||
+                sanitizeChartMode(loc.chartMode) !== "CANDLESTICK"
+                  ? sanitizeChartMode(loc.chartMode)
+                  : sanitizeChartMode(diskBase.chartMode),
+              showSwingVisualizer:
+                wsTouchedSwingVisualizerSymbols.has(dirtySym) || Boolean(loc.showSwingVisualizer)
+                  ? Boolean(loc.showSwingVisualizer)
+                  : Boolean(diskBase.showSwingVisualizer),
               pricePerUnit: useLocalScale
                 ? clampPersistedScale(loc.pricePerUnit)
                 : clampPersistedScale(diskBase.pricePerUnit),
@@ -466,6 +492,8 @@ async function hydrateWorkspacesFromDesktopDisk(): Promise<void> {
       wsTouchedSeedsSymbols.clear();
       wsTouchedLineDrawingsSymbols.clear();
       wsTouchedMeasurementScaleSymbols.clear();
+      wsTouchedChartModeSymbols.clear();
+      wsTouchedSwingVisualizerSymbols.clear();
       wsHydratedFromDesktop = true;
       if (hadDirty) {
         flushWorkspacesToDesktopDisk();
@@ -515,7 +543,7 @@ export function getChartModeForSymbol(symbol: string): ChartDisplayMode {
   return chartModeBySymbolCache[key] || "CANDLESTICK";
 }
 
-export function saveChartModeForSymbol(symbol: string, mode: ChartDisplayMode): void {
+export function saveChartModeForSymbol(symbol: string, mode: ChartDisplayMode, skipFlush = false): void {
   const key = normalizeSymbol(symbol);
   if (isExcludedSymbol(key)) return;
   const clean = sanitizeChartMode(mode);
@@ -526,9 +554,26 @@ export function saveChartModeForSymbol(symbol: string, mode: ChartDisplayMode): 
   }
   if (!wsHydratedFromDesktop) {
     wsDirtyChartModeSymbols.add(key);
+    wsTouchedChartModeSymbols.add(key);
+  }
+  // Keep bySymbol[key].chartMode synchronized so reverting to CANDLESTICK persists cleanly (P0-2)
+  const all = readAllWorkspaces();
+  if (all[key]) {
+    const updated: ScriptWorkspaceSnapshot = { ...all[key], chartMode: clean };
+    if (!hasMeaningfulScriptWork(updated) && wsHydratedFromDesktop) {
+      delete all[key];
+    } else {
+      all[key] = updated;
+      if (!wsHydratedFromDesktop) {
+        wsDirtySymbols.add(key);
+      }
+    }
+    writeAllWorkspaces(all);
   }
   writeChartModeLocalStorage();
-  flushWorkspacesToDesktopDisk();
+  if (!skipFlush) {
+    flushWorkspacesToDesktopDisk();
+  }
 }
 
 export function saveScriptWorkspace(symbol: string, snap: ScriptWorkspaceSnapshot): void {
@@ -540,7 +585,7 @@ export function saveScriptWorkspace(symbol: string, snap: ScriptWorkspaceSnapsho
   const cleanLines = sanitizeLineDrawingsList(snap.lineDrawings);
   const cleanScaleMode = sanitizeMeasurementScaleMode(snap.measurementScaleMode);
   const cleanChartMode = sanitizeChartMode(snap.chartMode);
-  // Guard unhydrated disk bridges so cold-start workspace toggles never wipe saved disk seeds/lines (P0-3)
+  // Guard unhydrated disk bridges so cold-start workspace toggles never wipe saved disk seeds/lines/chartMode (P0-3)
   if (SeedDiskBridge.hasHydrated() || cleanTiered.length > 0) {
     SeedDiskBridge.saveSeedsForSymbol(key, cleanTiered);
   }
@@ -550,7 +595,9 @@ export function saveScriptWorkspace(symbol: string, snap: ScriptWorkspaceSnapsho
   if (LineDiskBridge.hasHydrated() || cleanScaleMode !== "PRICE_TIME") {
     LineDiskBridge.saveMeasurementScaleForSymbol(key, cleanScaleMode);
   }
-  saveChartModeForSymbol(key, cleanChartMode);
+  if (wsHydratedFromDesktop || cleanChartMode !== "CANDLESTICK" || wsDirtyChartModeSymbols.has(key)) {
+    saveChartModeForSymbol(key, cleanChartMode, true);
+  }
   const isLocked =
     Boolean(snap.customScaleLocked) || snap.scaleLockMode === "CUSTOM" || snap.autoFitY === false;
   const cleanMonthlyZones = sanitizeMonthlyZoneToggles(
@@ -635,19 +682,15 @@ export function saveScriptWorkspace(symbol: string, snap: ScriptWorkspaceSnapsho
     delete all[key];
     writeAllWorkspaces(all);
     flushWorkspacesToDesktopDisk();
-  } else if (all[key] || wsTouchedScaleSymbols.has(key) || wsTouchedCustomAnglesSymbols.has(key)) {
-    // Only wipe disk workspace if localStorage already held it; otherwise mark dirty so unseen disk angles aren't nuked (P0-4, P1-8)
-    if (all[key] && !wsTouchedCustomAnglesSymbols.has(key)) {
-      delete all[key];
-      wsClearedSymbols.add(key);
-      wsDirtySymbols.delete(key);
-    } else {
-      all[key] = sanitizedSnap;
-      wsDirtySymbols.add(key);
-    }
-    wsTouchedOverlaySymbols.add(key);
-    wsTouchedMaster360Symbols.add(key);
-    wsTouchedScaleSymbols.add(key);
+  } else if (
+    all[key] ||
+    wsTouchedScaleSymbols.has(key) ||
+    wsTouchedCustomAnglesSymbols.has(key) ||
+    wsTouchedSwingVisualizerSymbols.has(key)
+  ) {
+    // Reserve wsClearedSymbols strictly for explicit clearScriptWorkspace so pre-hydration toggles never wipe unseen disk work (P0-4)
+    all[key] = sanitizedSnap;
+    wsDirtySymbols.add(key);
     writeAllWorkspaces(all);
   }
 }
@@ -687,10 +730,11 @@ export function loadScriptWorkspace(symbol: string): ScriptWorkspaceSnapshot | n
     : diskScaleMode !== "PRICE_TIME"
     ? diskScaleMode
     : sanitizeMeasurementScaleMode(snap?.measurementScaleMode);
-  const cleanChartMode: ChartDisplayMode =
-    diskChartMode !== "CANDLESTICK"
-      ? diskChartMode
-      : sanitizeChartMode(snap?.chartMode);
+  const cleanChartMode: ChartDisplayMode = wsHydratedFromDesktop
+    ? diskChartMode
+    : diskChartMode !== "CANDLESTICK"
+    ? diskChartMode
+    : sanitizeChartMode(snap?.chartMode);
   const derivedAnchors = deriveLegacyAnchorsFromTieredSeeds(cleanTiered);
   const rawLockMode = (snap as { scaleLockMode?: string } | null)?.scaleLockMode;
   const isLocked =
@@ -774,14 +818,19 @@ export function clearScriptWorkspace(symbol: string): void {
   LineDiskBridge.saveLinesForSymbol(key, []);
   LineDiskBridge.saveMeasurementScaleForSymbol(key, "PRICE_TIME");
   TimeByDegreesDiskBridge.clearConfigForSymbol(key);
-  saveChartModeForSymbol(key, "CANDLESTICK");
+  // Coalesce chartMode + bySymbol reset into a single atomic disk flush (P2-7)
+  delete chartModeBySymbolCache[key];
   const all = readAllWorkspaces();
   delete all[key];
   wsSessionResetSymbols.add(key);
   if (!wsHydratedFromDesktop) {
+    wsDirtyChartModeSymbols.add(key);
+    wsTouchedChartModeSymbols.add(key);
+    wsTouchedSwingVisualizerSymbols.add(key);
     wsClearedSymbols.add(key);
     wsDirtySymbols.delete(key);
   }
+  writeChartModeLocalStorage();
   writeAllWorkspaces(all);
   flushWorkspacesToDesktopDisk();
 }

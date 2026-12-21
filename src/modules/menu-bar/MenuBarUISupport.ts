@@ -178,6 +178,7 @@ export const MenuBarUISupport = {
       top: "calc(100% + 6px)",
       ...(opts?.alignRight ? { right: 0 } : { left: 0 }),
       width: opts?.width ?? "286px",
+      maxWidth: "calc(100vw - 24px)",
       maxHeight: "calc(100vh - var(--gann-toolbar-bottom, 96px) - 48px)",
       overflowY: "auto",
       backgroundColor: MENU_BAR_THEME.surfaceSolid,

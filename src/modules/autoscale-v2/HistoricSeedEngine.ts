@@ -10,7 +10,7 @@
  */
 
 import { CandleData, ManualSeedPoint } from "../../types/gann";
-import { detectGannSwings, SwingNode } from "./SwingDetector";
+import { detectGannSwings, getSessionMinutesForSymbol, SwingNode } from "./SwingDetector";
 
 export interface GlobalAnchors {
   historicLow: number;
@@ -256,8 +256,10 @@ export function extractGenesisNodes(
   fullDataset: CandleData[],
   timeframe: string = "1D",
   manualLowest?: ManualSeedPoint | null,
-  manualHighest?: ManualSeedPoint | null
+  manualHighest?: ManualSeedPoint | null,
+  symbol?: string
 ): GenesisExtractionResult {
+  const sessionMinutes = getSessionMinutesForSymbol(symbol);
   if (!fullDataset || fullDataset.length === 0) {
     return {
       atlNode: null,
@@ -324,7 +326,7 @@ export function extractGenesisNodes(
 
     // Forward Bull Swings from manual seed
     const bullSlice = fullDataset.slice(atlIdx);
-    const bullSwings = detectGannSwings(bullSlice, timeframe);
+    const bullSwings = detectGannSwings(bullSlice, timeframe, sessionMinutes);
     const bullLabels = ["LH1", "LH2", "LH3", "LH4"];
     let priorConfirmedLow = atlNode.price;
 
@@ -428,7 +430,7 @@ export function extractGenesisNodes(
 
     // Forward Bear Swings from manual seed
     const bearSlice = fullDataset.slice(athIdx);
-    const bearSwings = detectGannSwings(bearSlice, timeframe);
+    const bearSwings = detectGannSwings(bearSlice, timeframe, sessionMinutes);
     const bearLabels = ["HL1", "HL2", "HL3", "HL4"];
     let priorConfirmedHigh = athNode.price;
 
