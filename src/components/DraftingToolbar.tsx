@@ -909,6 +909,8 @@ export const DraftingToolbar: React.FC<DraftingToolbarProps> = ({
   const showSwingVisualizer = useGridState((s) => s.showSwingVisualizer);
   const showMechanicalTrend1D = useGridState((s) => s.showMechanicalTrend1D);
   const setShowMechanicalTrend1D = useGridState((s) => s.setShowMechanicalTrend1D);
+  const showMechanicalTrend1DTest1 = useGridState((s) => s.showMechanicalTrend1DTest1);
+  const setShowMechanicalTrend1DTest1 = useGridState((s) => s.setShowMechanicalTrend1DTest1);
   const showTopAxis = useGridState((s) => s.showTopAxis);
   const showBottomAxis = useGridState((s) => s.showBottomAxis);
   const showLeftAxis = useGridState((s) => s.showLeftAxis);
@@ -1074,10 +1076,11 @@ export const DraftingToolbar: React.FC<DraftingToolbarProps> = ({
     (t) => !OVERLAY_TOOL_IDS.has(t.id) && !HIDDEN_DUPLICATE_TOOL_IDS.has(t.id)
   );
 
-  // Count active visual overlays for quick badge readout (reactively tracks showSwingVisualizer + showMechanicalTrend1D)
+  // Count active visual overlays for quick badge readout (reactively tracks showSwingVisualizer + Mechanical Trend toggles)
   const activeOverlayCount =
     (showSwingVisualizer ? 1 : 0) +
     (showMechanicalTrend1D ? 1 : 0) +
+    (showMechanicalTrend1DTest1 ? 1 : 0) +
     overlayModuleTools.filter(
       (t) => t.id !== "toggle-gann-swings-v2" && (t.isActive ? t.isActive(GridBridge) : false)
     ).length;
@@ -2283,6 +2286,45 @@ export const DraftingToolbar: React.FC<DraftingToolbarProps> = ({
                 <span>{showMechanicalTrend1D ? "✓ ON" : "OFF"}</span>
               </button>
 
+              <button
+                type="button"
+                aria-pressed={showMechanicalTrend1DTest1}
+                aria-label="Toggle 1-Day Mechanical Trend Line Test 1 (same-day intra-bar switchover)"
+                onClick={() => {
+                  const next = !showMechanicalTrend1DTest1;
+                  setShowMechanicalTrend1DTest1(next);
+                  MenuBarController.showToast(
+                    next
+                      ? "🧪 1-Day Mechanical Trend · Test 1 ON"
+                      : "🧪 1-Day Mechanical Trend · Test 1 OFF"
+                  );
+                }}
+                onContextMenu={onRenameContext(
+                  "overlays.trend.MECHANICAL_1D_TEST1",
+                  "1-Day Mechanical Trend · Test 1",
+                  "1-Day Mechanical Trend Test 1 Toggle"
+                )}
+                style={{
+                  ...buttonStyle,
+                  display: "flex",
+                  alignItems: "center",
+                  width: "100%",
+                  justifyContent: "space-between",
+                  padding: "5px 8px",
+                  backgroundColor: showMechanicalTrend1DTest1 ? "#EFF6FF" : "#FFFFFF",
+                  borderColor: showMechanicalTrend1DTest1 ? "#1D4ED8" : "rgba(74, 120, 102, 0.35)",
+                  color: showMechanicalTrend1DTest1 ? "#1E40AF" : "#555",
+                  fontWeight: showMechanicalTrend1DTest1 ? "bold" : "normal",
+                }}
+                title="Test 1: 1-Day Mechanical Trend Line with same-day two-point intra-bar switchover sequencing (Right-click to rename)"
+              >
+                <span>
+                  <span style={{ marginRight: 5 }}>🧪</span>
+                  {getLabel("overlays.trend.MECHANICAL_1D_TEST1", "1-Day Mechanical Trend · Test 1")}
+                </span>
+                <span>{showMechanicalTrend1DTest1 ? "✓ ON" : "OFF"}</span>
+              </button>
+
               {activeOverlayCount > 0 && (
                 <button
                   type="button"
@@ -2294,6 +2336,9 @@ export const DraftingToolbar: React.FC<DraftingToolbarProps> = ({
                     }
                     if (showMechanicalTrend1D) {
                       setShowMechanicalTrend1D(false);
+                    }
+                    if (showMechanicalTrend1DTest1) {
+                      setShowMechanicalTrend1DTest1(false);
                     }
                     setOverlayVersion((v) => v + 1);
                     MenuBarController.showToast("🧹 Cleared active overlays");

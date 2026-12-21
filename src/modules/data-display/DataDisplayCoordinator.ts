@@ -649,6 +649,7 @@ class DataDisplayCoordinatorEngine {
       chartMode: savedWorkspace ? sanitizeChartMode(savedWorkspace.chartMode) : getChartModeForSymbol(symbol),
       showSwingVisualizer: Boolean(savedWorkspace?.showSwingVisualizer),
       showMechanicalTrend1D: savedWorkspace?.showMechanicalTrend1D === true,
+      showMechanicalTrend1DTest1: savedWorkspace?.showMechanicalTrend1DTest1 === true,
       showTopAxis: savedWorkspace?.showTopAxis !== false,
       showBottomAxis: savedWorkspace?.showBottomAxis !== false,
       showLeftAxis: savedWorkspace?.showLeftAxis !== false,

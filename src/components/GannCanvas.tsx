@@ -8,7 +8,7 @@ import { GridBridge } from "../core-bridge/GridBridge";
 import { DataDisplayCoordinator } from "../modules/data-display/DataDisplayCoordinator";
 import { MenuBarController, useMenuLabels } from "../modules/menu-bar";
 import { getTimeframeMinutes, getTimeframeLane } from "../utils/indianInstrumentFilter";
-import { computeMechanicalTrend1D } from "../modules/autoscale-v2/MechanicalTrendEngine";
+import { computeMechanicalTrend1D, computeMechanicalTrend1DTest1 } from "../modules/autoscale-v2/MechanicalTrendEngine";
 import { getTopRightHudRect } from "../utils/hudGeometry";
 import {
   computeCustomAngleEndpoint,
@@ -116,6 +116,7 @@ export const GannCanvas: React.FC = () => {
   const chartMode = useGridState((s) => s.chartMode);
   const showSwingVisualizer = useGridState((s) => s.showSwingVisualizer);
   const showMechanicalTrend1D = useGridState((s) => s.showMechanicalTrend1D);
+  const showMechanicalTrend1DTest1 = useGridState((s) => s.showMechanicalTrend1DTest1);
   const showTopAxis = useGridState((s) => s.showTopAxis);
   const showBottomAxis = useGridState((s) => s.showBottomAxis);
   const showLeftAxis = useGridState((s) => s.showLeftAxis);
@@ -140,6 +141,10 @@ export const GannCanvas: React.FC = () => {
   const mechanicalTrend1D = useMemo(
     () => (showMechanicalTrend1D ? computeMechanicalTrend1D(candles) : null),
     [showMechanicalTrend1D, candles]
+  );
+  const mechanicalTrend1DTest1 = useMemo(
+    () => (showMechanicalTrend1DTest1 ? computeMechanicalTrend1DTest1(candles) : null),
+    [showMechanicalTrend1DTest1, candles]
   );
   const basePrice = useGridState((s) => s.basePrice);
   const pricePerUnit = useGridState((s) => s.pricePerUnit);
@@ -1360,6 +1365,83 @@ export const GannCanvas: React.FC = () => {
         ctx.restore();
       }
 
+      // 3d. W.D. Gann 1-Day Mechanical Trend Line · Test 1 (Same-Day Two-Point Intra-Bar Switchover Polyline strictly inside Q1 & active ruler clip)
+      if (showMechanicalTrend1DTest1 && mechanicalTrend1DTest1 && mechanicalTrend1DTest1.vertices.length >= 2) {
+        const verts = mechanicalTrend1DTest1.vertices;
+        ctx.save();
+        ctx.strokeStyle = "#1D4ED8";
+        ctx.lineWidth = scaledBase < 3.0 ? 1.5 : 2.0;
+        ctx.lineJoin = "round";
+        ctx.lineCap = "round";
+        ctx.setLineDash([]);
+        ctx.beginPath();
+        let started = false;
+        let lastScreenX = 0;
+        let lastScreenY = 0;
+        for (let i = 0; i < verts.length; i++) {
+          const v = verts[i];
+          const sx = pan.x + v.gridCol * scaledBase;
+          const sy = worldToScreen(v.gridCol * baseUnit, priceToWorldY(v.price)).y;
+          if (!Number.isFinite(sx) || !Number.isFinite(sy)) continue;
+          const prevIn = i > 0 && pan.x + verts[i - 1].gridCol * scaledBase >= q1PlotLeft - 80;
+          const nextIn = i + 1 < verts.length && pan.x + verts[i + 1].gridCol * scaledBase <= q1PlotRight + 80;
+          if (sx < q1PlotLeft - 80 && !nextIn) continue;
+          if (sx > q1PlotRight + 80 && !prevIn) break;
+          if (!started) {
+            ctx.moveTo(sx, sy);
+            started = true;
+          } else {
+            ctx.lineTo(sx, sy);
+          }
+          lastScreenX = sx;
+          lastScreenY = sy;
+        }
+        if (started) {
+          ctx.stroke();
+
+          // Optional right-edge tip badge respecting BaseUnitCornerReadout HUD collision zone & formatInrPrice
+          if (
+            mechanicalTrend1DTest1.lastPrice !== null &&
+            mechanicalTrend1DTest1.currentLeg !== null &&
+            lastScreenX >= q1PlotLeft + 4 &&
+            lastScreenX <= q1PlotRight - 4 &&
+            lastScreenY >= q1PlotTop + 12 &&
+            lastScreenY <= q1PlotBottom - 12
+          ) {
+            const hudRect = getTopRightHudRect(
+              width,
+              showTopAxis,
+              showRightAxis,
+              Boolean(transparentOverlay.enabled || master360Circle.enabled)
+            );
+            const pillText = `T1 ${mechanicalTrend1DTest1.currentLeg === "UP" ? "▲" : "▼"} ${formatInrPrice(mechanicalTrend1DTest1.lastPrice)}`;
+            ctx.font = "bold 9px 'Courier New', Courier, monospace";
+            const pillW = Math.ceil(ctx.measureText(pillText).width) + 10;
+            const pillH = 16;
+            const pillX = Math.min(q1PlotRight - pillW - 4, lastScreenX + 6);
+            const offsetY = showMechanicalTrend1D ? 18 : 0;
+            const pillY = Math.max(q1PlotTop + 4, Math.min(q1PlotBottom - pillH - 4, lastScreenY - pillH / 2 + offsetY));
+            const hitsHud =
+              pillX < hudRect.x + hudRect.w + 6 &&
+              pillX + pillW > hudRect.x - 6 &&
+              pillY < hudRect.y + hudRect.h + 6 &&
+              pillY + pillH > hudRect.y - 6;
+            if (!hitsHud && pillX >= q1PlotLeft + 2) {
+              ctx.fillStyle = "rgba(239, 246, 255, 0.94)";
+              ctx.strokeStyle = "#1D4ED8";
+              ctx.lineWidth = 1;
+              ctx.fillRect(pillX, pillY, pillW, pillH);
+              ctx.strokeRect(pillX, pillY, pillW, pillH);
+              ctx.fillStyle = "#1D4ED8";
+              ctx.textAlign = "left";
+              ctx.textBaseline = "middle";
+              ctx.fillText(pillText, pillX + 5, pillY + pillH / 2);
+            }
+          }
+        }
+        ctx.restore();
+      }
+
       // 4.5. Dynamic +10% Upper Ceiling & Headroom Guideline (Strictly clipped inside Quadrant I & active rulers — P1-2)
       if (candles.length > 0 && priceCeiling > 0 && q1PlotRight > q1PlotLeft) {
         const ceilingWorldY = priceToWorldY(priceCeiling);
@@ -2095,6 +2177,8 @@ export const GannCanvas: React.FC = () => {
     showSwingVisualizer,
     showMechanicalTrend1D,
     mechanicalTrend1D,
+    showMechanicalTrend1DTest1,
+    mechanicalTrend1DTest1,
     showLeftAxis,
     showRightAxis,
     showTopAxis,

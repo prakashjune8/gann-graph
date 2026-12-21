@@ -13,7 +13,7 @@
 import assert from "node:assert/strict";
 import { isBullionOrExcluded, isPermittedIndianInstrument } from "../src/utils/indianInstrumentFilter";
 import { detectGannSwings, computeDynamicSwingLookback } from "../src/modules/autoscale-v2/SwingDetector";
-import { computeMechanicalTrend1D } from "../src/modules/autoscale-v2/MechanicalTrendEngine";
+import { computeMechanicalTrend1D, computeMechanicalTrend1DTest1 } from "../src/modules/autoscale-v2/MechanicalTrendEngine";
 import { countIntradaySessionBarsBetween, resolveDateForGridCol } from "../src/modules/time-cycles/TimeCycleEngine";
 import { formatInrPrice } from "../src/modules/line-tools/CoordinateReadoutFormatter";
 import { getTopRightHudRect } from "../src/utils/hudGeometry";
@@ -168,7 +168,60 @@ function runAllTests(): void {
   ]);
   assert.deepEqual(extendedRes.vertices.slice(0, 6), trendRes.vertices, "Historical vertices must never repaint on new bars");
 
-  console.log("ALL FRONTEND INVARIANT TESTS PASSED (7/7 groups).");
+  // 8. Test 1 Same-Day Two-Point Intra-Bar Switchover invariants (UP->DOWN & DOWN->UP)
+  const test1Candles: CandleData[] = [
+    // Bar 0 & 1: UP leg (high 105 -> 112, refLow 101)
+    { id: "s0", timestamp: "2025-03-03", open: 100, high: 105, low: 98, close: 104, volume: 10, gridCol: 0 },
+    { id: "s1", timestamp: "2025-03-04", open: 104, high: 112, low: 101, close: 110, volume: 10, gridCol: 1 },
+    // Bar 2: Inside bar (high 110 <= 112, low 102 >= 101) -> stays flat at 112
+    { id: "s2", timestamp: "2025-03-05", open: 108, high: 110, low: 102, close: 106, volume: 10, gridCol: 2 },
+    // Bar 3: Outside bar UP -> DOWN (high 118 > 112 reached first, close 97 finishes near low 96 < 101)
+    // MUST emit TWO vertices on gridCol=3: (3, 118) [UP/HIGH] then (3, 96) [DOWN/LOW]
+    { id: "s3", timestamp: "2025-03-06", open: 111, high: 118, low: 96, close: 97, volume: 10, gridCol: 3 },
+    // Bar 4: DOWN continuation (low 91)
+    { id: "s4", timestamp: "2025-03-07", open: 97, high: 100, low: 91, close: 92, volume: 10, gridCol: 4 },
+    // Bar 5: Outside bar DOWN -> UP (low 85 < 91 reached first, close 107 finishes near high 108 > 100)
+    // MUST emit TWO vertices on gridCol=5: (5, 85) [DOWN/LOW] then (5, 108) [UP/HIGH]
+    { id: "s5", timestamp: "2025-03-10", open: 91, high: 108, low: 85, close: 107, volume: 10, gridCol: 5 },
+  ];
+  const t1Res = computeMechanicalTrend1DTest1(test1Candles);
+  // 6 bars + 2 extra switchover vertices = 8 vertices total
+  assert.equal(t1Res.vertices.length, 8, `Expected 8 vertices (including two 2-point switchovers), got ${t1Res.vertices.length}`);
+  // Inside bar stays flat at 112
+  assert.equal(t1Res.vertices[2].isInsideFlat, true);
+  assert.equal(t1Res.vertices[2].price, 112);
+  // Bar 3: UP -> DOWN two-point intra-bar switchover on gridCol=3
+  assert.equal(t1Res.vertices[3].gridCol, 3);
+  assert.equal(t1Res.vertices[3].price, 118);
+  assert.equal(t1Res.vertices[3].leg, "UP");
+  assert.equal(t1Res.vertices[3].anchorType, "HIGH");
+  assert.equal(t1Res.vertices[3].isIntraBarSwitchover, true);
+  assert.equal(t1Res.vertices[4].gridCol, 3);
+  assert.equal(t1Res.vertices[4].price, 96);
+  assert.equal(t1Res.vertices[4].leg, "DOWN");
+  assert.equal(t1Res.vertices[4].anchorType, "LOW");
+  assert.equal(t1Res.vertices[4].isIntraBarSwitchover, true);
+  // Bar 5: DOWN -> UP two-point intra-bar switchover on gridCol=5
+  assert.equal(t1Res.vertices[6].gridCol, 5);
+  assert.equal(t1Res.vertices[6].price, 85);
+  assert.equal(t1Res.vertices[6].leg, "DOWN");
+  assert.equal(t1Res.vertices[6].anchorType, "LOW");
+  assert.equal(t1Res.vertices[6].isIntraBarSwitchover, true);
+  assert.equal(t1Res.vertices[7].gridCol, 5);
+  assert.equal(t1Res.vertices[7].price, 108);
+  assert.equal(t1Res.vertices[7].leg, "UP");
+  assert.equal(t1Res.vertices[7].anchorType, "HIGH");
+  assert.equal(t1Res.vertices[7].isIntraBarSwitchover, true);
+  assert.ok(t1Res.vertices.every((v) => v.price >= 0 && v.gridCol >= 0));
+
+  // Non-repainting check on Test 1
+  const t1Extended = computeMechanicalTrend1DTest1([
+    ...test1Candles,
+    { id: "s6", timestamp: "2025-03-11", open: 107, high: 114, low: 105, close: 112, volume: 10, gridCol: 6 },
+  ]);
+  assert.deepEqual(t1Extended.vertices.slice(0, 8), t1Res.vertices, "Test 1 confirmed vertices must never repaint");
+
+  console.log("ALL FRONTEND INVARIANT TESTS PASSED (8/8 groups).");
 }
 
 runAllTests();
