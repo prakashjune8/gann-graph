@@ -18,6 +18,7 @@ import { computeMechanicalTrend2D } from "../src/modules/autoscale-v2/TwoDayMech
 import { computeMechanicalTrend3D } from "../src/modules/autoscale-v2/ThreeDayMechanicalTrendEngine";
 import {
   computeSwingBalanceLegs,
+  sliceVisibleSwingBalanceLegs,
   clearSwingBalanceCache,
   sanitizeSwingBalanceDisplayMode,
 } from "../src/modules/autoscale-v2/SwingBalanceEngine";
@@ -372,7 +373,7 @@ function runAllTests(): void {
   // Leg 3: DOWN regime-aware Time & Price Overbalance (8 > 5 bars AND 35 > 20.05 points)
   assert.equal(sbLegs[3].isTimeOverbalance, true);
   assert.equal(sbLegs[3].isPriceOverbalance, true);
-  assert.equal(sbLegs[3].tier, "OVERBALANCE");
+  assert.equal(sbLegs[3].tier, "DUAL_OVERBALANCE");
   assert.ok(sbLegs[3].priorityScore > sbLegs[2].priorityScore);
   // Leg 4: Live tail with 1 bar -> isLive=true, isSignificant=false (minBars=2)
   assert.equal(sbLegs[4].isLive, true);
@@ -411,6 +412,19 @@ function runAllTests(): void {
     { lane: "HTF", sourceMode: "1D", barsVersion: "MICRO_CHOP_V1", minBars: 2, minTickMove: 0.05 }
   );
   assert.ok(microLegs.every((l) => !l.isTimeBalance1to1), "1-bar micro-chop legs must not trigger 1:1 balance");
+
+  // True Gann Price-Time Squaring (10 bars * ₹25/sq = ₹250) + O(log N) viewport slicer
+  const sqLegs = computeSwingBalanceLegs(
+    [
+      { barIndex: 0, gridCol: 0, price: 1000, leg: "DOWN", anchorType: "LOW" },
+      { barIndex: 10, gridCol: 10, price: 1250, leg: "UP", anchorType: "HIGH", isReversalFlip: true },
+      { barIndex: 15, gridCol: 15, price: 1150, leg: "DOWN", anchorType: "LOW", isReversalFlip: true },
+    ],
+    { lane: "HTF", sourceMode: "3D", barsVersion: "SQ_TEST_V1", pricePerUnit: 25, minBars: 2, minTickMove: 0.05 }
+  );
+  assert.equal(sqLegs[0].isPriceTimeSquared, true, "10 bars x ₹25/sq = ₹250 move must flag Price-Time Squared (□ 1x1)");
+  const sliced = sliceVisibleSwingBalanceLegs(sbLegs, 14, 27);
+  assert.equal(sliced.length, 2, `Expected 2 visible legs in [14, 27], got ${sliced.length}`);
 
   console.log("ALL FRONTEND INVARIANT TESTS PASSED (11/11 groups).");
 }
