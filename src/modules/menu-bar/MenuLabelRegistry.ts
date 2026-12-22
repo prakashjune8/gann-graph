@@ -92,7 +92,6 @@ export const MENU_LABEL_DEFINITIONS: readonly MenuLabelDefinition[] = [
   { key: "overlays.module.toggle-gann-swings-v2", group: "OVERLAYS", defaultLabel: "3-Day Swings", description: "Gann 3-Day Mechanical Swing Visualizer toggle" },
   { key: "overlays.sec.TREND_LINE", group: "OVERLAYS", defaultLabel: "Trend line", description: "Trend line section header in Overlays shelf" },
   { key: "overlays.trend.MECHANICAL_1D", group: "OVERLAYS", defaultLabel: "1-Day Mechanical Trend", description: "W.D. Gann 1-Day Mechanical Trend Line toggle" },
-  { key: "overlays.trend.MECHANICAL_1D_TEST1", group: "OVERLAYS", defaultLabel: "1-Day Mechanical Trend · Test 1", description: "1-Day Mechanical Trend Test 1 (same-day two-point intra-bar switchover) toggle" },
   { key: "overlays.DELETE_ALL", group: "OVERLAYS", defaultLabel: "Delete All Overlays", description: "Delete All Overlays button" },
   { key: "overlays.sec.AXIS_RULERS", group: "OVERLAYS", defaultLabel: "AXIS RULERS", description: "Axis Rulers section header" },
   { key: "overlays.axis.TOP", group: "OVERLAYS", defaultLabel: "Top", description: "Top Axis Ruler toggle" },

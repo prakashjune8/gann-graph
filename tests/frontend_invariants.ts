@@ -13,7 +13,7 @@
 import assert from "node:assert/strict";
 import { isBullionOrExcluded, isPermittedIndianInstrument } from "../src/utils/indianInstrumentFilter";
 import { detectGannSwings, computeDynamicSwingLookback } from "../src/modules/autoscale-v2/SwingDetector";
-import { computeMechanicalTrend1D, computeMechanicalTrend1DTest1 } from "../src/modules/autoscale-v2/MechanicalTrendEngine";
+import { computeMechanicalTrend1D } from "../src/modules/autoscale-v2/MechanicalTrendEngine";
 import { countIntradaySessionBarsBetween, resolveDateForGridCol } from "../src/modules/time-cycles/TimeCycleEngine";
 import { formatInrPrice } from "../src/modules/line-tools/CoordinateReadoutFormatter";
 import { getTopRightHudRect } from "../src/utils/hudGeometry";
@@ -192,7 +192,7 @@ function runAllTests(): void {
     // MUST emit TWO vertices on gridCol=5: (5, 85) [DOWN/LOW] then (5, 108) [UP/HIGH]
     { id: "s5", timestamp: "2025-03-10", open: 91, high: 108, low: 85, close: 107, volume: 10, gridCol: 5 },
   ];
-  const t1Res = computeMechanicalTrend1DTest1(test1Candles);
+  const t1Res = computeMechanicalTrend1D(test1Candles);
   // 6 bars + 2 extra switchover vertices = 8 vertices total
   assert.equal(t1Res.vertices.length, 8, `Expected 8 vertices (including two 2-point switchovers), got ${t1Res.vertices.length}`);
   // Inside bar stays flat at 112
@@ -222,8 +222,8 @@ function runAllTests(): void {
   assert.equal(t1Res.vertices[7].isIntraBarSwitchover, true);
   assert.ok(t1Res.vertices.every((v) => v.price >= 0 && v.gridCol >= 0));
 
-  // Non-repainting check on Test 1
-  const t1Extended = computeMechanicalTrend1DTest1([
+  // Non-repainting check on same-day two-point switchovers
+  const t1Extended = computeMechanicalTrend1D([
     ...test1Candles,
     { id: "s6", timestamp: "2025-03-11", open: 107, high: 114, low: 105, close: 112, volume: 10, gridCol: 6 },
   ]);
