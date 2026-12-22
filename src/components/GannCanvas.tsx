@@ -1603,7 +1603,7 @@ export const GannCanvas: React.FC = () => {
         ctx.restore();
       }
 
-      // 3e. W.D. Gann Swing Balancing Badges (Time + Price Points) — Priority-Culled inside Quadrant I & active ruler clip
+      // 3e. W.D. Gann Swing Balancing Badges (Time + Price Points) — Anchored to Exact Peaks/Troughs with Leader Ticks & Priority Culling
       if (showSwingBalanceLabels && swingBalanceLegs.length > 0) {
         ctx.save();
         ctx.font = "bold 9px 'Courier New', Courier, monospace";
@@ -1617,98 +1617,142 @@ export const GannCanvas: React.FC = () => {
           Boolean(transparentOverlay.enabled || master360Circle.enabled)
         );
 
-        // Filter candidates by display mode & significance, then sort descending by priorityScore (highest priority placed first)
+        // Filter candidates strictly by display mode & significance (eliminates 1-bar micro-chop clutter)
         const candidates = swingBalanceLegs
           .filter((lg) => {
             if (swingBalanceDisplayMode === "ALERTS_ONLY") {
               return lg.isTimeBalance1to1 || lg.isTimeOverbalance || lg.isPriceOverbalance;
             }
-            return lg.isSignificant || lg.isTimeOverbalance || lg.isPriceOverbalance || lg.isTimeBalance1to1 || lg.isLive;
+            return lg.isSignificant || lg.isTimeOverbalance || lg.isPriceOverbalance || (lg.isLive && lg.barCount >= 1);
           })
           .sort((a, b) => b.priorityScore - a.priorityScore || b.endCol - a.endCol);
 
         const placedRects: Array<{ x: number; y: number; w: number; h: number }> = [];
 
-        for (let i = 0; i < candidates.length; i++) {
-          const lg = candidates[i];
-          const midCol = (lg.startCol + lg.endCol) * 0.5;
-          const midPrice = (lg.startPrice + lg.endPrice) * 0.5;
-          const sx = pan.x + midCol * scaledBase;
-          const syRaw = worldToScreen(midCol * baseUnit, priceToWorldY(midPrice)).y;
-          if (!Number.isFinite(sx) || !Number.isFinite(syRaw)) continue;
-          if (sx < q1PlotLeft + 12 || sx > q1PlotRight - 12) continue;
-
-          const baseText = swingBalanceDisplayMode === "FULL" ? lg.fullLabel : lg.compactLabel;
-          const badgeTag =
-            lg.isTimeOverbalance || lg.isPriceOverbalance
-              ? `⚡ ${baseText}`
-              : lg.isTimeBalance1to1
-              ? `1:1 ${baseText}`
-              : lg.isLive
-              ? `${baseText} (Live)`
-              : baseText;
-
-          const pillW = Math.ceil(ctx.measureText(badgeTag).width) + 10;
-          const pillH = 16;
-          const verticalShift = lg.leg === "UP" ? -14 : 14;
-          const pillX = Math.max(q1PlotLeft + 4, Math.min(q1PlotRight - pillW - 4, sx - pillW / 2));
-          const pillY = Math.max(q1PlotTop + 4, Math.min(q1PlotBottom - pillH - 4, syRaw + verticalShift - pillH / 2));
-
+        const collidesAny = (x: number, y: number, w: number, h: number): boolean => {
           // Avoid BaseUnitCornerReadout top-right HUD exclusion rect
-          const hitsHud =
-            pillX < hudRect.x + hudRect.w + 6 &&
-            pillX + pillW > hudRect.x - 6 &&
-            pillY < hudRect.y + hudRect.h + 6 &&
-            pillY + pillH > hudRect.y - 6;
-          if (hitsHud) continue;
-
-          // Priority collision culling against already-placed higher-priority badges
-          let collides = false;
+          if (
+            x < hudRect.x + hudRect.w + 8 &&
+            x + w > hudRect.x - 8 &&
+            y < hudRect.y + hudRect.h + 8 &&
+            y + h > hudRect.y - 8
+          ) {
+            return true;
+          }
           for (let j = 0; j < placedRects.length; j++) {
             const r = placedRects[j];
             if (
-              pillX < r.x + r.w + 4 &&
-              pillX + pillW + 4 > r.x &&
-              pillY < r.y + r.h + 3 &&
-              pillY + pillH + 3 > r.y
+              x < r.x + r.w + 10 &&
+              x + w + 10 > r.x &&
+              y < r.y + r.h + 6 &&
+              y + h + 6 > r.y
             ) {
-              collides = true;
+              return true;
+            }
+          }
+          return false;
+        };
+
+        for (let i = 0; i < candidates.length; i++) {
+          const lg = candidates[i];
+          // Anchor directly at the turning point (Peak high for UP leg, Trough low for DOWN leg) — NEVER mid-candle
+          const anchorX = pan.x + lg.endCol * scaledBase;
+          const anchorY = worldToScreen(lg.endCol * baseUnit, priceToWorldY(lg.endPrice)).y;
+          if (!Number.isFinite(anchorX) || !Number.isFinite(anchorY)) continue;
+          if (anchorX < q1PlotLeft + 8 || anchorX > q1PlotRight - 8) continue;
+          if (anchorY < q1PlotTop + 4 || anchorY > q1PlotBottom - 4) continue;
+
+          const baseText = swingBalanceDisplayMode === "FULL" ? lg.fullLabel : lg.compactLabel;
+          const dirArrow = lg.leg === "UP" ? "▲" : "▼";
+          const badgeTag =
+            lg.isTimeOverbalance || lg.isPriceOverbalance
+              ? `⚡ ${dirArrow} ${baseText}`
+              : lg.isTimeBalance1to1
+              ? `1:1 ${dirArrow} ${baseText}`
+              : lg.isLive
+              ? `${dirArrow} ${baseText} · Live`
+              : `${dirArrow} ${baseText}`;
+
+          const pillW = Math.ceil(ctx.measureText(badgeTag).width) + 10;
+          const pillH = 16;
+          const pillX = Math.max(q1PlotLeft + 4, Math.min(q1PlotRight - pillW - 4, Math.round(anchorX - pillW / 2)));
+
+          // Place UP badges cleanly ABOVE the peak and DOWN badges cleanly BELOW the trough (with 1-step stagger fallback)
+          const dirSign = lg.leg === "UP" ? -1 : 1;
+          const offsets = [16, 36];
+          let chosenY: number | null = null;
+          for (const off of offsets) {
+            const candY = Math.round(
+              dirSign < 0 ? anchorY - off - pillH : anchorY + off
+            );
+            if (candY < q1PlotTop + 4 || candY + pillH > q1PlotBottom - 4) continue;
+            if (!collidesAny(pillX, candY, pillW, pillH)) {
+              chosenY = candY;
               break;
             }
           }
-          if (collides) continue;
-          placedRects.push({ x: pillX, y: pillY, w: pillW, h: pillH });
+          if (chosenY === null) continue;
+          placedRects.push({ x: pillX, y: chosenY, w: pillW, h: pillH });
 
           const isOverbalance = lg.isTimeOverbalance || lg.isPriceOverbalance;
           const isBalance1to1 = lg.isTimeBalance1to1;
-          ctx.fillStyle = isOverbalance
-            ? "rgba(254, 242, 242, 0.94)"
-            : isBalance1to1
-            ? "rgba(255, 251, 235, 0.94)"
-            : lg.isLive
-            ? "rgba(248, 250, 252, 0.78)"
-            : "rgba(253, 252, 247, 0.90)";
-          ctx.strokeStyle = isOverbalance
+          const isUp = lg.leg === "UP";
+
+          const strokeColor = isOverbalance
             ? "#DC2626"
             : isBalance1to1
             ? "#D97706"
             : lg.isLive
             ? "#64748B"
-            : "#374151";
-          ctx.lineWidth = isOverbalance ? 1.4 : 1.0;
-          ctx.setLineDash(lg.isLive ? [3, 2] : []);
-          ctx.fillRect(pillX, pillY, pillW, pillH);
-          ctx.strokeRect(pillX, pillY, pillW, pillH);
-          ctx.setLineDash([]);
-
-          ctx.fillStyle = isOverbalance
+            : isUp
+            ? "#15803D"
+            : "#B91C1C";
+          const fillColor = isOverbalance
+            ? "rgba(254, 242, 242, 0.95)"
+            : isBalance1to1
+            ? "rgba(255, 251, 235, 0.95)"
+            : lg.isLive
+            ? "rgba(248, 250, 252, 0.85)"
+            : isUp
+            ? "rgba(240, 253, 244, 0.94)"
+            : "rgba(254, 242, 242, 0.92)";
+          const textColor = isOverbalance
             ? "#991B1B"
             : isBalance1to1
             ? "#92400E"
             : lg.isLive
             ? "#475569"
-            : "#111827";
-          ctx.fillText(badgeTag, pillX + pillW / 2, pillY + pillH / 2);
+            : isUp
+            ? "#14532D"
+            : "#7F1D1D";
+
+          // 1. Crisp anchor dot at exact turning point + thin vertical leader stem connecting dot -> badge
+          const stemEndY = dirSign < 0 ? chosenY + pillH : chosenY;
+          ctx.strokeStyle = strokeColor;
+          ctx.lineWidth = 1;
+          ctx.setLineDash([2, 2]);
+          ctx.beginPath();
+          ctx.moveTo(Math.round(anchorX) + 0.5, anchorY);
+          ctx.lineTo(Math.round(anchorX) + 0.5, stemEndY);
+          ctx.stroke();
+          ctx.setLineDash([]);
+
+          ctx.fillStyle = strokeColor;
+          ctx.beginPath();
+          ctx.arc(anchorX, anchorY, 2.5, 0, Math.PI * 2);
+          ctx.fill();
+
+          // 2. Crisp turning-point badge pill
+          ctx.fillStyle = fillColor;
+          ctx.strokeStyle = strokeColor;
+          ctx.lineWidth = isOverbalance ? 1.4 : 1.0;
+          ctx.setLineDash(lg.isLive ? [3, 2] : []);
+          ctx.fillRect(pillX, chosenY, pillW, pillH);
+          ctx.strokeRect(pillX, chosenY, pillW, pillH);
+          ctx.setLineDash([]);
+
+          ctx.fillStyle = textColor;
+          ctx.fillText(badgeTag, pillX + pillW / 2, chosenY + pillH / 2);
         }
         ctx.restore();
       }

@@ -224,11 +224,14 @@ export function computeSwingBalanceLegs(
         : null;
 
     const prevSameDir = legDir === "UP" ? prevSameDirUp : prevSameDirDown;
+    // Require meaningful multi-bar swings (>= minBars) so 1-bar micro-chop never spams 1:1 alerts:
+    // exact match when barCount === 2, ±1 bar tolerance when barCount >= 3.
+    const balanceTol = barCount >= 3 ? 1 : 0;
     const isTimeBalance1to1 =
       prevSameDir !== null &&
-      prevSameDir.barCount > 0 &&
-      barCount > 0 &&
-      Math.abs(barCount - prevSameDir.barCount) <= 1;
+      barCount >= Math.max(2, minBars) &&
+      prevSameDir.barCount >= Math.max(2, minBars) &&
+      Math.abs(barCount - prevSameDir.barCount) <= balanceTol;
 
     // Regime-aware counter-trend overbalance checks:
     // - In UP regime, evaluate DOWN legs against maxPriorDownBars & maxPriorDownPoints

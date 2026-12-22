@@ -399,6 +399,19 @@ function runAllTests(): void {
   assert.equal(sanitizeSwingBalanceDisplayMode("ALERTS_ONLY"), "ALERTS_ONLY");
   assert.equal(sanitizeSwingBalanceDisplayMode("INVALID"), "COMPACT");
 
+  // 1-bar micro-chop legs must NEVER trigger 1:1 balance spam
+  const microLegs = computeSwingBalanceLegs(
+    [
+      { barIndex: 0, gridCol: 0, price: 100, leg: "DOWN", anchorType: "LOW" },
+      { barIndex: 1, gridCol: 1, price: 105, leg: "UP", anchorType: "HIGH" },
+      { barIndex: 2, gridCol: 2, price: 101, leg: "DOWN", anchorType: "LOW" },
+      { barIndex: 3, gridCol: 3, price: 106, leg: "UP", anchorType: "HIGH" },
+      { barIndex: 4, gridCol: 4, price: 102, leg: "DOWN", anchorType: "LOW" },
+    ],
+    { lane: "HTF", sourceMode: "1D", barsVersion: "MICRO_CHOP_V1", minBars: 2, minTickMove: 0.05 }
+  );
+  assert.ok(microLegs.every((l) => !l.isTimeBalance1to1), "1-bar micro-chop legs must not trigger 1:1 balance");
+
   console.log("ALL FRONTEND INVARIANT TESTS PASSED (11/11 groups).");
 }
 
