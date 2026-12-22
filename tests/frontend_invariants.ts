@@ -27,6 +27,7 @@ import { formatInrPrice } from "../src/modules/line-tools/CoordinateReadoutForma
 import { getTopRightHudRect } from "../src/utils/hudGeometry";
 import { sanitizeTransparentOverlayConfig } from "../src/modules/transparent-overlay/TransparentOverlayEngine";
 import { sanitizeMaster360CircleConfig } from "../src/modules/master-360-circle/Master360CircleSheet";
+import { MenuBarUISupport } from "../src/modules/menu-bar/MenuBarUISupport";
 import type { CandleData } from "../src/types/gann";
 
 function runAllTests(): void {
@@ -426,7 +427,29 @@ function runAllTests(): void {
   const sliced = sliceVisibleSwingBalanceLegs(sbLegs, 14, 27);
   assert.equal(sliced.length, 2, `Expected 2 visible legs in [14, 27], got ${sliced.length}`);
 
-  console.log("ALL FRONTEND INVARIANT TESTS PASSED (11/11 groups).");
+  // 12. Undo / Redo Fixed Dimension & Group Lock Invariants
+  const histGroup = MenuBarUISupport.getHistoryGroupStyle();
+  assert.equal(histGroup.width, "95px");
+  assert.equal(histGroup.height, "26px");
+  assert.equal(histGroup.flex, "0 0 95px");
+  assert.equal(histGroup.flexWrap, "nowrap");
+  for (const active of [false, true]) {
+    const pill = MenuBarUISupport.getHistoryPillStyle({
+      active,
+      accentColor: "#92400E",
+      activeBg: "#FFFBEB",
+    });
+    assert.equal(pill.width, "46px");
+    assert.equal(pill.minWidth, "46px");
+    assert.equal(pill.maxWidth, "46px");
+    assert.equal(pill.height, "26px");
+    assert.equal(pill.minHeight, "26px");
+    assert.equal(pill.maxHeight, "26px");
+    assert.equal(pill.flex, "0 0 46px");
+    assert.equal(pill.boxSizing, "border-box");
+  }
+
+  console.log("ALL FRONTEND INVARIANT TESTS PASSED (12/12 groups).");
 }
 
 runAllTests();

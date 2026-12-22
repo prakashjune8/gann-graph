@@ -195,6 +195,30 @@ export const MenuBarUISupport = {
   },
 
   /**
+   * Pixel-locked container for the [Undo][Redo] pair (46 + 3 + 46 = 95px × 26px)
+   * pinned immediately after the fixed-width collapse toggle so dynamic badges,
+   * script names, or narrow-viewport wrapping NEVER shift or split Undo/Redo.
+   */
+  getHistoryGroupStyle(): React.CSSProperties {
+    return {
+      display: "inline-flex",
+      alignItems: "center",
+      flexWrap: "nowrap",
+      gap: "3px",
+      width: "95px",
+      minWidth: "95px",
+      maxWidth: "95px",
+      height: "26px",
+      minHeight: "26px",
+      maxHeight: "26px",
+      flex: "0 0 95px",
+      flexShrink: 0,
+      flexGrow: 0,
+      boxSizing: "border-box",
+    };
+  },
+
+  /**
    * Pixel-locked Undo / Redo pill style so step count changes (0 vs. 1..40)
    * and disabled/active states NEVER alter button width or toolbar height.
    */
@@ -213,9 +237,13 @@ export const MenuBarUISupport = {
       height: "26px",
       minHeight: "26px",
       maxHeight: "26px",
+      flex: "0 0 46px",
+      flexShrink: 0,
+      flexGrow: 0,
       overflow: "hidden",
       boxSizing: "border-box",
       padding: "0 5px",
+      margin: 0,
       fontSize: "10.5px",
       lineHeight: 1,
       fontFamily: MENU_BAR_THEME.fontMono,
@@ -228,8 +256,24 @@ export const MenuBarUISupport = {
       cursor: opts.active ? "pointer" : "not-allowed",
       opacity: opts.active ? 1 : 0.48,
       whiteSpace: "nowrap",
-      flexShrink: 0,
       transition: "background-color 0.12s ease, border-color 0.12s ease, opacity 0.12s ease",
+    };
+  },
+
+  /**
+   * Fixed-width arrow glyph box inside Undo / Redo buttons so icons never jitter.
+   */
+  getHistoryIconStyle(): React.CSSProperties {
+    return {
+      display: "inline-flex",
+      alignItems: "center",
+      justifyContent: "center",
+      width: "12px",
+      minWidth: "12px",
+      maxWidth: "12px",
+      height: "14px",
+      lineHeight: 1,
+      flexShrink: 0,
     };
   },
 
