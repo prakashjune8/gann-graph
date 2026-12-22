@@ -186,19 +186,35 @@ class TestDesktopAtomicJsonPersistence(unittest.TestCase):
         api = desktop_app.VaultJsApi()
         sanitized = api._sanitize_workspaces_map(
             {
-                "NIFTY 50": {"showMechanicalTrend1D": True, "showMechanicalTrend2D": True, "showMechanicalTrend3D": True},
-                "CRUDEOIL": {"showMechanicalTrend1D": "true", "showMechanicalTrend2D": "yes", "showMechanicalTrend3D": "1"},
-                "GOLD": {"showMechanicalTrend1D": True, "showMechanicalTrend2D": True, "showMechanicalTrend3D": True},
+                "NIFTY 50": {
+                    "showMechanicalTrend1D": True,
+                    "showMechanicalTrend2D": True,
+                    "showMechanicalTrend3D": True,
+                    "showSwingBalanceLabels": True,
+                    "swingBalanceDisplayMode": "ALERTS_ONLY",
+                },
+                "CRUDEOIL": {
+                    "showMechanicalTrend1D": "true",
+                    "showMechanicalTrend2D": "yes",
+                    "showMechanicalTrend3D": "1",
+                    "showSwingBalanceLabels": "true",
+                    "swingBalanceDisplayMode": "INVALID_MODE",
+                },
+                "GOLD": {"showMechanicalTrend1D": True, "showSwingBalanceLabels": True},
             }
         )
         self.assertIn("NIFTY 50", sanitized)
         self.assertIs(sanitized["NIFTY 50"]["showMechanicalTrend1D"], True)
         self.assertIs(sanitized["NIFTY 50"]["showMechanicalTrend2D"], True)
         self.assertIs(sanitized["NIFTY 50"]["showMechanicalTrend3D"], True)
+        self.assertIs(sanitized["NIFTY 50"]["showSwingBalanceLabels"], True)
+        self.assertEqual(sanitized["NIFTY 50"]["swingBalanceDisplayMode"], "ALERTS_ONLY")
         self.assertIn("CRUDEOIL", sanitized)
         self.assertIs(sanitized["CRUDEOIL"]["showMechanicalTrend1D"], False)
         self.assertIs(sanitized["CRUDEOIL"]["showMechanicalTrend2D"], False)
         self.assertIs(sanitized["CRUDEOIL"]["showMechanicalTrend3D"], False)
+        self.assertIs(sanitized["CRUDEOIL"]["showSwingBalanceLabels"], False)
+        self.assertEqual(sanitized["CRUDEOIL"]["swingBalanceDisplayMode"], "COMPACT")
         self.assertNotIn("GOLD", sanitized)
 
 

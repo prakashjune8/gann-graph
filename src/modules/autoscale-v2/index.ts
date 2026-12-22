@@ -8,6 +8,7 @@ export * from "./SwingVisualizerModule";
 export * from "./MechanicalTrendEngine";
 export * from "./TwoDayMechanicalTrendEngine";
 export * from "./ThreeDayMechanicalTrendEngine";
+export * from "./SwingBalanceEngine";
 export * from "./RatioEngine";
 export * from "./HistoricSeedEngine";
 export * from "./OctaveMultiplier";

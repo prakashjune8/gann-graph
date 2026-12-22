@@ -777,6 +777,9 @@ class VaultJsApi:
             entry["showMechanicalTrend1D"] = entry.get("showMechanicalTrend1D") is True
             entry["showMechanicalTrend2D"] = entry.get("showMechanicalTrend2D") is True
             entry["showMechanicalTrend3D"] = entry.get("showMechanicalTrend3D") is True
+            entry["showSwingBalanceLabels"] = entry.get("showSwingBalanceLabels") is True
+            raw_sb_mode = entry.get("swingBalanceDisplayMode")
+            entry["swingBalanceDisplayMode"] = raw_sb_mode if raw_sb_mode in ("COMPACT", "FULL", "ALERTS_ONLY") else "COMPACT"
             entry["showTopAxis"] = entry.get("showTopAxis") is not False
             entry["showBottomAxis"] = entry.get("showBottomAxis") is not False
             entry["showLeftAxis"] = entry.get("showLeftAxis") is not False

@@ -11,6 +11,7 @@ import { getTimeframeMinutes, getTimeframeLane } from "../utils/indianInstrument
 import { computeMechanicalTrend1D } from "../modules/autoscale-v2/MechanicalTrendEngine";
 import { computeMechanicalTrend2D } from "../modules/autoscale-v2/TwoDayMechanicalTrendEngine";
 import { computeMechanicalTrend3D } from "../modules/autoscale-v2/ThreeDayMechanicalTrendEngine";
+import { computeSwingBalanceLegs, SwingBalanceSourceMode } from "../modules/autoscale-v2/SwingBalanceEngine";
 import { getTopRightHudRect } from "../utils/hudGeometry";
 import {
   computeCustomAngleEndpoint,
@@ -120,6 +121,8 @@ export const GannCanvas: React.FC = () => {
   const showMechanicalTrend1D = useGridState((s) => s.showMechanicalTrend1D);
   const showMechanicalTrend2D = useGridState((s) => s.showMechanicalTrend2D);
   const showMechanicalTrend3D = useGridState((s) => s.showMechanicalTrend3D);
+  const showSwingBalanceLabels = useGridState((s) => s.showSwingBalanceLabels);
+  const swingBalanceDisplayMode = useGridState((s) => s.swingBalanceDisplayMode);
   const showTopAxis = useGridState((s) => s.showTopAxis);
   const showBottomAxis = useGridState((s) => s.showBottomAxis);
   const showLeftAxis = useGridState((s) => s.showLeftAxis);
@@ -233,6 +236,46 @@ export const GannCanvas: React.FC = () => {
   const timeByDegrees = useGridState((s) => (s.timeByDegrees.enabled ? s.timeByDegrees : null));
   const tbdEphemerisRevision = useGridState((s) => s.tbdEphemerisRevision);
   const activeSymbol = useGridState((s) => s.activeSymbol) || "NIFTY 50";
+
+  // Swing Balancing (Time + Price Points) consumes the highest active Trend line source (3D > 2D > 1D) strictly within active lane
+  const swingBalanceLegs = useMemo(() => {
+    if (!showSwingBalanceLabels || candles.length < 2) return [];
+    let sourceMode: SwingBalanceSourceMode | null = null;
+    let sourceVerts = null;
+    if (showMechanicalTrend3D && mechanicalTrend3D) {
+      sourceMode = "3D";
+      sourceVerts = mechanicalTrend3D.vertices;
+    } else if (showMechanicalTrend2D && mechanicalTrend2D) {
+      sourceMode = "2D";
+      sourceVerts = mechanicalTrend2D.vertices;
+    } else if (showMechanicalTrend1D && mechanicalTrend1D) {
+      sourceMode = "1D";
+      sourceVerts = mechanicalTrend1D.vertices;
+    }
+    if (!sourceMode || !sourceVerts || sourceVerts.length < 2) return [];
+    const lane = getTimeframeLane(timePerUnit || "1D");
+    const firstC = candles[0];
+    const lastC = candles[candles.length - 1];
+    const barsVersion = `${activeSymbol}|${timePerUnit}|${candles.length}|${firstC?.timestamp || ""}|${lastC?.timestamp || ""}|${lastC?.close || 0}`;
+    return computeSwingBalanceLegs(sourceVerts, {
+      lane,
+      sourceMode,
+      barsVersion,
+      minBars: 2,
+      minTickMove: 0.05,
+    });
+  }, [
+    showSwingBalanceLabels,
+    showMechanicalTrend1D,
+    showMechanicalTrend2D,
+    showMechanicalTrend3D,
+    mechanicalTrend1D,
+    mechanicalTrend2D,
+    mechanicalTrend3D,
+    candles,
+    timePerUnit,
+    activeSymbol,
+  ]);
 
   // Memoized Color-Coded Important Date Markers (O(n) only when data/seeds/toggles/timeframe change)
   const importantDateMarkers = useMemo(
@@ -1560,6 +1603,116 @@ export const GannCanvas: React.FC = () => {
         ctx.restore();
       }
 
+      // 3e. W.D. Gann Swing Balancing Badges (Time + Price Points) — Priority-Culled inside Quadrant I & active ruler clip
+      if (showSwingBalanceLabels && swingBalanceLegs.length > 0) {
+        ctx.save();
+        ctx.font = "bold 9px 'Courier New', Courier, monospace";
+        ctx.textAlign = "center";
+        ctx.textBaseline = "middle";
+
+        const hudRect = getTopRightHudRect(
+          width,
+          showTopAxis,
+          showRightAxis,
+          Boolean(transparentOverlay.enabled || master360Circle.enabled)
+        );
+
+        // Filter candidates by display mode & significance, then sort descending by priorityScore (highest priority placed first)
+        const candidates = swingBalanceLegs
+          .filter((lg) => {
+            if (swingBalanceDisplayMode === "ALERTS_ONLY") {
+              return lg.isTimeBalance1to1 || lg.isTimeOverbalance || lg.isPriceOverbalance;
+            }
+            return lg.isSignificant || lg.isTimeOverbalance || lg.isPriceOverbalance || lg.isTimeBalance1to1 || lg.isLive;
+          })
+          .sort((a, b) => b.priorityScore - a.priorityScore || b.endCol - a.endCol);
+
+        const placedRects: Array<{ x: number; y: number; w: number; h: number }> = [];
+
+        for (let i = 0; i < candidates.length; i++) {
+          const lg = candidates[i];
+          const midCol = (lg.startCol + lg.endCol) * 0.5;
+          const midPrice = (lg.startPrice + lg.endPrice) * 0.5;
+          const sx = pan.x + midCol * scaledBase;
+          const syRaw = worldToScreen(midCol * baseUnit, priceToWorldY(midPrice)).y;
+          if (!Number.isFinite(sx) || !Number.isFinite(syRaw)) continue;
+          if (sx < q1PlotLeft + 12 || sx > q1PlotRight - 12) continue;
+
+          const baseText = swingBalanceDisplayMode === "FULL" ? lg.fullLabel : lg.compactLabel;
+          const badgeTag =
+            lg.isTimeOverbalance || lg.isPriceOverbalance
+              ? `⚡ ${baseText}`
+              : lg.isTimeBalance1to1
+              ? `1:1 ${baseText}`
+              : lg.isLive
+              ? `${baseText} (Live)`
+              : baseText;
+
+          const pillW = Math.ceil(ctx.measureText(badgeTag).width) + 10;
+          const pillH = 16;
+          const verticalShift = lg.leg === "UP" ? -14 : 14;
+          const pillX = Math.max(q1PlotLeft + 4, Math.min(q1PlotRight - pillW - 4, sx - pillW / 2));
+          const pillY = Math.max(q1PlotTop + 4, Math.min(q1PlotBottom - pillH - 4, syRaw + verticalShift - pillH / 2));
+
+          // Avoid BaseUnitCornerReadout top-right HUD exclusion rect
+          const hitsHud =
+            pillX < hudRect.x + hudRect.w + 6 &&
+            pillX + pillW > hudRect.x - 6 &&
+            pillY < hudRect.y + hudRect.h + 6 &&
+            pillY + pillH > hudRect.y - 6;
+          if (hitsHud) continue;
+
+          // Priority collision culling against already-placed higher-priority badges
+          let collides = false;
+          for (let j = 0; j < placedRects.length; j++) {
+            const r = placedRects[j];
+            if (
+              pillX < r.x + r.w + 4 &&
+              pillX + pillW + 4 > r.x &&
+              pillY < r.y + r.h + 3 &&
+              pillY + pillH + 3 > r.y
+            ) {
+              collides = true;
+              break;
+            }
+          }
+          if (collides) continue;
+          placedRects.push({ x: pillX, y: pillY, w: pillW, h: pillH });
+
+          const isOverbalance = lg.isTimeOverbalance || lg.isPriceOverbalance;
+          const isBalance1to1 = lg.isTimeBalance1to1;
+          ctx.fillStyle = isOverbalance
+            ? "rgba(254, 242, 242, 0.94)"
+            : isBalance1to1
+            ? "rgba(255, 251, 235, 0.94)"
+            : lg.isLive
+            ? "rgba(248, 250, 252, 0.78)"
+            : "rgba(253, 252, 247, 0.90)";
+          ctx.strokeStyle = isOverbalance
+            ? "#DC2626"
+            : isBalance1to1
+            ? "#D97706"
+            : lg.isLive
+            ? "#64748B"
+            : "#374151";
+          ctx.lineWidth = isOverbalance ? 1.4 : 1.0;
+          ctx.setLineDash(lg.isLive ? [3, 2] : []);
+          ctx.fillRect(pillX, pillY, pillW, pillH);
+          ctx.strokeRect(pillX, pillY, pillW, pillH);
+          ctx.setLineDash([]);
+
+          ctx.fillStyle = isOverbalance
+            ? "#991B1B"
+            : isBalance1to1
+            ? "#92400E"
+            : lg.isLive
+            ? "#475569"
+            : "#111827";
+          ctx.fillText(badgeTag, pillX + pillW / 2, pillY + pillH / 2);
+        }
+        ctx.restore();
+      }
+
       // 4.5. Dynamic +10% Upper Ceiling & Headroom Guideline (Strictly clipped inside Quadrant I & active rulers — P1-2)
       if (candles.length > 0 && priceCeiling > 0 && q1PlotRight > q1PlotLeft) {
         const ceilingWorldY = priceToWorldY(priceCeiling);
@@ -2299,6 +2452,9 @@ export const GannCanvas: React.FC = () => {
     mechanicalTrend2D,
     showMechanicalTrend3D,
     mechanicalTrend3D,
+    showSwingBalanceLabels,
+    swingBalanceDisplayMode,
+    swingBalanceLegs,
     showLeftAxis,
     showRightAxis,
     showTopAxis,

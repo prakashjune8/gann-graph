@@ -913,6 +913,10 @@ export const DraftingToolbar: React.FC<DraftingToolbarProps> = ({
   const setShowMechanicalTrend2D = useGridState((s) => s.setShowMechanicalTrend2D);
   const showMechanicalTrend3D = useGridState((s) => s.showMechanicalTrend3D);
   const setShowMechanicalTrend3D = useGridState((s) => s.setShowMechanicalTrend3D);
+  const showSwingBalanceLabels = useGridState((s) => s.showSwingBalanceLabels);
+  const setShowSwingBalanceLabels = useGridState((s) => s.setShowSwingBalanceLabels);
+  const swingBalanceDisplayMode = useGridState((s) => s.swingBalanceDisplayMode);
+  const setSwingBalanceDisplayMode = useGridState((s) => s.setSwingBalanceDisplayMode);
   const showTopAxis = useGridState((s) => s.showTopAxis);
   const showBottomAxis = useGridState((s) => s.showBottomAxis);
   const showLeftAxis = useGridState((s) => s.showLeftAxis);
@@ -1084,6 +1088,7 @@ export const DraftingToolbar: React.FC<DraftingToolbarProps> = ({
     (showMechanicalTrend1D ? 1 : 0) +
     (showMechanicalTrend2D ? 1 : 0) +
     (showMechanicalTrend3D ? 1 : 0) +
+    (showSwingBalanceLabels ? 1 : 0) +
     overlayModuleTools.filter(
       (t) => t.id !== "toggle-gann-swings-v2" && (t.isActive ? t.isActive(GridBridge) : false)
     ).length;
@@ -2363,6 +2368,98 @@ export const DraftingToolbar: React.FC<DraftingToolbarProps> = ({
                 <span>{showMechanicalTrend3D ? "✓ ON" : "OFF"}</span>
               </button>
 
+              <button
+                type="button"
+                aria-pressed={showSwingBalanceLabels}
+                aria-label="Swing Balance Time and Price Counts"
+                onClick={() => {
+                  const next = !showSwingBalanceLabels;
+                  setShowSwingBalanceLabels(next);
+                  const hasActiveTrend =
+                    showMechanicalTrend1D || showMechanicalTrend2D || showMechanicalTrend3D;
+                  if (next && !hasActiveTrend) {
+                    MenuBarController.showToast(
+                      "⚖ Swing Balance ON — enable a 1D/2D/3D Trend line to display counts"
+                    );
+                  } else {
+                    MenuBarController.showToast(
+                      next ? "⚖ Swing Balance counts active" : "⚖ Swing Balance counts OFF"
+                    );
+                  }
+                }}
+                onContextMenu={onRenameContext(
+                  "overlays.trend.SWING_BALANCE",
+                  "Swing Balance (Time & ₹)",
+                  "Swing Balance Time & Price Overlay Toggle"
+                )}
+                style={{
+                  ...buttonStyle,
+                  display: "flex",
+                  alignItems: "center",
+                  width: "100%",
+                  justifyContent: "space-between",
+                  padding: "5px 8px",
+                  backgroundColor: showSwingBalanceLabels ? "#FFFBEB" : "#FFFFFF",
+                  borderColor: showSwingBalanceLabels ? "#D97706" : "rgba(74, 120, 102, 0.35)",
+                  color: showSwingBalanceLabels ? "#92400E" : "#555",
+                  fontWeight: showSwingBalanceLabels ? "bold" : "normal",
+                }}
+                title="W.D. Gann Swing Balancing: Time (+bars/-bars) & Price (₹) counts with 1:1 and Overbalance highlights (Right-click to rename)"
+              >
+                <span>
+                  <span style={{ marginRight: 5 }}>⚖</span>
+                  {getLabel("overlays.trend.SWING_BALANCE", "Swing Balance (Time & ₹)")}
+                </span>
+                <span>{showSwingBalanceLabels ? "✓ ON" : "OFF"}</span>
+              </button>
+
+              {showSwingBalanceLabels && (
+                <div
+                  role="group"
+                  aria-label="Swing Balance Display Mode"
+                  style={{
+                    display: "grid",
+                    gridTemplateColumns: "1fr 1fr 1fr",
+                    gap: "4px",
+                    marginTop: "-2px",
+                    marginBottom: "2px",
+                  }}
+                >
+                  {(
+                    [
+                      ["COMPACT", "Compact"],
+                      ["FULL", "Full"],
+                      ["ALERTS_ONLY", "Alerts"],
+                    ] as const
+                  ).map(([modeKey, modeLabel]) => {
+                    const active = swingBalanceDisplayMode === modeKey;
+                    return (
+                      <button
+                        key={modeKey}
+                        type="button"
+                        aria-pressed={active}
+                        onClick={() => {
+                          setSwingBalanceDisplayMode(modeKey);
+                          MenuBarController.showToast(`⚖ Swing Balance: ${modeLabel}`);
+                        }}
+                        style={{
+                          ...buttonStyle,
+                          justifyContent: "center",
+                          padding: "3px 4px",
+                          fontSize: "9px",
+                          backgroundColor: active ? "#FEF3C7" : "#FFFFFF",
+                          borderColor: active ? "#D97706" : "rgba(74, 120, 102, 0.3)",
+                          color: active ? "#92400E" : "#555",
+                          fontWeight: active ? "bold" : "normal",
+                        }}
+                      >
+                        {modeLabel}
+                      </button>
+                    );
+                  })}
+                </div>
+              )}
+
               {activeOverlayCount > 0 && (
                 <button
                   type="button"
@@ -2380,6 +2477,9 @@ export const DraftingToolbar: React.FC<DraftingToolbarProps> = ({
                     }
                     if (showMechanicalTrend3D) {
                       setShowMechanicalTrend3D(false);
+                    }
+                    if (showSwingBalanceLabels) {
+                      setShowSwingBalanceLabels(false);
                     }
                     setOverlayVersion((v) => v + 1);
                     MenuBarController.showToast("🧹 Cleared active overlays");

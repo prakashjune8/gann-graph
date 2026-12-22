@@ -16,6 +16,11 @@ import { detectGannSwings, computeDynamicSwingLookback } from "../src/modules/au
 import { computeMechanicalTrend1D } from "../src/modules/autoscale-v2/MechanicalTrendEngine";
 import { computeMechanicalTrend2D } from "../src/modules/autoscale-v2/TwoDayMechanicalTrendEngine";
 import { computeMechanicalTrend3D } from "../src/modules/autoscale-v2/ThreeDayMechanicalTrendEngine";
+import {
+  computeSwingBalanceLegs,
+  clearSwingBalanceCache,
+  sanitizeSwingBalanceDisplayMode,
+} from "../src/modules/autoscale-v2/SwingBalanceEngine";
 import { countIntradaySessionBarsBetween, resolveDateForGridCol } from "../src/modules/time-cycles/TimeCycleEngine";
 import { formatInrPrice } from "../src/modules/line-tools/CoordinateReadoutFormatter";
 import { getTopRightHudRect } from "../src/utils/hudGeometry";
@@ -330,7 +335,71 @@ function runAllTests(): void {
   const extFlips = t2dExtended.vertices.filter((v) => v.isReversalFlip);
   assert.deepEqual(extFlips.slice(0, baseFlips.length), baseFlips, "2-Day confirmed pivots must never repaint");
 
-  console.log("ALL FRONTEND INVARIANT TESTS PASSED (10/10 groups).");
+  // 11. W.D. Gann Swing Balancing (Time + Price Points) invariants
+  clearSwingBalanceCache();
+  const sbVerts = [
+    // Initial trough at col 0, price 100.00
+    { barIndex: 0, gridCol: 0, price: 100.0, leg: "DOWN" as const, anchorType: "LOW" as const },
+    // UP leg 1: +10 bars, +₹50.25 (option-tick precision) -> col 10, price 150.25
+    { barIndex: 10, gridCol: 10, price: 150.25, leg: "UP" as const, anchorType: "HIGH" as const, isReversalFlip: true },
+    // DOWN leg 1 (50% time retracement: 5 bars = 0.5 of 10): -5 bars, -₹20.05 -> col 15, price 130.20
+    { barIndex: 15, gridCol: 15, price: 130.2, leg: "DOWN" as const, anchorType: "LOW" as const, isReversalFlip: true },
+    // UP leg 2 (1:1 time balance vs UP leg 1: 11 bars, within ±1 bar of 10): +11 bars, +₹40.00 -> col 26, price 170.20
+    { barIndex: 26, gridCol: 26, price: 170.2, leg: "UP" as const, anchorType: "HIGH" as const, isReversalFlip: true },
+    // DOWN leg 2 (Time & Price Overbalance in UP regime: 8 bars > 5 AND ₹35 > ₹20.05): -8 bars, -₹35.00 -> col 34, price 135.20
+    { barIndex: 34, gridCol: 34, price: 135.2, leg: "DOWN" as const, anchorType: "LOW" as const, isReversalFlip: true },
+    // Trailing live UP tail (1 bar micro-chop -> isLive: true, isSignificant: false when minBars=2)
+    { barIndex: 35, gridCol: 35, price: 138.0, leg: "UP" as const, anchorType: "HIGH" as const },
+  ];
+  const sbLegs = computeSwingBalanceLegs(sbVerts, {
+    lane: "HTF",
+    sourceMode: "3D",
+    barsVersion: "NIFTY_OPT_V1",
+    minBars: 2,
+    minTickMove: 0.05,
+  });
+  assert.equal(sbLegs.length, 5, `Expected 5 swing balance legs, got ${sbLegs.length}`);
+  // Leg 0: UP +10 / +₹50.25 (option tick precision preserved)
+  assert.equal(sbLegs[0].signedBarLabel, "+10");
+  assert.ok(sbLegs[0].signedPriceLabel.includes("50.25"), `Expected 50.25 precision, got ${sbLegs[0].signedPriceLabel}`);
+  // Leg 1: DOWN 50% time retracement (5 / 10 = 0.5)
+  assert.equal(sbLegs[1].barCount, 5);
+  assert.equal(sbLegs[1].ratioVsPrevLeg, 0.5);
+  assert.equal(sbLegs[1].isHarmonicOr50Pct, true);
+  assert.ok(sbLegs[1].fullLabel.includes("50%"));
+  // Leg 2: UP 1:1 time balance (±1 bar vs prior UP leg of 10 bars -> 11 bars)
+  assert.equal(sbLegs[2].isTimeBalance1to1, true);
+  // Leg 3: DOWN regime-aware Time & Price Overbalance (8 > 5 bars AND 35 > 20.05 points)
+  assert.equal(sbLegs[3].isTimeOverbalance, true);
+  assert.equal(sbLegs[3].isPriceOverbalance, true);
+  assert.equal(sbLegs[3].tier, "OVERBALANCE");
+  assert.ok(sbLegs[3].priorityScore > sbLegs[2].priorityScore);
+  // Leg 4: Live tail with 1 bar -> isLive=true, isSignificant=false (minBars=2)
+  assert.equal(sbLegs[4].isLive, true);
+  assert.equal(sbLegs[4].isSignificant, false);
+  // Cache hit on same barsVersion, cache miss on updated barsVersion
+  const sbCached = computeSwingBalanceLegs(sbVerts, {
+    lane: "HTF",
+    sourceMode: "3D",
+    barsVersion: "NIFTY_OPT_V1",
+    minBars: 2,
+    minTickMove: 0.05,
+  });
+  assert.strictEqual(sbCached, sbLegs, "Same barsVersion should return memoized array reference");
+  const sbFresh = computeSwingBalanceLegs(sbVerts, {
+    lane: "HTF",
+    sourceMode: "3D",
+    barsVersion: "NIFTY_OPT_V2",
+    minBars: 2,
+    minTickMove: 0.05,
+  });
+  assert.notStrictEqual(sbFresh, sbLegs, "New barsVersion must invalidate cache");
+  // Display mode sanitizer
+  assert.equal(sanitizeSwingBalanceDisplayMode("FULL"), "FULL");
+  assert.equal(sanitizeSwingBalanceDisplayMode("ALERTS_ONLY"), "ALERTS_ONLY");
+  assert.equal(sanitizeSwingBalanceDisplayMode("INVALID"), "COMPACT");
+
+  console.log("ALL FRONTEND INVARIANT TESTS PASSED (11/11 groups).");
 }
 
 runAllTests();

@@ -2,6 +2,10 @@ import { create } from "zustand";
 import { useCursorStore } from "./useCursorStore";
 import { Point2D, GridCoord, SwingPoint, CandleData, ChartDisplayMode, ManualSeedPoint, CustomSeedPoint, ActiveCustomSeedPick } from "../types/gann";
 import { isBullionOrExcluded, getTimeframeLane } from "../utils/indianInstrumentFilter";
+import {
+  SwingBalanceDisplayMode,
+  sanitizeSwingBalanceDisplayMode,
+} from "../modules/autoscale-v2/SwingBalanceEngine";
 import { verifyKeEAspectRatio, SentinelAuditResult } from "../utils/ratioSentinel";
 import {
   ScriptWorkspaceSnapshot,
@@ -23,6 +27,7 @@ import {
   markMechanicalTrendTouchedForSymbol,
   markTwoDayMechanicalTrendTouchedForSymbol,
   markThreeDayMechanicalTrendTouchedForSymbol,
+  markSwingBalanceTouchedForSymbol,
   markAxisRulersTouchedForSymbol,
 } from "../utils/scriptWorkspacePersistence";
 import {
@@ -69,6 +74,7 @@ const userTouchedSwingVisualizerSymbols = new Set<string>();
 const userTouchedMechanicalTrendSymbols = new Set<string>();
 const userTouchedTwoDayMechanicalTrendSymbols = new Set<string>();
 const userTouchedThreeDayMechanicalTrendSymbols = new Set<string>();
+const userTouchedSwingBalanceSymbols = new Set<string>();
 const userTouchedAxisRulersSymbols = new Set<string>();
 let overlaySaveDebounceTimer: ReturnType<typeof setTimeout> | null = null;
 function cancelPendingOverlayWorkspaceSave(): void {
@@ -321,6 +327,8 @@ export interface GridState {
   showMechanicalTrend1D: boolean;
   showMechanicalTrend2D: boolean;
   showMechanicalTrend3D: boolean;
+  showSwingBalanceLabels: boolean;
+  swingBalanceDisplayMode: SwingBalanceDisplayMode;
 
   // Four-Sided Axis Visibility Toggles (Step 1.5)
   showTopAxis: boolean;
@@ -529,6 +537,8 @@ export interface GridState {
   setShowMechanicalTrend1D: (show: boolean) => void;
   setShowMechanicalTrend2D: (show: boolean) => void;
   setShowMechanicalTrend3D: (show: boolean) => void;
+  setShowSwingBalanceLabels: (show: boolean) => void;
+  setSwingBalanceDisplayMode: (mode: SwingBalanceDisplayMode) => void;
   resetWorkspaceToPureBarGraph: () => void;
   applyScriptWorkspaceSnapshot: (snap: ScriptWorkspaceSnapshot) => void;
   saveCurrentScriptWorkspace: (symbol: string, timeframe: string) => void;
@@ -602,6 +612,8 @@ export const useGridState = create<GridState>((set, get) => ({
   showMechanicalTrend1D: false,
   showMechanicalTrend2D: false,
   showMechanicalTrend3D: false,
+  showSwingBalanceLabels: false,
+  swingBalanceDisplayMode: "COMPACT",
 
   // Four-Sided Axis Defaults
   isScriptSwitchInFlight: false,
@@ -2113,6 +2125,32 @@ export const useGridState = create<GridState>((set, get) => ({
       s.saveCurrentScriptWorkspace(s.activeSymbol, s.timePerUnit);
     }
   },
+  setShowSwingBalanceLabels: (show) => {
+    const s0 = get();
+    const sym = (s0.activeSymbol || "NIFTY 50").trim().toUpperCase();
+    if (isBullionOrExcluded(sym)) return;
+    const clean = show === true;
+    userTouchedSwingBalanceSymbols.add(sym);
+    markSwingBalanceTouchedForSymbol(sym);
+    set({ showSwingBalanceLabels: clean });
+    const s = get();
+    if (!s.isScriptSwitchInFlight) {
+      s.saveCurrentScriptWorkspace(s.activeSymbol, s.timePerUnit);
+    }
+  },
+  setSwingBalanceDisplayMode: (mode) => {
+    const s0 = get();
+    const sym = (s0.activeSymbol || "NIFTY 50").trim().toUpperCase();
+    if (isBullionOrExcluded(sym)) return;
+    const clean = sanitizeSwingBalanceDisplayMode(mode);
+    userTouchedSwingBalanceSymbols.add(sym);
+    markSwingBalanceTouchedForSymbol(sym);
+    set({ swingBalanceDisplayMode: clean });
+    const s = get();
+    if (!s.isScriptSwitchInFlight) {
+      s.saveCurrentScriptWorkspace(s.activeSymbol, s.timePerUnit);
+    }
+  },
   resetWorkspaceToPureBarGraph: () => {
     cancelPendingOverlayWorkspaceSave();
     set({
@@ -2149,6 +2187,8 @@ export const useGridState = create<GridState>((set, get) => ({
   showMechanicalTrend1D: false,
   showMechanicalTrend2D: false,
   showMechanicalTrend3D: false,
+  showSwingBalanceLabels: false,
+  swingBalanceDisplayMode: "COMPACT",
       showTopAxis: true,
       showBottomAxis: true,
       showLeftAxis: true,
@@ -2239,6 +2279,8 @@ export const useGridState = create<GridState>((set, get) => ({
       showMechanicalTrend1D: snap.showMechanicalTrend1D === true,
       showMechanicalTrend2D: snap.showMechanicalTrend2D === true,
       showMechanicalTrend3D: snap.showMechanicalTrend3D === true,
+      showSwingBalanceLabels: snap.showSwingBalanceLabels === true,
+      swingBalanceDisplayMode: sanitizeSwingBalanceDisplayMode(snap.swingBalanceDisplayMode),
       showTopAxis: snap.showTopAxis !== false,
       showBottomAxis: snap.showBottomAxis !== false,
       showLeftAxis: snap.showLeftAxis !== false,
@@ -2294,6 +2336,8 @@ export const useGridState = create<GridState>((set, get) => ({
       showMechanicalTrend1D: s.showMechanicalTrend1D === true,
       showMechanicalTrend2D: s.showMechanicalTrend2D === true,
       showMechanicalTrend3D: s.showMechanicalTrend3D === true,
+      showSwingBalanceLabels: s.showSwingBalanceLabels === true,
+      swingBalanceDisplayMode: sanitizeSwingBalanceDisplayMode(s.swingBalanceDisplayMode),
       showTopAxis: s.showTopAxis,
       showBottomAxis: s.showBottomAxis,
       showLeftAxis: s.showLeftAxis,
@@ -2924,6 +2968,15 @@ onWorkspacesHydrated(() => {
   }
   if (snap && !s.showMechanicalTrend3D && snap.showMechanicalTrend3D === true && !userTouchedThreeDayMechanicalTrendSymbols.has(sym)) {
     updates.showMechanicalTrend3D = true;
+  }
+  if (snap && !userTouchedSwingBalanceSymbols.has(sym)) {
+    if (!s.showSwingBalanceLabels && snap.showSwingBalanceLabels === true) {
+      updates.showSwingBalanceLabels = true;
+    }
+    const diskSbMode = sanitizeSwingBalanceDisplayMode(snap.swingBalanceDisplayMode);
+    if (s.swingBalanceDisplayMode === "COMPACT" && diskSbMode !== "COMPACT") {
+      updates.swingBalanceDisplayMode = diskSbMode;
+    }
   }
   if (snap) {
     if (!userTouchedAxisRulersSymbols.has(sym)) {

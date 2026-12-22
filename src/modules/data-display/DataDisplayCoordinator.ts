@@ -14,6 +14,7 @@
  */
 
 import { useGridState } from "../../store/useGridState";
+import { sanitizeSwingBalanceDisplayMode } from "../autoscale-v2/SwingBalanceEngine";
 import { sanitizeMeasurementScaleMode } from "../line-tools";
 import {
   loadScriptWorkspace,
@@ -651,6 +652,8 @@ class DataDisplayCoordinatorEngine {
       showMechanicalTrend1D: savedWorkspace?.showMechanicalTrend1D === true,
       showMechanicalTrend2D: savedWorkspace?.showMechanicalTrend2D === true,
       showMechanicalTrend3D: savedWorkspace?.showMechanicalTrend3D === true,
+      showSwingBalanceLabels: savedWorkspace?.showSwingBalanceLabels === true,
+      swingBalanceDisplayMode: sanitizeSwingBalanceDisplayMode(savedWorkspace?.swingBalanceDisplayMode),
       showTopAxis: savedWorkspace?.showTopAxis !== false,
       showBottomAxis: savedWorkspace?.showBottomAxis !== false,
       showLeftAxis: savedWorkspace?.showLeftAxis !== false,
