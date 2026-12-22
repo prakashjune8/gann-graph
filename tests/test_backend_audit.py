@@ -186,15 +186,17 @@ class TestDesktopAtomicJsonPersistence(unittest.TestCase):
         api = desktop_app.VaultJsApi()
         sanitized = api._sanitize_workspaces_map(
             {
-                "NIFTY 50": {"showMechanicalTrend1D": True},
-                "CRUDEOIL": {"showMechanicalTrend1D": "true"},
-                "GOLD": {"showMechanicalTrend1D": True},
+                "NIFTY 50": {"showMechanicalTrend1D": True, "showMechanicalTrend3D": True},
+                "CRUDEOIL": {"showMechanicalTrend1D": "true", "showMechanicalTrend3D": "1"},
+                "GOLD": {"showMechanicalTrend1D": True, "showMechanicalTrend3D": True},
             }
         )
         self.assertIn("NIFTY 50", sanitized)
         self.assertIs(sanitized["NIFTY 50"]["showMechanicalTrend1D"], True)
+        self.assertIs(sanitized["NIFTY 50"]["showMechanicalTrend3D"], True)
         self.assertIn("CRUDEOIL", sanitized)
         self.assertIs(sanitized["CRUDEOIL"]["showMechanicalTrend1D"], False)
+        self.assertIs(sanitized["CRUDEOIL"]["showMechanicalTrend3D"], False)
         self.assertNotIn("GOLD", sanitized)
 
 

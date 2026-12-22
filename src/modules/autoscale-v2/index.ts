@@ -6,6 +6,7 @@
 export * from "./SwingDetector";
 export * from "./SwingVisualizerModule";
 export * from "./MechanicalTrendEngine";
+export * from "./ThreeDayMechanicalTrendEngine";
 export * from "./RatioEngine";
 export * from "./HistoricSeedEngine";
 export * from "./OctaveMultiplier";

@@ -14,6 +14,7 @@ import assert from "node:assert/strict";
 import { isBullionOrExcluded, isPermittedIndianInstrument } from "../src/utils/indianInstrumentFilter";
 import { detectGannSwings, computeDynamicSwingLookback } from "../src/modules/autoscale-v2/SwingDetector";
 import { computeMechanicalTrend1D } from "../src/modules/autoscale-v2/MechanicalTrendEngine";
+import { computeMechanicalTrend3D } from "../src/modules/autoscale-v2/ThreeDayMechanicalTrendEngine";
 import { countIntradaySessionBarsBetween, resolveDateForGridCol } from "../src/modules/time-cycles/TimeCycleEngine";
 import { formatInrPrice } from "../src/modules/line-tools/CoordinateReadoutFormatter";
 import { getTopRightHudRect } from "../src/utils/hudGeometry";
@@ -249,7 +250,43 @@ function runAllTests(): void {
     "Green->Red outside bar must form top at red high, switch same-day to red low, then flow to next low"
   );
 
-  console.log("ALL FRONTEND INVARIANT TESTS PASSED (8/8 groups).");
+  // 9. W.D. Gann 3-Day Mechanical Trend Line invariants
+  const trend3DCandles: CandleData[] = [
+    // Bars 0-1: UP trend rising to 120
+    { id: "d0", timestamp: "2025-04-01", open: 100, high: 110, low: 98, close: 108, volume: 10, gridCol: 0 },
+    { id: "d1", timestamp: "2025-04-02", open: 108, high: 120, low: 106, close: 118, volume: 10, gridCol: 1 },
+    // Bars 2-3: 2-day pullback (lower lows 104, 102) -> MUST NOT flip yet!
+    { id: "d2", timestamp: "2025-04-03", open: 117, high: 118, low: 104, close: 106, volume: 10, gridCol: 2 },
+    { id: "d3", timestamp: "2025-04-04", open: 106, high: 109, low: 102, close: 104, volume: 10, gridCol: 3 },
+    // Bar 4: Resumes higher -> resets counterDays to 0, holds UP trend
+    { id: "d4", timestamp: "2025-04-07", open: 105, high: 125, low: 104, close: 124, volume: 10, gridCol: 4 },
+    // Bar 5: Day 1 lower low (101 < 104)
+    { id: "d5", timestamp: "2025-04-08", open: 123, high: 124, low: 101, close: 105, volume: 10, gridCol: 5 },
+    // Bar 6: Inside bar (high 115 <= 124, low 103 >= 101) -> MUST be ignored (counterDays stays 1)
+    { id: "d6", timestamp: "2025-04-09", open: 106, high: 115, low: 103, close: 110, volume: 10, gridCol: 6 },
+    // Bar 7: Day 2 lower low (98 < 101)
+    { id: "d7", timestamp: "2025-04-10", open: 108, high: 110, low: 98, close: 99, volume: 10, gridCol: 7 },
+    // Bar 8: Day 3 lower low (94 < 98) -> CONFIRMS 3-day reversal UP -> DOWN anchored at 94!
+    { id: "d8", timestamp: "2025-04-11", open: 99, high: 100, low: 94, close: 95, volume: 10, gridCol: 8 },
+    // Invalid / zero / NaN bar & negative gridCol -> MUST be filtered out
+    { id: "d9", timestamp: "2025-04-14", open: 0, high: Number.NaN, low: -10, close: 0, volume: 0, gridCol: 9 },
+    { id: "d10", timestamp: "2025-04-15", open: 95, high: 100, low: 90, close: 98, volume: 10, gridCol: -2 },
+  ];
+  const t3d = computeMechanicalTrend3D(trend3DCandles);
+  assert.equal(t3d.flipCount, 1, `Expected exactly 1 confirmed 3-day flip, got ${t3d.flipCount}`);
+  assert.equal(t3d.currentLeg, "DOWN");
+  assert.equal(t3d.lastPrice, 94);
+  const flipVert = t3d.vertices.find((v) => v.isReversalFlip);
+  assert.ok(flipVert, "Expected a reversal flip vertex on Day 3");
+  assert.equal(flipVert.gridCol, 8);
+  assert.equal(flipVert.price, 94);
+  assert.equal(flipVert.leg, "DOWN");
+  assert.equal(flipVert.counterDays, 3);
+  assert.ok(t3d.vertices.every((v) => v.price >= 0 && v.gridCol >= 0));
+  // Verify inside bar (gridCol 6) was NOT emitted as a count marker
+  assert.ok(!t3d.countMarkers.some((m) => m.gridCol === 6), "Inside bar must never increment or emit count marker");
+
+  console.log("ALL FRONTEND INVARIANT TESTS PASSED (9/9 groups).");
 }
 
 runAllTests();
