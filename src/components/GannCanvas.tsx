@@ -16,6 +16,11 @@ import {
   sliceVisibleSwingBalanceLegs,
   SwingBalanceSourceMode,
 } from "../modules/autoscale-v2/SwingBalanceEngine";
+import {
+  computeHarmonicResistanceLevels,
+  findNearestMagnetAnchor,
+  MagnetAnchorCandidate,
+} from "../modules/autoscale-v2/HarmonicBaseResistanceEngine";
 import { getTopRightHudRect } from "../utils/hudGeometry";
 import {
   computeCustomAngleEndpoint,
@@ -127,6 +132,12 @@ export const GannCanvas: React.FC = () => {
   const showMechanicalTrend3D = useGridState((s) => s.showMechanicalTrend3D);
   const showSwingBalanceLabels = useGridState((s) => s.showSwingBalanceLabels);
   const swingBalanceDisplayMode = useGridState((s) => s.swingBalanceDisplayMode);
+  const showHarmonicResistance = useGridState((s) => s.showHarmonicResistance);
+  const harmonicResistanceConfig = useGridState((s) => s.harmonicResistanceConfig);
+  const isHarmonicResistancePickArmed = useGridState((s) => s.isHarmonicResistancePickArmed);
+  const setHarmonicResistanceConfig = useGridState((s) => s.setHarmonicResistanceConfig);
+  const setHarmonicResistancePickArmed = useGridState((s) => s.setHarmonicResistancePickArmed);
+  const hrHoverCandidateRef = useRef<MagnetAnchorCandidate | null>(null);
   const showTopAxis = useGridState((s) => s.showTopAxis);
   const showBottomAxis = useGridState((s) => s.showBottomAxis);
   const showLeftAxis = useGridState((s) => s.showLeftAxis);
@@ -282,6 +293,15 @@ export const GannCanvas: React.FC = () => {
     activeSymbol,
     safePricePerUnit,
   ]);
+
+  // Harmonic & Multiple Base Resistance & Support Levels (strictly lane-isolated for MAGNET_PICK)
+  const harmonicResistanceResult = useMemo(() => {
+    if (!showHarmonicResistance) return null;
+    const tfKey = (timePerUnit || "1D").toUpperCase();
+    const lane: "HTF" | "INTRADAY" =
+      tfKey === "1M" || tfKey === "1W" || tfKey === "1D" ? "HTF" : "INTRADAY";
+    return computeHarmonicResistanceLevels(harmonicResistanceConfig, { activeLane: lane });
+  }, [showHarmonicResistance, harmonicResistanceConfig, timePerUnit]);
 
   // Memoized Color-Coded Important Date Markers (O(n) only when data/seeds/toggles/timeframe change)
   const importantDateMarkers = useMemo(
@@ -1811,6 +1831,125 @@ export const GannCanvas: React.FC = () => {
         ctx.restore();
       }
 
+      // 3f. Harmonic & Multiple Base Resistance & Support Lines (Strictly clipped to Quadrant I & avoiding top-right HUD)
+      if (
+        showHarmonicResistance &&
+        harmonicResistanceResult &&
+        harmonicResistanceResult.valid &&
+        q1PlotRight > q1PlotLeft &&
+        q1PlotBottom > q1PlotTop
+      ) {
+        ctx.save();
+        ctx.beginPath();
+        ctx.rect(q1PlotLeft, q1PlotTop, q1PlotRight - q1PlotLeft, q1PlotBottom - q1PlotTop);
+        ctx.clip();
+
+        const hudRect = getTopRightHudRect(
+          width,
+          showTopAxis,
+          showRightAxis,
+          Boolean(transparentOverlay.enabled || master360Circle.enabled)
+        );
+        ctx.font = "bold 9px 'Courier New', Courier, monospace";
+        ctx.textAlign = "right";
+        ctx.textBaseline = "middle";
+
+        // Draw Anchor Baseline (Royal Blue dashed)
+        const anchorY = worldToScreen(0, priceToWorldY(harmonicResistanceResult.anchorPrice)).y;
+        if (anchorY >= q1PlotTop && anchorY <= q1PlotBottom) {
+          const ay = Math.round(anchorY) + 0.5;
+          ctx.strokeStyle = "rgba(29, 78, 216, 0.85)";
+          ctx.lineWidth = 1.4;
+          ctx.setLineDash([5, 3]);
+          ctx.beginPath();
+          ctx.moveTo(q1PlotLeft, ay);
+          ctx.lineTo(q1PlotRight, ay);
+          ctx.stroke();
+          ctx.setLineDash([]);
+
+          // Optional Magnet Anchor column dot
+          if (
+            harmonicResistanceConfig.anchorSource === "MAGNET_PICK" &&
+            harmonicResistanceConfig.anchorGridCol !== null
+          ) {
+            const ax = worldToScreen(harmonicResistanceConfig.anchorGridCol * baseUnit, 0).x;
+            if (ax >= q1PlotLeft && ax <= q1PlotRight) {
+              ctx.fillStyle = "#1D4ED8";
+              ctx.beginPath();
+              ctx.arc(ax, ay, 4, 0, Math.PI * 2);
+              ctx.fill();
+              ctx.strokeStyle = "#FFFFFF";
+              ctx.lineWidth = 1.2;
+              ctx.stroke();
+            }
+          }
+
+          // Anchor Right-Edge Pill (HUD-safe)
+          const aKindPrefix =
+            harmonicResistanceConfig.anchorKind === "HIGH"
+              ? "H "
+              : harmonicResistanceConfig.anchorKind === "LOW"
+              ? "L "
+              : "";
+          const aLabel = `ANCHOR ${aKindPrefix}${harmonicResistanceResult.anchorFormatted}`;
+          const aW = Math.ceil(ctx.measureText(aLabel).width) + 10;
+          const aH = 15;
+          let aRight = q1PlotRight - 4;
+          if (ay - aH / 2 < hudRect.y + hudRect.h + 4 && ay + aH / 2 > hudRect.y - 4) {
+            aRight = Math.min(aRight, hudRect.x - 6);
+          }
+          if (aRight - aW >= q1PlotLeft + 4) {
+            ctx.fillStyle = "rgba(239, 246, 255, 0.95)";
+            ctx.strokeStyle = "#1D4ED8";
+            ctx.lineWidth = 1;
+            ctx.fillRect(aRight - aW, ay - aH / 2, aW, aH);
+            ctx.strokeRect(aRight - aW, ay - aH / 2, aW, aH);
+            ctx.fillStyle = "#1E3A8A";
+            ctx.fillText(aLabel, aRight - 5, ay);
+          }
+        }
+
+        // Draw Resistance (ABOVE) and Support (BELOW) levels
+        for (let i = 0; i < harmonicResistanceResult.levels.length; i++) {
+          const lvl = harmonicResistanceResult.levels[i];
+          const lyRaw = worldToScreen(0, priceToWorldY(lvl.price)).y;
+          if (lyRaw < q1PlotTop || lyRaw > q1PlotBottom) continue;
+          const ly = Math.round(lyRaw) + 0.5;
+          const isRes = lvl.side === "ABOVE";
+          const lineColor = isRes ? "rgba(185, 28, 28, 0.72)" : "rgba(21, 128, 61, 0.72)";
+          const pillFill = isRes ? "rgba(254, 242, 242, 0.94)" : "rgba(240, 253, 244, 0.94)";
+          const pillBorder = isRes ? "#B91C1C" : "#15803D";
+          const pillText = isRes ? "#7F1D1D" : "#14532D";
+
+          ctx.strokeStyle = lineColor;
+          ctx.lineWidth = 1.1;
+          ctx.setLineDash([4, 3]);
+          ctx.beginPath();
+          ctx.moveTo(q1PlotLeft, ly);
+          ctx.lineTo(q1PlotRight, ly);
+          ctx.stroke();
+          ctx.setLineDash([]);
+
+          const lbl = `${lvl.tag} ${lvl.formattedPrice}`;
+          const pW = Math.ceil(ctx.measureText(lbl).width) + 10;
+          const pH = 15;
+          let pRight = q1PlotRight - 4;
+          if (ly - pH / 2 < hudRect.y + hudRect.h + 4 && ly + pH / 2 > hudRect.y - 4) {
+            pRight = Math.min(pRight, hudRect.x - 6);
+          }
+          if (pRight - pW >= q1PlotLeft + 4) {
+            ctx.fillStyle = pillFill;
+            ctx.strokeStyle = pillBorder;
+            ctx.lineWidth = 0.9;
+            ctx.fillRect(pRight - pW, ly - pH / 2, pW, pH);
+            ctx.strokeRect(pRight - pW, ly - pH / 2, pW, pH);
+            ctx.fillStyle = pillText;
+            ctx.fillText(lbl, pRight - 5, ly);
+          }
+        }
+        ctx.restore();
+      }
+
       // 4.5. Dynamic +10% Upper Ceiling & Headroom Guideline (Strictly clipped inside Quadrant I & active rulers — P1-2)
       if (candles.length > 0 && priceCeiling > 0 && q1PlotRight > q1PlotLeft) {
         const ceilingWorldY = priceToWorldY(priceCeiling);
@@ -2552,6 +2691,9 @@ export const GannCanvas: React.FC = () => {
     mechanicalTrend3D,
     showSwingBalanceLabels,
     swingBalanceDisplayMode,
+    showHarmonicResistance,
+    harmonicResistanceConfig,
+    harmonicResistanceResult,
     swingBalanceLegs,
     showLeftAxis,
     showRightAxis,
@@ -2583,6 +2725,7 @@ export const GannCanvas: React.FC = () => {
     priceToWorldY,
     worldToScreen,
     activeSymbol,
+    isHarmonicResistancePickArmed,
     updateCursor,
   ]);
 
@@ -3875,6 +4018,52 @@ export const GannCanvas: React.FC = () => {
       }
     }
 
+    // Magnet Anchor Picker live hover preview for Resistance & Support Line
+    if (isHarmonicResistancePickArmed && hrHoverCandidateRef.current) {
+      const cand = hrHoverCandidateRef.current;
+      const pt = worldToScreen(cand.gridCol * baseUnit, priceToWorldY(cand.price));
+      const pColor = cand.kind === "HIGH" ? "#B91C1C" : "#15803D";
+      ctx.save();
+      ctx.strokeStyle = pColor;
+      ctx.lineWidth = 1.8;
+      ctx.beginPath();
+      ctx.arc(pt.x, pt.y, 6, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.fillStyle = pColor;
+      ctx.beginPath();
+      ctx.arc(pt.x, pt.y, 2.5, 0, Math.PI * 2);
+      ctx.fill();
+      newDirtyRects.push({ x: pt.x - 10, y: pt.y - 10, w: 20, h: 20 });
+
+      const srcTag = cand.isTrendVertex && cand.trendSourceLabel ? ` [${cand.trendSourceLabel}]` : "";
+      const previewText = `${cand.kind === "HIGH" ? "H" : "L"}: ${formatInrPrice(cand.price)}${srcTag}`;
+      const pillRect = drawClampedCalloutPill({
+        ctx,
+        text: previewText,
+        anchorX: pt.x,
+        anchorY: pt.y,
+        color: pColor,
+        bounds: {
+          left: Math.max(showLeftAxis ? 84 : 0, pan.x),
+          right: width - (showRightAxis ? 88 : 0),
+          top: showTopAxis ? 30 : 0,
+          bottom: Math.min(height - (showBottomAxis ? 32 : 0), pan.y),
+        },
+        offsetY: cand.kind === "HIGH" ? -20 : 20,
+        hasOverlayHud: Boolean(transparentOverlay.enabled || master360Circle.enabled),
+        overlayHudCount: (transparentOverlay.enabled ? 1 : 0) + (master360Circle.enabled ? 1 : 0),
+      });
+      if (pillRect) {
+        newDirtyRects.push({
+          x: pillRect.x - 3,
+          y: pillRect.y - 3,
+          w: pillRect.w + 6,
+          h: pillRect.h + 6,
+        });
+      }
+      ctx.restore();
+    }
+
     if (!showCrosshair) {
       prevDirtyRectsRef.current = newDirtyRects.length > 0 ? newDirtyRects : null;
       return;
@@ -4169,6 +4358,7 @@ export const GannCanvas: React.FC = () => {
     priceToWorldY,
     worldToScreen,
     activeSymbol,
+    isHarmonicResistancePickArmed,
     updateCursor,
   ]);
 
@@ -4499,6 +4689,15 @@ export const GannCanvas: React.FC = () => {
           // Guard against double-handling when a blocking modal or MenuBarController already handled Escape
           if (e.defaultPrevented || isBlockingModalOpen()) return;
           // Priority 0: Cancel & revert an active in-progress line drag cleanly without corrupting Undo
+          if (useGridState.getState().isHarmonicResistancePickArmed) {
+            e.preventDefault();
+            hrHoverCandidateRef.current = null;
+            setHarmonicResistancePickArmed(false);
+            MenuBarController.showToast("🧲 Anchor pick cancelled");
+            if (animFrameCrosshairRef.current) cancelAnimationFrame(animFrameCrosshairRef.current);
+            animFrameCrosshairRef.current = requestAnimationFrame(renderCrosshair);
+            return;
+          }
           if (draggingLineRef.current) {
             e.preventDefault();
             const drag = draggingLineRef.current;
@@ -4794,6 +4993,71 @@ export const GannCanvas: React.FC = () => {
           return;
         }
       }
+    }
+
+    // 00. Resistance & Support Line Magnet Anchor Picker Capture
+    if (isHarmonicResistancePickArmed && e.button === 0) {
+      const container = containerRef.current;
+      if (!container) return;
+      const rect = container.getBoundingClientRect();
+      const screenX = e.clientX - rect.left;
+      const screenY = e.clientY - rect.top;
+      const leftMargin = showLeftAxis ? 84 : 0;
+      const rightMargin = showRightAxis ? 88 : 0;
+      const topMargin = showTopAxis ? 30 : 0;
+      const bottomMargin = showBottomAxis ? 32 : 0;
+      if (
+        screenX < leftMargin ||
+        screenX > rect.width - rightMargin ||
+        screenY < topMargin ||
+        screenY > rect.height - bottomMargin ||
+        screenX < pan.x ||
+        screenY > pan.y
+      ) {
+        // Clicking an axis ruler or outside Quadrant I cancels anchor pick cleanly
+        hrHoverCandidateRef.current = null;
+        setHarmonicResistancePickArmed(false);
+        MenuBarController.showToast("🧲 Anchor pick cancelled");
+        if (animFrameCrosshairRef.current) cancelAnimationFrame(animFrameCrosshairRef.current);
+        animFrameCrosshairRef.current = requestAnimationFrame(renderCrosshair);
+        return;
+      }
+
+      const trendGroups: Array<{ source: "1D" | "2D" | "3D"; vertices: ReadonlyArray<{ gridCol: number; price: number; anchorType: "HIGH" | "LOW" }> }> = [];
+      if (showMechanicalTrend3D && mechanicalTrend3D) trendGroups.push({ source: "3D", vertices: mechanicalTrend3D.vertices });
+      if (showMechanicalTrend2D && mechanicalTrend2D) trendGroups.push({ source: "2D", vertices: mechanicalTrend2D.vertices });
+      if (showMechanicalTrend1D && mechanicalTrend1D) trendGroups.push({ source: "1D", vertices: mechanicalTrend1D.vertices });
+
+      const snapped = findNearestMagnetAnchor({
+        mouseX: screenX,
+        mouseY: screenY,
+        candles,
+        trendVertices: trendGroups,
+        colToScreenX: (col) => worldToScreen(col * baseUnit, 0).x,
+        priceToScreenY: (p) => worldToScreen(0, priceToWorldY(p)).y,
+        magnetRadiusPx: 28,
+      });
+
+      if (snapped) {
+        const tfKey = (timePerUnit || "1D").toUpperCase();
+        const activeLane: "HTF" | "INTRADAY" =
+          tfKey === "1M" || tfKey === "1W" || tfKey === "1D" ? "HTF" : "INTRADAY";
+        setHarmonicResistanceConfig({
+          anchorPrice: snapped.price,
+          anchorSource: "MAGNET_PICK",
+          anchorKind: snapped.kind,
+          anchorGridCol: snapped.gridCol,
+          anchorLane: activeLane,
+        });
+        hrHoverCandidateRef.current = null;
+        setHarmonicResistancePickArmed(false);
+        MenuBarController.showToast(
+          `🧲 Anchor locked: ${snapped.kind === "HIGH" ? "H" : "L"} ${formatInrPrice(snapped.price)}`
+        );
+        if (animFrameCrosshairRef.current) cancelAnimationFrame(animFrameCrosshairRef.current);
+        animFrameCrosshairRef.current = requestAnimationFrame(renderCrosshair);
+      }
+      return;
     }
 
     // 0. Individual Custom Gann Angle Click-to-Place Capture (Never overwrites manual seeds)
@@ -5235,6 +5499,40 @@ export const GannCanvas: React.FC = () => {
       setLineHoverCursor(null);
     }
 
+    // Live Magnet Anchor Picker Preview for Resistance & Support Line
+    if (isHarmonicResistancePickArmed) {
+      const leftMargin = showLeftAxis ? 84 : 0;
+      const rightMargin = showRightAxis ? 88 : 0;
+      const topMargin = showTopAxis ? 30 : 0;
+      const bottomMargin = showBottomAxis ? 32 : 0;
+      const inQ1Plot =
+        screenX >= leftMargin &&
+        screenX <= rect.width - rightMargin &&
+        screenY >= topMargin &&
+        screenY <= rect.height - bottomMargin &&
+        screenX >= pan.x &&
+        screenY <= pan.y;
+      if (inQ1Plot) {
+        const trendGroups: Array<{ source: "1D" | "2D" | "3D"; vertices: ReadonlyArray<{ gridCol: number; price: number; anchorType: "HIGH" | "LOW" }> }> = [];
+        if (showMechanicalTrend3D && mechanicalTrend3D) trendGroups.push({ source: "3D", vertices: mechanicalTrend3D.vertices });
+        if (showMechanicalTrend2D && mechanicalTrend2D) trendGroups.push({ source: "2D", vertices: mechanicalTrend2D.vertices });
+        if (showMechanicalTrend1D && mechanicalTrend1D) trendGroups.push({ source: "1D", vertices: mechanicalTrend1D.vertices });
+        hrHoverCandidateRef.current = findNearestMagnetAnchor({
+          mouseX: screenX,
+          mouseY: screenY,
+          candles,
+          trendVertices: trendGroups,
+          colToScreenX: (col) => worldToScreen(col * baseUnit, 0).x,
+          priceToScreenY: (p) => worldToScreen(0, priceToWorldY(p)).y,
+          magnetRadiusPx: 28,
+        });
+      } else {
+        hrHoverCandidateRef.current = null;
+      }
+    } else if (hrHoverCandidateRef.current !== null) {
+      hrHoverCandidateRef.current = null;
+    }
+
     // Live Weak Magnet / Free Anchor Preview when Angle Draw Mode is active (only inside Q1 plot area — P1-1)
     if (isAngleDrawMode) {
       const leftMargin = showLeftAxis ? 84 : 0;
@@ -5505,6 +5803,7 @@ export const GannCanvas: React.FC = () => {
     setLineHoverCursor(null);
     setAngleHoverTooltip(null);
     tieredSeedPreviewRef.current = null;
+    hrHoverCandidateRef.current = null;
     lastMousePosRef.current = null;
     if (animFrameCrosshairRef.current) cancelAnimationFrame(animFrameCrosshairRef.current);
     animFrameCrosshairRef.current = requestAnimationFrame(renderCrosshair);
@@ -5767,6 +6066,54 @@ export const GannCanvas: React.FC = () => {
             }}
           >
             Cancel (Esc)
+          </button>
+        </div>
+      )}
+
+      {/* Floating Resistance & Support Magnet Anchor Pick Banner */}
+      {isHarmonicResistancePickArmed && (
+        <div
+          onMouseDown={(e) => e.stopPropagation()}
+          style={{
+            position: "fixed",
+            top: "var(--gann-toolbar-bottom, 76px)",
+            left: "50%",
+            transform: "translateX(-50%)",
+            zIndex: 250,
+            display: "flex",
+            alignItems: "center",
+            gap: "10px",
+            padding: "5px 12px",
+            backgroundColor: "rgba(239, 246, 255, 0.96)",
+            border: "1.5px solid #1D4ED8",
+            borderRadius: "20px",
+            boxShadow: "0 4px 14px rgba(0, 0, 0, 0.14)",
+            fontFamily: "'Courier New', Courier, monospace",
+            fontSize: "10px",
+            color: "#1E3A8A",
+          }}
+        >
+          <strong>🧲 PICK RESISTANCE &amp; SUPPORT ANCHOR:</strong>
+          <span>Click any candle High/Low or 1D/2D/3D Trend vertex (Esc to cancel)</span>
+          <button
+            type="button"
+            onClick={() => {
+              hrHoverCandidateRef.current = null;
+              setHarmonicResistancePickArmed(false);
+            }}
+            style={{
+              padding: "2px 8px",
+              fontSize: "9.5px",
+              fontWeight: "bold",
+              fontFamily: "'Courier New', Courier, monospace",
+              borderRadius: "4px",
+              border: "1px solid #1D4ED8",
+              backgroundColor: "#1D4ED8",
+              color: "#FFFFFF",
+              cursor: "pointer",
+            }}
+          >
+            Cancel
           </button>
         </div>
       )}

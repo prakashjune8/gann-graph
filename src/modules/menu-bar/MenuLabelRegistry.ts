@@ -95,6 +95,7 @@ export const MENU_LABEL_DEFINITIONS: readonly MenuLabelDefinition[] = [
   { key: "overlays.trend.MECHANICAL_2D", group: "OVERLAYS", defaultLabel: "2-Day Mechanical Trend", description: "W.D. Gann 2-Day Mechanical Trend Line toggle" },
   { key: "overlays.trend.MECHANICAL_3D", group: "OVERLAYS", defaultLabel: "3-Day Mechanical Trend", description: "W.D. Gann 3-Day Mechanical Trend Line toggle" },
   { key: "overlays.trend.SWING_BALANCE", group: "OVERLAYS", defaultLabel: "Swing Balance (Time & ₹)", description: "W.D. Gann Swing Balancing Time + Price Points overlay toggle" },
+  { key: "overlays.levels.RESISTANCE_SUPPORT", group: "OVERLAYS", defaultLabel: "Resistance & Support Line", description: "W.D. Gann Harmonic & Multiple Base Resistance & Support Line toggle" },
   { key: "overlays.DELETE_ALL", group: "OVERLAYS", defaultLabel: "Delete All Overlays", description: "Delete All Overlays button" },
   { key: "overlays.sec.AXIS_RULERS", group: "OVERLAYS", defaultLabel: "AXIS RULERS", description: "Axis Rulers section header" },
   { key: "overlays.axis.TOP", group: "OVERLAYS", defaultLabel: "Top", description: "Top Axis Ruler toggle" },

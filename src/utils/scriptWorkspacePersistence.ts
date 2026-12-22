@@ -42,6 +42,12 @@ import {
   SwingBalanceDisplayMode,
   sanitizeSwingBalanceDisplayMode,
 } from "../modules/autoscale-v2/SwingBalanceEngine";
+import {
+  HarmonicResistanceConfig,
+  DEFAULT_HARMONIC_RESISTANCE_CONFIG,
+  sanitizeHarmonicResistanceConfig,
+  isHarmonicResistanceConfigNonDefault,
+} from "../modules/autoscale-v2/HarmonicBaseResistanceEngine";
 import { TimeByDegreesDiskBridge } from "../modules/time-by-degrees/TimeByDegreesDiskBridge";
 
 function clampPersistedScale(value: unknown): number {
@@ -112,6 +118,8 @@ export interface ScriptWorkspaceSnapshot {
   showMechanicalTrend3D?: boolean;
   showSwingBalanceLabels?: boolean;
   swingBalanceDisplayMode?: SwingBalanceDisplayMode;
+  showHarmonicResistance?: boolean;
+  harmonicResistanceConfig?: HarmonicResistanceConfig;
   showTopAxis?: boolean;
   showBottomAxis?: boolean;
   showLeftAxis?: boolean;
@@ -140,6 +148,8 @@ export function hasMeaningfulScriptWork(snap: ScriptWorkspaceSnapshot): boolean 
   if (snap.showMechanicalTrend3D) return true;
   if (snap.showSwingBalanceLabels) return true;
   if (snap.swingBalanceDisplayMode && snap.swingBalanceDisplayMode !== "COMPACT") return true;
+  if (snap.showHarmonicResistance) return true;
+  if (isHarmonicResistanceConfigNonDefault(snap.harmonicResistanceConfig)) return true;
   if (
     snap.showTopAxis === false ||
     snap.showBottomAxis === false ||
@@ -229,6 +239,7 @@ const wsTouchedMechanicalTrendSymbols = new Set<string>();
 const wsTouchedTwoDayMechanicalTrendSymbols = new Set<string>();
 const wsTouchedThreeDayMechanicalTrendSymbols = new Set<string>();
 const wsTouchedSwingBalanceSymbols = new Set<string>();
+const wsTouchedHarmonicResistanceSymbols = new Set<string>();
 const wsTouchedAxisRulersSymbols = new Set<string>();
 const wsSessionResetSymbols = new Set<string>();
 
@@ -306,6 +317,13 @@ export function markSwingBalanceTouchedForSymbol(symbol: string): void {
   const key = normalizeSymbol(symbol);
   if (key && !isExcludedSymbol(key) && !wsHydratedFromDesktop) {
     wsTouchedSwingBalanceSymbols.add(key);
+  }
+}
+
+export function markHarmonicResistanceTouchedForSymbol(symbol: string): void {
+  const key = normalizeSymbol(symbol);
+  if (key && !isExcludedSymbol(key) && !wsHydratedFromDesktop) {
+    wsTouchedHarmonicResistanceSymbols.add(key);
   }
 }
 
@@ -544,6 +562,15 @@ async function hydrateWorkspacesFromDesktopDisk(): Promise<void> {
                 sanitizeSwingBalanceDisplayMode(loc.swingBalanceDisplayMode) !== "COMPACT"
                   ? sanitizeSwingBalanceDisplayMode(loc.swingBalanceDisplayMode)
                   : sanitizeSwingBalanceDisplayMode(diskBase.swingBalanceDisplayMode),
+              showHarmonicResistance:
+                wsTouchedHarmonicResistanceSymbols.has(dirtySym) || loc.showHarmonicResistance === true
+                  ? loc.showHarmonicResistance === true
+                  : diskBase.showHarmonicResistance === true,
+              harmonicResistanceConfig:
+                wsTouchedHarmonicResistanceSymbols.has(dirtySym) ||
+                isHarmonicResistanceConfigNonDefault(loc.harmonicResistanceConfig)
+                  ? sanitizeHarmonicResistanceConfig(loc.harmonicResistanceConfig)
+                  : sanitizeHarmonicResistanceConfig(diskBase.harmonicResistanceConfig),
               showTopAxis:
                 wsTouchedAxisRulersSymbols.has(dirtySym) || loc.showTopAxis === false
                   ? loc.showTopAxis !== false
@@ -670,6 +697,7 @@ async function hydrateWorkspacesFromDesktopDisk(): Promise<void> {
       wsTouchedTwoDayMechanicalTrendSymbols.clear();
       wsTouchedThreeDayMechanicalTrendSymbols.clear();
       wsTouchedSwingBalanceSymbols.clear();
+      wsTouchedHarmonicResistanceSymbols.clear();
       wsTouchedAxisRulersSymbols.clear();
       wsHydratedFromDesktop = true;
       if (hadDirty) {
@@ -873,6 +901,7 @@ export function saveScriptWorkspace(symbol: string, snap: ScriptWorkspaceSnapsho
     wsTouchedTwoDayMechanicalTrendSymbols.has(key) ||
     wsTouchedThreeDayMechanicalTrendSymbols.has(key) ||
     wsTouchedSwingBalanceSymbols.has(key) ||
+    wsTouchedHarmonicResistanceSymbols.has(key) ||
     wsTouchedAxisRulersSymbols.has(key)
   ) {
     // Reserve wsClearedSymbols strictly for explicit clearScriptWorkspace so pre-hydration toggles never wipe unseen disk work (P0-4)
@@ -957,6 +986,8 @@ export function loadScriptWorkspace(symbol: string): ScriptWorkspaceSnapshot | n
       showMechanicalTrend3D: false,
       showSwingBalanceLabels: false,
       swingBalanceDisplayMode: "COMPACT",
+      showHarmonicResistance: false,
+      harmonicResistanceConfig: { ...DEFAULT_HARMONIC_RESISTANCE_CONFIG },
       showTopAxis: true,
       showBottomAxis: true,
       showLeftAxis: true,
@@ -973,6 +1004,8 @@ export function loadScriptWorkspace(symbol: string): ScriptWorkspaceSnapshot | n
     showMechanicalTrend3D: snap?.showMechanicalTrend3D === true,
     showSwingBalanceLabels: snap?.showSwingBalanceLabels === true,
     swingBalanceDisplayMode: sanitizeSwingBalanceDisplayMode(snap?.swingBalanceDisplayMode),
+    showHarmonicResistance: snap?.showHarmonicResistance === true,
+    harmonicResistanceConfig: sanitizeHarmonicResistanceConfig(snap?.harmonicResistanceConfig),
     showTopAxis: snap?.showTopAxis !== false,
     showBottomAxis: snap?.showBottomAxis !== false,
     showLeftAxis: snap?.showLeftAxis !== false,
@@ -1033,6 +1066,7 @@ export function clearScriptWorkspace(symbol: string): void {
     wsTouchedTwoDayMechanicalTrendSymbols.add(key);
     wsTouchedThreeDayMechanicalTrendSymbols.add(key);
     wsTouchedSwingBalanceSymbols.add(key);
+    wsTouchedHarmonicResistanceSymbols.add(key);
     wsTouchedAxisRulersSymbols.add(key);
     wsClearedSymbols.add(key);
     wsDirtySymbols.delete(key);

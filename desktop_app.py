@@ -706,6 +706,77 @@ class VaultJsApi:
             "direction": direction,
         }
 
+    def _sanitize_harmonic_resistance_config(self, raw_cfg):
+        cfg = raw_cfg if isinstance(raw_cfg, dict) else {}
+        anchor_price = None
+        raw_ap = cfg.get("anchorPrice")
+        if raw_ap is not None and not isinstance(raw_ap, bool):
+            try:
+                ap_val = float(raw_ap)
+                if math.isfinite(ap_val) and ap_val > 0:
+                    anchor_price = ap_val
+            except (TypeError, ValueError):
+                anchor_price = None
+        anchor_source = "MAGNET_PICK" if cfg.get("anchorSource") == "MAGNET_PICK" else "MANUAL"
+        raw_ak = cfg.get("anchorKind")
+        anchor_kind = raw_ak if raw_ak in ("CUSTOM", "HIGH", "LOW") else "CUSTOM"
+        anchor_grid_col = None
+        raw_col = cfg.get("anchorGridCol")
+        if raw_col is not None and not isinstance(raw_col, bool):
+            try:
+                col_val = float(raw_col)
+                if math.isfinite(col_val) and col_val >= 0:
+                    anchor_grid_col = int(math.floor(col_val))
+            except (TypeError, ValueError):
+                anchor_grid_col = None
+        raw_lane = cfg.get("anchorLane")
+        anchor_lane = raw_lane if raw_lane in ("HTF", "INTRADAY") else None
+        base_percent = 1.0
+        try:
+            bp_val = float(cfg.get("basePercent", 1.0))
+            if math.isfinite(bp_val):
+                base_percent = max(0.01, min(100.0, bp_val))
+        except (TypeError, ValueError):
+            base_percent = 1.0
+        raw_mode = cfg.get("mode")
+        mode = raw_mode if raw_mode in ("HARMONIC", "MULTIPLE", "COMPOUND") else "HARMONIC"
+        harmonic_eighths = 8
+        try:
+            he_val = float(cfg.get("harmonicEighths", 8))
+            if math.isfinite(he_val):
+                harmonic_eighths = max(0, min(8, int(round(he_val))))
+        except (TypeError, ValueError):
+            harmonic_eighths = 8
+        multiple = 1.0
+        try:
+            m_val = float(cfg.get("multiple", 1.0))
+            if math.isfinite(m_val):
+                multiple = max(0.0, min(100.0, m_val))
+        except (TypeError, ValueError):
+            multiple = 1.0
+        raw_dir = cfg.get("direction")
+        direction = raw_dir if raw_dir in ("ABOVE", "BELOW", "BOTH") else "BOTH"
+        level_count = 6
+        try:
+            lc_val = float(cfg.get("levelCount", 6))
+            if math.isfinite(lc_val):
+                level_count = max(1, min(12, int(round(lc_val))))
+        except (TypeError, ValueError):
+            level_count = 6
+        return {
+            "anchorPrice": anchor_price,
+            "anchorSource": anchor_source,
+            "anchorKind": anchor_kind,
+            "anchorGridCol": anchor_grid_col,
+            "anchorLane": anchor_lane,
+            "basePercent": base_percent,
+            "mode": mode,
+            "harmonicEighths": harmonic_eighths,
+            "multiple": multiple,
+            "direction": direction,
+            "levelCount": level_count,
+        }
+
     def _sanitize_workspaces_map(self, raw_map):
         clean_map = {}
         if not isinstance(raw_map, dict):
@@ -780,6 +851,8 @@ class VaultJsApi:
             entry["showSwingBalanceLabels"] = entry.get("showSwingBalanceLabels") is True
             raw_sb_mode = entry.get("swingBalanceDisplayMode")
             entry["swingBalanceDisplayMode"] = raw_sb_mode if raw_sb_mode in ("COMPACT", "FULL", "ALERTS_ONLY") else "COMPACT"
+            entry["showHarmonicResistance"] = entry.get("showHarmonicResistance") is True
+            entry["harmonicResistanceConfig"] = self._sanitize_harmonic_resistance_config(entry.get("harmonicResistanceConfig"))
             entry["showTopAxis"] = entry.get("showTopAxis") is not False
             entry["showBottomAxis"] = entry.get("showBottomAxis") is not False
             entry["showLeftAxis"] = entry.get("showLeftAxis") is not False

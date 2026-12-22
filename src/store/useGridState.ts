@@ -6,6 +6,12 @@ import {
   SwingBalanceDisplayMode,
   sanitizeSwingBalanceDisplayMode,
 } from "../modules/autoscale-v2/SwingBalanceEngine";
+import {
+  HarmonicResistanceConfig,
+  DEFAULT_HARMONIC_RESISTANCE_CONFIG,
+  sanitizeHarmonicResistanceConfig,
+  isHarmonicResistanceConfigNonDefault,
+} from "../modules/autoscale-v2/HarmonicBaseResistanceEngine";
 import { verifyKeEAspectRatio, SentinelAuditResult } from "../utils/ratioSentinel";
 import {
   ScriptWorkspaceSnapshot,
@@ -28,6 +34,7 @@ import {
   markTwoDayMechanicalTrendTouchedForSymbol,
   markThreeDayMechanicalTrendTouchedForSymbol,
   markSwingBalanceTouchedForSymbol,
+  markHarmonicResistanceTouchedForSymbol,
   markAxisRulersTouchedForSymbol,
 } from "../utils/scriptWorkspacePersistence";
 import {
@@ -75,6 +82,7 @@ const userTouchedMechanicalTrendSymbols = new Set<string>();
 const userTouchedTwoDayMechanicalTrendSymbols = new Set<string>();
 const userTouchedThreeDayMechanicalTrendSymbols = new Set<string>();
 const userTouchedSwingBalanceSymbols = new Set<string>();
+const userTouchedHarmonicResistanceSymbols = new Set<string>();
 const userTouchedAxisRulersSymbols = new Set<string>();
 let overlaySaveDebounceTimer: ReturnType<typeof setTimeout> | null = null;
 function cancelPendingOverlayWorkspaceSave(): void {
@@ -329,6 +337,9 @@ export interface GridState {
   showMechanicalTrend3D: boolean;
   showSwingBalanceLabels: boolean;
   swingBalanceDisplayMode: SwingBalanceDisplayMode;
+  showHarmonicResistance: boolean;
+  harmonicResistanceConfig: HarmonicResistanceConfig;
+  isHarmonicResistancePickArmed: boolean;
 
   // Four-Sided Axis Visibility Toggles (Step 1.5)
   showTopAxis: boolean;
@@ -539,6 +550,9 @@ export interface GridState {
   setShowMechanicalTrend3D: (show: boolean) => void;
   setShowSwingBalanceLabels: (show: boolean) => void;
   setSwingBalanceDisplayMode: (mode: SwingBalanceDisplayMode) => void;
+  setShowHarmonicResistance: (show: boolean) => void;
+  setHarmonicResistanceConfig: (patch: Partial<HarmonicResistanceConfig>) => void;
+  setHarmonicResistancePickArmed: (armed: boolean) => void;
   resetWorkspaceToPureBarGraph: () => void;
   applyScriptWorkspaceSnapshot: (snap: ScriptWorkspaceSnapshot) => void;
   saveCurrentScriptWorkspace: (symbol: string, timeframe: string) => void;
@@ -614,6 +628,9 @@ export const useGridState = create<GridState>((set, get) => ({
   showMechanicalTrend3D: false,
   showSwingBalanceLabels: false,
   swingBalanceDisplayMode: "COMPACT",
+  showHarmonicResistance: false,
+  harmonicResistanceConfig: { ...DEFAULT_HARMONIC_RESISTANCE_CONFIG },
+  isHarmonicResistancePickArmed: false,
 
   // Four-Sided Axis Defaults
   isScriptSwitchInFlight: false,
@@ -2151,6 +2168,55 @@ export const useGridState = create<GridState>((set, get) => ({
       s.saveCurrentScriptWorkspace(s.activeSymbol, s.timePerUnit);
     }
   },
+  setShowHarmonicResistance: (show) => {
+    const s0 = get();
+    const sym = (s0.activeSymbol || "NIFTY 50").trim().toUpperCase();
+    if (isBullionOrExcluded(sym)) return;
+    const clean = show === true;
+    userTouchedHarmonicResistanceSymbols.add(sym);
+    markHarmonicResistanceTouchedForSymbol(sym);
+    set({
+      showHarmonicResistance: clean,
+      ...(clean ? {} : { isHarmonicResistancePickArmed: false }),
+    });
+    const s = get();
+    if (!s.isScriptSwitchInFlight) {
+      s.saveCurrentScriptWorkspace(s.activeSymbol, s.timePerUnit);
+    }
+  },
+  setHarmonicResistanceConfig: (patch) => {
+    const s0 = get();
+    const sym = (s0.activeSymbol || "NIFTY 50").trim().toUpperCase();
+    if (isBullionOrExcluded(sym)) return;
+    const merged = sanitizeHarmonicResistanceConfig({
+      ...s0.harmonicResistanceConfig,
+      ...patch,
+    });
+    userTouchedHarmonicResistanceSymbols.add(sym);
+    markHarmonicResistanceTouchedForSymbol(sym);
+    set({ harmonicResistanceConfig: merged });
+    const s = get();
+    if (!s.isScriptSwitchInFlight) {
+      s.saveCurrentScriptWorkspace(s.activeSymbol, s.timePerUnit);
+    }
+  },
+  setHarmonicResistancePickArmed: (armed) => {
+    const s0 = get();
+    const sym = (s0.activeSymbol || "NIFTY 50").trim().toUpperCase();
+    if (armed && isBullionOrExcluded(sym)) return;
+    set(
+      armed
+        ? {
+            isHarmonicResistancePickArmed: true,
+            activeLineTool: "NONE",
+            isAngleDrawMode: false,
+            activeTieredSeedPick: null,
+            activeSeedTool: "NONE",
+            activeCustomSeedPick: null,
+          }
+        : { isHarmonicResistancePickArmed: false }
+    );
+  },
   resetWorkspaceToPureBarGraph: () => {
     cancelPendingOverlayWorkspaceSave();
     set({
@@ -2189,6 +2255,9 @@ export const useGridState = create<GridState>((set, get) => ({
   showMechanicalTrend3D: false,
   showSwingBalanceLabels: false,
   swingBalanceDisplayMode: "COMPACT",
+  showHarmonicResistance: false,
+  harmonicResistanceConfig: { ...DEFAULT_HARMONIC_RESISTANCE_CONFIG },
+  isHarmonicResistancePickArmed: false,
       showTopAxis: true,
       showBottomAxis: true,
       showLeftAxis: true,
@@ -2281,6 +2350,9 @@ export const useGridState = create<GridState>((set, get) => ({
       showMechanicalTrend3D: snap.showMechanicalTrend3D === true,
       showSwingBalanceLabels: snap.showSwingBalanceLabels === true,
       swingBalanceDisplayMode: sanitizeSwingBalanceDisplayMode(snap.swingBalanceDisplayMode),
+      showHarmonicResistance: snap.showHarmonicResistance === true,
+      harmonicResistanceConfig: sanitizeHarmonicResistanceConfig(snap.harmonicResistanceConfig),
+      isHarmonicResistancePickArmed: false,
       showTopAxis: snap.showTopAxis !== false,
       showBottomAxis: snap.showBottomAxis !== false,
       showLeftAxis: snap.showLeftAxis !== false,
@@ -2338,6 +2410,8 @@ export const useGridState = create<GridState>((set, get) => ({
       showMechanicalTrend3D: s.showMechanicalTrend3D === true,
       showSwingBalanceLabels: s.showSwingBalanceLabels === true,
       swingBalanceDisplayMode: sanitizeSwingBalanceDisplayMode(s.swingBalanceDisplayMode),
+      showHarmonicResistance: s.showHarmonicResistance === true,
+      harmonicResistanceConfig: sanitizeHarmonicResistanceConfig(s.harmonicResistanceConfig),
       showTopAxis: s.showTopAxis,
       showBottomAxis: s.showBottomAxis,
       showLeftAxis: s.showLeftAxis,
@@ -2976,6 +3050,17 @@ onWorkspacesHydrated(() => {
     const diskSbMode = sanitizeSwingBalanceDisplayMode(snap.swingBalanceDisplayMode);
     if (s.swingBalanceDisplayMode === "COMPACT" && diskSbMode !== "COMPACT") {
       updates.swingBalanceDisplayMode = diskSbMode;
+    }
+  }
+  if (snap && !userTouchedHarmonicResistanceSymbols.has(sym)) {
+    if (!s.showHarmonicResistance && snap.showHarmonicResistance === true) {
+      updates.showHarmonicResistance = true;
+    }
+    if (
+      !isHarmonicResistanceConfigNonDefault(s.harmonicResistanceConfig) &&
+      isHarmonicResistanceConfigNonDefault(snap.harmonicResistanceConfig)
+    ) {
+      updates.harmonicResistanceConfig = sanitizeHarmonicResistanceConfig(snap.harmonicResistanceConfig);
     }
   }
   if (snap) {

@@ -279,6 +279,31 @@ class MenuBarControllerClass {
   }
 
   /**
+   * Toggle the Resistance & Support Line overlay without mutating Undo/Redo history.
+   */
+  public toggleHarmonicResistance(forceState?: boolean): void {
+    const store = useGridState.getState();
+    const next = typeof forceState === "boolean" ? forceState : !store.showHarmonicResistance;
+    store.setShowHarmonicResistance(next);
+    this.showActionToast(
+      next ? "📏 Resistance & Support Line active" : "📏 Resistance & Support Line OFF"
+    );
+  }
+
+  /**
+   * Arm the chart Magnet Anchor Picker for Resistance & Support Line and close open dropdowns.
+   */
+  public armHarmonicResistancePicker(): void {
+    const store = useGridState.getState();
+    if (!store.showHarmonicResistance) {
+      store.setShowHarmonicResistance(true);
+    }
+    store.setHarmonicResistancePickArmed(true);
+    store.closeAllToolbarPanels();
+    this.showActionToast("🧲 Pick Anchor: click any High/Low or Trend vertex (Esc to cancel)");
+  }
+
+  /**
    * Independent Line Tools Controller Actions (Standard Trendline, Horizontal Line, Vertical Line).
    * Arming/disarming never pollutes Undo/Redo; adding/removing/clearing lines is recorded in Undo/Redo.
    */

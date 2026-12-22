@@ -27,6 +27,12 @@ import { formatInrPrice } from "../src/modules/line-tools/CoordinateReadoutForma
 import { getTopRightHudRect } from "../src/utils/hudGeometry";
 import { sanitizeTransparentOverlayConfig } from "../src/modules/transparent-overlay/TransparentOverlayEngine";
 import { sanitizeMaster360CircleConfig } from "../src/modules/master-360-circle/Master360CircleSheet";
+import {
+  computeHarmonicResistanceLevels,
+  computeHarmonicResistanceStep,
+  sanitizeHarmonicResistanceConfig,
+  DEFAULT_HARMONIC_RESISTANCE_CONFIG,
+} from "../src/modules/autoscale-v2/HarmonicBaseResistanceEngine";
 import { MenuBarUISupport } from "../src/modules/menu-bar/MenuBarUISupport";
 import type { CandleData } from "../src/types/gann";
 
@@ -449,7 +455,80 @@ function runAllTests(): void {
     assert.equal(pill.boxSizing, "border-box");
   }
 
-  console.log("ALL FRONTEND INVARIANT TESTS PASSED (12/12 groups).");
+  // 13. Harmonic & Multiple Base Resistance & Support Line Invariants
+  const baseAnchor = 24000;
+  // HARMONIC 3/8 of 1% (₹240) = ₹90
+  const hrHarmonic = computeHarmonicResistanceStep(baseAnchor, {
+    ...DEFAULT_HARMONIC_RESISTANCE_CONFIG,
+    anchorPrice: baseAnchor,
+    basePercent: 1,
+    mode: "HARMONIC",
+    harmonicEighths: 3,
+  });
+  assert.equal(hrHarmonic.valid, true);
+  assert.equal(hrHarmonic.baseUnit, 240);
+  assert.equal(hrHarmonic.stepSize, 90);
+
+  // MULTIPLE 2x of 1% (₹240) = ₹480
+  const hrMultiple = computeHarmonicResistanceStep(baseAnchor, {
+    ...DEFAULT_HARMONIC_RESISTANCE_CONFIG,
+    anchorPrice: baseAnchor,
+    basePercent: 1,
+    mode: "MULTIPLE",
+    multiple: 2,
+  });
+  assert.equal(hrMultiple.valid, true);
+  assert.equal(hrMultiple.stepSize, 480);
+
+  // COMPOUND (1 + 3/8) of 1% (₹240) = ₹330
+  const hrCompound = computeHarmonicResistanceStep(baseAnchor, {
+    ...DEFAULT_HARMONIC_RESISTANCE_CONFIG,
+    anchorPrice: baseAnchor,
+    basePercent: 1,
+    mode: "COMPOUND",
+    multiple: 1,
+    harmonicEighths: 3,
+  });
+  assert.equal(hrCompound.valid, true);
+  assert.equal(hrCompound.stepSize, 330);
+
+  // ABOVE / BELOW / BOTH + strict >= ₹0 clamping on low-priced option ticks
+  const optResBoth = computeHarmonicResistanceLevels({
+    ...DEFAULT_HARMONIC_RESISTANCE_CONFIG,
+    anchorPrice: 15.25,
+    basePercent: 50,
+    mode: "MULTIPLE",
+    multiple: 1,
+    direction: "BOTH",
+    levelCount: 4,
+  });
+  assert.equal(optResBoth.valid, true);
+  const aboveLvls = optResBoth.levels.filter((l) => l.side === "ABOVE");
+  const belowLvls = optResBoth.levels.filter((l) => l.side === "BELOW");
+  assert.equal(aboveLvls.length, 4);
+  assert.equal(aboveLvls[0].formattedPrice, "₹22.88");
+  assert.ok(belowLvls.every((l) => l.price >= 0), "BELOW levels must never emit negative prices");
+  assert.equal(belowLvls.length, 2, "Levels below ₹0 must be skipped cleanly");
+
+  // Strict HTF vs INTRADAY lane isolation for MAGNET_PICK vs MANUAL
+  const magnetHtfCfg = sanitizeHarmonicResistanceConfig({
+    anchorPrice: 24000,
+    anchorSource: "MAGNET_PICK",
+    anchorKind: "HIGH",
+    anchorGridCol: 42,
+    anchorLane: "HTF",
+    basePercent: 1,
+    mode: "HARMONIC",
+    harmonicEighths: 3,
+    direction: "ABOVE",
+    levelCount: 2,
+  });
+  assert.equal(computeHarmonicResistanceLevels(magnetHtfCfg, { activeLane: "HTF" }).valid, true);
+  const crossLaneRes = computeHarmonicResistanceLevels(magnetHtfCfg, { activeLane: "INTRADAY" });
+  assert.equal(crossLaneRes.valid, false, "HTF MAGNET_PICK anchor must not bleed into INTRADAY lane");
+  assert.equal(crossLaneRes.laneMismatch, true);
+
+  console.log("ALL FRONTEND INVARIANT TESTS PASSED (13/13 groups).");
 }
 
 runAllTests();

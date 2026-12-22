@@ -11,6 +11,7 @@ import {
   formatIntervalDisplayLabel,
 } from "../modules/data-display/TimeframeRegistry";
 import { ScalingPopover } from "./ScalingPopover";
+import { computeHarmonicResistanceStep } from "../modules/autoscale-v2/HarmonicBaseResistanceEngine";
 import { TimeByDegreesPopover } from "../modules/time-by-degrees";
 import {
   IMPORTANT_DATE_COLORS,
@@ -917,6 +918,19 @@ export const DraftingToolbar: React.FC<DraftingToolbarProps> = ({
   const setShowSwingBalanceLabels = useGridState((s) => s.setShowSwingBalanceLabels);
   const swingBalanceDisplayMode = useGridState((s) => s.swingBalanceDisplayMode);
   const setSwingBalanceDisplayMode = useGridState((s) => s.setSwingBalanceDisplayMode);
+  const showHarmonicResistance = useGridState((s) => s.showHarmonicResistance);
+  const harmonicResistanceConfig = useGridState((s) => s.harmonicResistanceConfig);
+  const isHarmonicResistancePickArmed = useGridState((s) => s.isHarmonicResistancePickArmed);
+  const setHarmonicResistanceConfig = useGridState((s) => s.setHarmonicResistanceConfig);
+  const setHarmonicResistancePickArmed = useGridState((s) => s.setHarmonicResistancePickArmed);
+  const [hrAnchorDraft, setHrAnchorDraft] = useState<string>("");
+  useEffect(() => {
+    setHrAnchorDraft(
+      harmonicResistanceConfig.anchorPrice !== null && Number.isFinite(harmonicResistanceConfig.anchorPrice)
+        ? String(harmonicResistanceConfig.anchorPrice)
+        : ""
+    );
+  }, [harmonicResistanceConfig.anchorPrice]);
   const showTopAxis = useGridState((s) => s.showTopAxis);
   const showBottomAxis = useGridState((s) => s.showBottomAxis);
   const showLeftAxis = useGridState((s) => s.showLeftAxis);
@@ -1089,6 +1103,7 @@ export const DraftingToolbar: React.FC<DraftingToolbarProps> = ({
     (showMechanicalTrend2D ? 1 : 0) +
     (showMechanicalTrend3D ? 1 : 0) +
     (showSwingBalanceLabels ? 1 : 0) +
+    (showHarmonicResistance ? 1 : 0) +
     overlayModuleTools.filter(
       (t) => t.id !== "toggle-gann-swings-v2" && (t.isActive ? t.isActive(GridBridge) : false)
     ).length;
@@ -2471,6 +2486,321 @@ export const DraftingToolbar: React.FC<DraftingToolbarProps> = ({
                 </div>
               )}
 
+              {/* Sub-group B3: Resistance & Support Line (Harmonic & Multiple Base Levels) */}
+              <button
+                type="button"
+                aria-pressed={showHarmonicResistance}
+                aria-label="Resistance and Support Line"
+                onClick={() => {
+                  MenuBarController.toggleHarmonicResistance();
+                }}
+                onContextMenu={onRenameContext(
+                  "overlays.levels.RESISTANCE_SUPPORT",
+                  "Resistance & Support Line",
+                  "Resistance & Support Line Toggle"
+                )}
+                style={{
+                  ...buttonStyle,
+                  display: "flex",
+                  alignItems: "center",
+                  width: "100%",
+                  justifyContent: "space-between",
+                  padding: "5px 8px",
+                  marginTop: "2px",
+                  backgroundColor: showHarmonicResistance ? "#EFF6FF" : "#FFFFFF",
+                  borderColor: showHarmonicResistance ? "#1D4ED8" : "rgba(74, 120, 102, 0.35)",
+                  color: showHarmonicResistance ? "#1E3A8A" : "#555",
+                  fontWeight: showHarmonicResistance ? "bold" : "normal",
+                }}
+                title="W.D. Gann Harmonic & Multiple Base Resistance & Support Lines (Right-click to rename)"
+              >
+                <span>
+                  <span style={{ marginRight: 5 }}>📏</span>
+                  {getLabel("overlays.levels.RESISTANCE_SUPPORT", "Resistance & Support Line")}
+                </span>
+                <span>{showHarmonicResistance ? "✓ ON" : "OFF"}</span>
+              </button>
+
+              {showHarmonicResistance && (() => {
+                const hrStep =
+                  harmonicResistanceConfig.anchorPrice !== null
+                    ? computeHarmonicResistanceStep(harmonicResistanceConfig.anchorPrice, harmonicResistanceConfig)
+                    : null;
+                return (
+                  <div
+                    role="region"
+                    aria-label="Resistance and Support Line settings"
+                    style={{
+                      display: "flex",
+                      flexDirection: "column",
+                      gap: "5px",
+                      padding: "6px",
+                      borderRadius: "5px",
+                      backgroundColor: "#F8FAFC",
+                      border: "1px solid rgba(29, 78, 216, 0.28)",
+                      fontSize: "9px",
+                      color: "#1E293B",
+                    }}
+                  >
+                    {/* Anchor Price & Magnet Pick */}
+                    <div style={{ display: "flex", alignItems: "center", gap: "4px" }}>
+                      <input
+                        type="number"
+                        step="any"
+                        min="0.01"
+                        aria-label="Anchor price in INR"
+                        placeholder="Anchor ₹"
+                        value={hrAnchorDraft}
+                        onChange={(e) => {
+                          const raw = e.target.value;
+                          setHrAnchorDraft(raw);
+                          const val = Number(raw);
+                          if (Number.isFinite(val) && val > 0) {
+                            setHarmonicResistanceConfig({
+                              anchorPrice: val,
+                              anchorSource: "MANUAL",
+                              anchorKind: "CUSTOM",
+                              anchorGridCol: null,
+                              anchorLane: null,
+                            });
+                          }
+                        }}
+                        style={{
+                          flex: 1,
+                          minWidth: 0,
+                          height: "22px",
+                          padding: "0 5px",
+                          fontSize: "9.5px",
+                          fontFamily: "'Courier New', Courier, monospace",
+                          border: "1px solid rgba(74, 120, 102, 0.4)",
+                          borderRadius: "4px",
+                          backgroundColor: "#FFFFFF",
+                          color: "#1E293B",
+                        }}
+                      />
+                      <button
+                        type="button"
+                        aria-pressed={isHarmonicResistancePickArmed}
+                        aria-label="Pick Anchor on chart"
+                        onClick={() => {
+                          if (isHarmonicResistancePickArmed) {
+                            setHarmonicResistancePickArmed(false);
+                          } else {
+                            MenuBarController.armHarmonicResistancePicker();
+                          }
+                        }}
+                        style={{
+                          ...buttonStyle,
+                          padding: "2px 6px",
+                          height: "22px",
+                          fontSize: "9px",
+                          backgroundColor: isHarmonicResistancePickArmed ? "#DBEAFE" : "#FFFFFF",
+                          borderColor: isHarmonicResistancePickArmed ? "#1D4ED8" : "rgba(29, 78, 216, 0.45)",
+                          color: "#1E3A8A",
+                          fontWeight: "bold",
+                        }}
+                        title="Arm chart Magnet Picker to snap anchor to nearest High/Low or Trend Line vertex"
+                      >
+                        {isHarmonicResistancePickArmed ? "🧲 Armed" : "🧲 Pick"}
+                      </button>
+                    </div>
+
+                    {/* Base % & Level Count */}
+                    <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: "4px" }}>
+                      <label style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: "3px" }}>
+                        <span>Base %</span>
+                        <input
+                          type="number"
+                          step="0.25"
+                          min="0.01"
+                          max="100"
+                          value={harmonicResistanceConfig.basePercent}
+                          onChange={(e) => {
+                            const val = Number(e.target.value);
+                            if (Number.isFinite(val) && val > 0) {
+                              setHarmonicResistanceConfig({ basePercent: val });
+                            }
+                          }}
+                          style={{
+                            width: "54px",
+                            height: "20px",
+                            padding: "0 4px",
+                            fontSize: "9px",
+                            fontFamily: "'Courier New', Courier, monospace",
+                            border: "1px solid rgba(74, 120, 102, 0.4)",
+                            borderRadius: "4px",
+                          }}
+                        />
+                      </label>
+                      <label style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: "3px" }}>
+                        <span>Levels</span>
+                        <input
+                          type="number"
+                          step="1"
+                          min="1"
+                          max="12"
+                          value={harmonicResistanceConfig.levelCount}
+                          onChange={(e) => {
+                            const val = Number(e.target.value);
+                            if (Number.isFinite(val) && val >= 1) {
+                              setHarmonicResistanceConfig({ levelCount: Math.round(val) });
+                            }
+                          }}
+                          style={{
+                            width: "46px",
+                            height: "20px",
+                            padding: "0 4px",
+                            fontSize: "9px",
+                            fontFamily: "'Courier New', Courier, monospace",
+                            border: "1px solid rgba(74, 120, 102, 0.4)",
+                            borderRadius: "4px",
+                          }}
+                        />
+                      </label>
+                    </div>
+
+                    {/* Mode Selector */}
+                    <div role="group" aria-label="Step Calculation Mode" style={{ display: "grid", gridTemplateColumns: "1fr 1fr 1fr", gap: "3px" }}>
+                      {(
+                        [
+                          ["HARMONIC", "Harmonic"],
+                          ["MULTIPLE", "Multiple"],
+                          ["COMPOUND", "Compound"],
+                        ] as const
+                      ).map(([mKey, mLabel]) => {
+                        const active = harmonicResistanceConfig.mode === mKey;
+                        return (
+                          <button
+                            key={mKey}
+                            type="button"
+                            aria-pressed={active}
+                            onClick={() => setHarmonicResistanceConfig({ mode: mKey })}
+                            style={{
+                              ...buttonStyle,
+                              justifyContent: "center",
+                              padding: "2px 4px",
+                              fontSize: "8.5px",
+                              backgroundColor: active ? "#DBEAFE" : "#FFFFFF",
+                              borderColor: active ? "#1D4ED8" : "rgba(74, 120, 102, 0.3)",
+                              color: active ? "#1E3A8A" : "#475569",
+                              fontWeight: active ? "bold" : "normal",
+                            }}
+                          >
+                            {mLabel}
+                          </button>
+                        );
+                      })}
+                    </div>
+
+                    {/* Mode Parameters: Eighths & Multiple */}
+                    <div style={{ display: "grid", gridTemplateColumns: harmonicResistanceConfig.mode === "COMPOUND" ? "1fr 1fr" : "1fr", gap: "4px" }}>
+                      {(harmonicResistanceConfig.mode === "HARMONIC" || harmonicResistanceConfig.mode === "COMPOUND") && (
+                        <label style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: "3px" }}>
+                          <span>1/8ths</span>
+                          <select
+                            aria-label="Harmonic eighths"
+                            value={harmonicResistanceConfig.harmonicEighths}
+                            onChange={(e) => setHarmonicResistanceConfig({ harmonicEighths: Number(e.target.value) })}
+                            style={{
+                              height: "20px",
+                              fontSize: "9px",
+                              fontFamily: "'Courier New', Courier, monospace",
+                              border: "1px solid rgba(74, 120, 102, 0.4)",
+                              borderRadius: "4px",
+                              backgroundColor: "#FFFFFF",
+                            }}
+                          >
+                            {(harmonicResistanceConfig.mode === "COMPOUND"
+                              ? [0, 1, 2, 3, 4, 5, 6, 7, 8]
+                              : [1, 2, 3, 4, 5, 6, 7, 8]
+                            ).map((k) => (
+                              <option key={k} value={k}>
+                                {k}/8
+                              </option>
+                            ))}
+                          </select>
+                        </label>
+                      )}
+                      {(harmonicResistanceConfig.mode === "MULTIPLE" || harmonicResistanceConfig.mode === "COMPOUND") && (
+                        <label style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: "3px" }}>
+                          <span>Mult ×</span>
+                          <input
+                            type="number"
+                            step="0.5"
+                            min={harmonicResistanceConfig.mode === "MULTIPLE" ? "0.1" : "0"}
+                            max="100"
+                            value={harmonicResistanceConfig.multiple}
+                            onChange={(e) => {
+                              const val = Number(e.target.value);
+                              if (Number.isFinite(val) && val >= 0) {
+                                setHarmonicResistanceConfig({ multiple: val });
+                              }
+                            }}
+                            style={{
+                              width: "52px",
+                              height: "20px",
+                              padding: "0 4px",
+                              fontSize: "9px",
+                              fontFamily: "'Courier New', Courier, monospace",
+                              border: "1px solid rgba(74, 120, 102, 0.4)",
+                              borderRadius: "4px",
+                            }}
+                          />
+                        </label>
+                      )}
+                    </div>
+
+                    {/* Direction Selector */}
+                    <div role="group" aria-label="Level Direction" style={{ display: "grid", gridTemplateColumns: "1fr 1fr 1fr", gap: "3px" }}>
+                      {(
+                        [
+                          ["ABOVE", "▲ Above"],
+                          ["BELOW", "▼ Below"],
+                          ["BOTH", "⇅ Both"],
+                        ] as const
+                      ).map(([dKey, dLabel]) => {
+                        const active = harmonicResistanceConfig.direction === dKey;
+                        return (
+                          <button
+                            key={dKey}
+                            type="button"
+                            aria-pressed={active}
+                            onClick={() => setHarmonicResistanceConfig({ direction: dKey })}
+                            style={{
+                              ...buttonStyle,
+                              justifyContent: "center",
+                              padding: "2px 4px",
+                              fontSize: "8.5px",
+                              backgroundColor: active ? "#DBEAFE" : "#FFFFFF",
+                              borderColor: active ? "#1D4ED8" : "rgba(74, 120, 102, 0.3)",
+                              color: active ? "#1E3A8A" : "#475569",
+                              fontWeight: active ? "bold" : "normal",
+                            }}
+                          >
+                            {dLabel}
+                          </button>
+                        );
+                      })}
+                    </div>
+
+                    {/* Live Step Preview */}
+                    <div
+                      style={{
+                        fontSize: "8.5px",
+                        color: hrStep?.valid ? "#0F766E" : "#B45309",
+                        fontWeight: "bold",
+                        borderTop: "1px solid rgba(74, 120, 102, 0.18)",
+                        paddingTop: "3px",
+                      }}
+                    >
+                      {harmonicResistanceConfig.anchorPrice !== null
+                        ? `${harmonicResistanceConfig.anchorKind === "HIGH" ? "H" : harmonicResistanceConfig.anchorKind === "LOW" ? "L" : "Manual"}: ${hrStep?.stepLabel ?? ""}`
+                        : "Enter anchor ₹ or click 🧲 Pick"}
+                    </div>
+                  </div>
+                );
+              })()}
+
               {activeOverlayCount > 0 && (
                 <button
                   type="button"
@@ -2491,6 +2821,9 @@ export const DraftingToolbar: React.FC<DraftingToolbarProps> = ({
                     }
                     if (showSwingBalanceLabels) {
                       setShowSwingBalanceLabels(false);
+                    }
+                    if (showHarmonicResistance) {
+                      useGridState.getState().setShowHarmonicResistance(false);
                     }
                     setOverlayVersion((v) => v + 1);
                     MenuBarController.showToast("🧹 Cleared active overlays");

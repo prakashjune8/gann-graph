@@ -199,8 +199,19 @@ class TestDesktopAtomicJsonPersistence(unittest.TestCase):
                     "showMechanicalTrend3D": "1",
                     "showSwingBalanceLabels": "true",
                     "swingBalanceDisplayMode": "INVALID_MODE",
+                    "showHarmonicResistance": "yes",
+                    "harmonicResistanceConfig": {
+                        "anchorPrice": -500,
+                        "anchorSource": "BAD",
+                        "basePercent": 999,
+                        "mode": "UNKNOWN",
+                        "harmonicEighths": 20,
+                        "multiple": -5,
+                        "direction": "SIDEWAYS",
+                        "levelCount": 99,
+                    },
                 },
-                "GOLD": {"showMechanicalTrend1D": True, "showSwingBalanceLabels": True},
+                "GOLD": {"showMechanicalTrend1D": True, "showSwingBalanceLabels": True, "showHarmonicResistance": True},
             }
         )
         self.assertIn("NIFTY 50", sanitized)
@@ -209,12 +220,23 @@ class TestDesktopAtomicJsonPersistence(unittest.TestCase):
         self.assertIs(sanitized["NIFTY 50"]["showMechanicalTrend3D"], True)
         self.assertIs(sanitized["NIFTY 50"]["showSwingBalanceLabels"], True)
         self.assertEqual(sanitized["NIFTY 50"]["swingBalanceDisplayMode"], "ALERTS_ONLY")
+        self.assertIs(sanitized["NIFTY 50"]["showHarmonicResistance"], False)
         self.assertIn("CRUDEOIL", sanitized)
         self.assertIs(sanitized["CRUDEOIL"]["showMechanicalTrend1D"], False)
         self.assertIs(sanitized["CRUDEOIL"]["showMechanicalTrend2D"], False)
         self.assertIs(sanitized["CRUDEOIL"]["showMechanicalTrend3D"], False)
         self.assertIs(sanitized["CRUDEOIL"]["showSwingBalanceLabels"], False)
         self.assertEqual(sanitized["CRUDEOIL"]["swingBalanceDisplayMode"], "COMPACT")
+        self.assertIs(sanitized["CRUDEOIL"]["showHarmonicResistance"], False)
+        hr_cfg = sanitized["CRUDEOIL"]["harmonicResistanceConfig"]
+        self.assertIsNone(hr_cfg["anchorPrice"])
+        self.assertEqual(hr_cfg["anchorSource"], "MANUAL")
+        self.assertEqual(hr_cfg["basePercent"], 100.0)
+        self.assertEqual(hr_cfg["mode"], "HARMONIC")
+        self.assertEqual(hr_cfg["harmonicEighths"], 8)
+        self.assertEqual(hr_cfg["multiple"], 0.0)
+        self.assertEqual(hr_cfg["direction"], "BOTH")
+        self.assertEqual(hr_cfg["levelCount"], 12)
         self.assertNotIn("GOLD", sanitized)
 
 
