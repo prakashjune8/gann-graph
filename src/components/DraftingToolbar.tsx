@@ -909,6 +909,8 @@ export const DraftingToolbar: React.FC<DraftingToolbarProps> = ({
   const showSwingVisualizer = useGridState((s) => s.showSwingVisualizer);
   const showMechanicalTrend1D = useGridState((s) => s.showMechanicalTrend1D);
   const setShowMechanicalTrend1D = useGridState((s) => s.setShowMechanicalTrend1D);
+  const showMechanicalTrend2D = useGridState((s) => s.showMechanicalTrend2D);
+  const setShowMechanicalTrend2D = useGridState((s) => s.setShowMechanicalTrend2D);
   const showMechanicalTrend3D = useGridState((s) => s.showMechanicalTrend3D);
   const setShowMechanicalTrend3D = useGridState((s) => s.setShowMechanicalTrend3D);
   const showTopAxis = useGridState((s) => s.showTopAxis);
@@ -1080,6 +1082,7 @@ export const DraftingToolbar: React.FC<DraftingToolbarProps> = ({
   const activeOverlayCount =
     (showSwingVisualizer ? 1 : 0) +
     (showMechanicalTrend1D ? 1 : 0) +
+    (showMechanicalTrend2D ? 1 : 0) +
     (showMechanicalTrend3D ? 1 : 0) +
     overlayModuleTools.filter(
       (t) => t.id !== "toggle-gann-swings-v2" && (t.isActive ? t.isActive(GridBridge) : false)
@@ -2288,6 +2291,43 @@ export const DraftingToolbar: React.FC<DraftingToolbarProps> = ({
 
               <button
                 type="button"
+                aria-pressed={showMechanicalTrend2D}
+                aria-label="2-Day Mechanical Trend Line"
+                onClick={() => {
+                  const next = !showMechanicalTrend2D;
+                  setShowMechanicalTrend2D(next);
+                  MenuBarController.showToast(
+                    next ? "📏 2-Day Mechanical Trend active" : "📏 2-Day Mechanical Trend OFF"
+                  );
+                }}
+                onContextMenu={onRenameContext(
+                  "overlays.trend.MECHANICAL_2D",
+                  "2-Day Mechanical Trend",
+                  "2-Day Mechanical Trend Line Toggle"
+                )}
+                style={{
+                  ...buttonStyle,
+                  display: "flex",
+                  alignItems: "center",
+                  width: "100%",
+                  justifyContent: "space-between",
+                  padding: "5px 8px",
+                  backgroundColor: showMechanicalTrend2D ? "#EFF6FF" : "#FFFFFF",
+                  borderColor: showMechanicalTrend2D ? "#1D4ED8" : "rgba(74, 120, 102, 0.35)",
+                  color: showMechanicalTrend2D ? "#1E40AF" : "#555",
+                  fontWeight: showMechanicalTrend2D ? "bold" : "normal",
+                }}
+                title="W.D. Gann 2-Day Mechanical Trend Line: 2 consecutive qualifying bars trigger reversal (Right-click to rename)"
+              >
+                <span>
+                  <span style={{ marginRight: 5 }}>📐</span>
+                  {getLabel("overlays.trend.MECHANICAL_2D", "2-Day Mechanical Trend")}
+                </span>
+                <span>{showMechanicalTrend2D ? "✓ ON" : "OFF"}</span>
+              </button>
+
+              <button
+                type="button"
                 aria-pressed={showMechanicalTrend3D}
                 aria-label="3-Day Mechanical Trend Line"
                 onClick={() => {
@@ -2334,6 +2374,9 @@ export const DraftingToolbar: React.FC<DraftingToolbarProps> = ({
                     }
                     if (showMechanicalTrend1D) {
                       setShowMechanicalTrend1D(false);
+                    }
+                    if (showMechanicalTrend2D) {
+                      setShowMechanicalTrend2D(false);
                     }
                     if (showMechanicalTrend3D) {
                       setShowMechanicalTrend3D(false);

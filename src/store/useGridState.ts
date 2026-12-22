@@ -21,6 +21,7 @@ import {
   markChartModeTouchedForSymbol,
   markSwingVisualizerTouchedForSymbol,
   markMechanicalTrendTouchedForSymbol,
+  markTwoDayMechanicalTrendTouchedForSymbol,
   markThreeDayMechanicalTrendTouchedForSymbol,
   markAxisRulersTouchedForSymbol,
 } from "../utils/scriptWorkspacePersistence";
@@ -66,6 +67,7 @@ const userTouchedMeasurementScaleSymbols = new Set<string>();
 const userTouchedChartModeSymbols = new Set<string>();
 const userTouchedSwingVisualizerSymbols = new Set<string>();
 const userTouchedMechanicalTrendSymbols = new Set<string>();
+const userTouchedTwoDayMechanicalTrendSymbols = new Set<string>();
 const userTouchedThreeDayMechanicalTrendSymbols = new Set<string>();
 const userTouchedAxisRulersSymbols = new Set<string>();
 let overlaySaveDebounceTimer: ReturnType<typeof setTimeout> | null = null;
@@ -317,6 +319,7 @@ export interface GridState {
   chartMode: ChartDisplayMode;
   showSwingVisualizer: boolean;
   showMechanicalTrend1D: boolean;
+  showMechanicalTrend2D: boolean;
   showMechanicalTrend3D: boolean;
 
   // Four-Sided Axis Visibility Toggles (Step 1.5)
@@ -524,6 +527,7 @@ export interface GridState {
   setChartMode: (mode: ChartDisplayMode) => void;
   setShowSwingVisualizer: (show: boolean) => void;
   setShowMechanicalTrend1D: (show: boolean) => void;
+  setShowMechanicalTrend2D: (show: boolean) => void;
   setShowMechanicalTrend3D: (show: boolean) => void;
   resetWorkspaceToPureBarGraph: () => void;
   applyScriptWorkspaceSnapshot: (snap: ScriptWorkspaceSnapshot) => void;
@@ -596,6 +600,7 @@ export const useGridState = create<GridState>((set, get) => ({
   chartMode: "CANDLESTICK",
   showSwingVisualizer: false,
   showMechanicalTrend1D: false,
+  showMechanicalTrend2D: false,
   showMechanicalTrend3D: false,
 
   // Four-Sided Axis Defaults
@@ -2082,6 +2087,19 @@ export const useGridState = create<GridState>((set, get) => ({
       s.saveCurrentScriptWorkspace(s.activeSymbol, s.timePerUnit);
     }
   },
+  setShowMechanicalTrend2D: (show) => {
+    const s0 = get();
+    const sym = (s0.activeSymbol || "NIFTY 50").trim().toUpperCase();
+    if (isBullionOrExcluded(sym)) return;
+    const clean = show === true;
+    userTouchedTwoDayMechanicalTrendSymbols.add(sym);
+    markTwoDayMechanicalTrendTouchedForSymbol(sym);
+    set({ showMechanicalTrend2D: clean });
+    const s = get();
+    if (!s.isScriptSwitchInFlight) {
+      s.saveCurrentScriptWorkspace(s.activeSymbol, s.timePerUnit);
+    }
+  },
   setShowMechanicalTrend3D: (show) => {
     const s0 = get();
     const sym = (s0.activeSymbol || "NIFTY 50").trim().toUpperCase();
@@ -2129,6 +2147,7 @@ export const useGridState = create<GridState>((set, get) => ({
       monthlyZoneToggles: { ...DEFAULT_MONTHLY_ZONE_TOGGLES },
       showSwingVisualizer: false,
   showMechanicalTrend1D: false,
+  showMechanicalTrend2D: false,
   showMechanicalTrend3D: false,
       showTopAxis: true,
       showBottomAxis: true,
@@ -2218,6 +2237,7 @@ export const useGridState = create<GridState>((set, get) => ({
       monthlyZoneToggles: cleanMonthlyZones,
       showSwingVisualizer: Boolean(snap.showSwingVisualizer),
       showMechanicalTrend1D: snap.showMechanicalTrend1D === true,
+      showMechanicalTrend2D: snap.showMechanicalTrend2D === true,
       showMechanicalTrend3D: snap.showMechanicalTrend3D === true,
       showTopAxis: snap.showTopAxis !== false,
       showBottomAxis: snap.showBottomAxis !== false,
@@ -2272,6 +2292,7 @@ export const useGridState = create<GridState>((set, get) => ({
       monthlyZoneToggles: s.monthlyZoneToggles,
       showSwingVisualizer: s.showSwingVisualizer,
       showMechanicalTrend1D: s.showMechanicalTrend1D === true,
+      showMechanicalTrend2D: s.showMechanicalTrend2D === true,
       showMechanicalTrend3D: s.showMechanicalTrend3D === true,
       showTopAxis: s.showTopAxis,
       showBottomAxis: s.showBottomAxis,
@@ -2897,6 +2918,9 @@ onWorkspacesHydrated(() => {
   }
   if (snap && !s.showMechanicalTrend1D && snap.showMechanicalTrend1D === true && !userTouchedMechanicalTrendSymbols.has(sym)) {
     updates.showMechanicalTrend1D = true;
+  }
+  if (snap && !s.showMechanicalTrend2D && snap.showMechanicalTrend2D === true && !userTouchedTwoDayMechanicalTrendSymbols.has(sym)) {
+    updates.showMechanicalTrend2D = true;
   }
   if (snap && !s.showMechanicalTrend3D && snap.showMechanicalTrend3D === true && !userTouchedThreeDayMechanicalTrendSymbols.has(sym)) {
     updates.showMechanicalTrend3D = true;

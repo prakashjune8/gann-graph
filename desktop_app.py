@@ -775,6 +775,7 @@ class VaultJsApi:
             entry["showMonthlyImportantDays"] = any(mz.values())
             entry["showSwingVisualizer"] = entry.get("showSwingVisualizer") is True
             entry["showMechanicalTrend1D"] = entry.get("showMechanicalTrend1D") is True
+            entry["showMechanicalTrend2D"] = entry.get("showMechanicalTrend2D") is True
             entry["showMechanicalTrend3D"] = entry.get("showMechanicalTrend3D") is True
             entry["showTopAxis"] = entry.get("showTopAxis") is not False
             entry["showBottomAxis"] = entry.get("showBottomAxis") is not False

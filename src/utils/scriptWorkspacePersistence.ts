@@ -104,6 +104,7 @@ export interface ScriptWorkspaceSnapshot {
   monthlyZoneToggles?: MonthlyZoneToggles;
   showSwingVisualizer?: boolean;
   showMechanicalTrend1D?: boolean;
+  showMechanicalTrend2D?: boolean;
   showMechanicalTrend3D?: boolean;
   showTopAxis?: boolean;
   showBottomAxis?: boolean;
@@ -129,6 +130,7 @@ export function hasMeaningfulScriptWork(snap: ScriptWorkspaceSnapshot): boolean 
   if (snap.master360Circle?.enabled) return true;
   if (snap.showSwingVisualizer) return true;
   if (snap.showMechanicalTrend1D) return true;
+  if (snap.showMechanicalTrend2D) return true;
   if (snap.showMechanicalTrend3D) return true;
   if (
     snap.showTopAxis === false ||
@@ -216,6 +218,7 @@ const wsTouchedMeasurementScaleSymbols = new Set<string>();
 const wsTouchedChartModeSymbols = new Set<string>();
 const wsTouchedSwingVisualizerSymbols = new Set<string>();
 const wsTouchedMechanicalTrendSymbols = new Set<string>();
+const wsTouchedTwoDayMechanicalTrendSymbols = new Set<string>();
 const wsTouchedThreeDayMechanicalTrendSymbols = new Set<string>();
 const wsTouchedAxisRulersSymbols = new Set<string>();
 const wsSessionResetSymbols = new Set<string>();
@@ -273,6 +276,13 @@ export function markMechanicalTrendTouchedForSymbol(symbol: string): void {
   const key = normalizeSymbol(symbol);
   if (key && !isExcludedSymbol(key) && !wsHydratedFromDesktop) {
     wsTouchedMechanicalTrendSymbols.add(key);
+  }
+}
+
+export function markTwoDayMechanicalTrendTouchedForSymbol(symbol: string): void {
+  const key = normalizeSymbol(symbol);
+  if (key && !isExcludedSymbol(key) && !wsHydratedFromDesktop) {
+    wsTouchedTwoDayMechanicalTrendSymbols.add(key);
   }
 }
 
@@ -501,6 +511,10 @@ async function hydrateWorkspacesFromDesktopDisk(): Promise<void> {
                 wsTouchedMechanicalTrendSymbols.has(dirtySym) || loc.showMechanicalTrend1D === true
                   ? loc.showMechanicalTrend1D === true
                   : diskBase.showMechanicalTrend1D === true,
+              showMechanicalTrend2D:
+                wsTouchedTwoDayMechanicalTrendSymbols.has(dirtySym) || loc.showMechanicalTrend2D === true
+                  ? loc.showMechanicalTrend2D === true
+                  : diskBase.showMechanicalTrend2D === true,
               showMechanicalTrend3D:
                 wsTouchedThreeDayMechanicalTrendSymbols.has(dirtySym) || loc.showMechanicalTrend3D === true
                   ? loc.showMechanicalTrend3D === true
@@ -628,6 +642,7 @@ async function hydrateWorkspacesFromDesktopDisk(): Promise<void> {
       wsTouchedChartModeSymbols.clear();
       wsTouchedSwingVisualizerSymbols.clear();
       wsTouchedMechanicalTrendSymbols.clear();
+      wsTouchedTwoDayMechanicalTrendSymbols.clear();
       wsTouchedThreeDayMechanicalTrendSymbols.clear();
       wsTouchedAxisRulersSymbols.clear();
       wsHydratedFromDesktop = true;
@@ -829,6 +844,7 @@ export function saveScriptWorkspace(symbol: string, snap: ScriptWorkspaceSnapsho
     wsTouchedCustomAnglesSymbols.has(key) ||
     wsTouchedSwingVisualizerSymbols.has(key) ||
     wsTouchedMechanicalTrendSymbols.has(key) ||
+    wsTouchedTwoDayMechanicalTrendSymbols.has(key) ||
     wsTouchedThreeDayMechanicalTrendSymbols.has(key) ||
     wsTouchedAxisRulersSymbols.has(key)
   ) {
@@ -910,6 +926,7 @@ export function loadScriptWorkspace(symbol: string): ScriptWorkspaceSnapshot | n
       },
       showSwingVisualizer: false,
       showMechanicalTrend1D: false,
+      showMechanicalTrend2D: false,
       showMechanicalTrend3D: false,
       showTopAxis: true,
       showBottomAxis: true,
@@ -923,6 +940,7 @@ export function loadScriptWorkspace(symbol: string): ScriptWorkspaceSnapshot | n
     }),
     chartMode: cleanChartMode,
     showMechanicalTrend1D: snap?.showMechanicalTrend1D === true,
+    showMechanicalTrend2D: snap?.showMechanicalTrend2D === true,
     showMechanicalTrend3D: snap?.showMechanicalTrend3D === true,
     showTopAxis: snap?.showTopAxis !== false,
     showBottomAxis: snap?.showBottomAxis !== false,
@@ -981,6 +999,7 @@ export function clearScriptWorkspace(symbol: string): void {
     wsTouchedChartModeSymbols.add(key);
     wsTouchedSwingVisualizerSymbols.add(key);
     wsTouchedMechanicalTrendSymbols.add(key);
+    wsTouchedTwoDayMechanicalTrendSymbols.add(key);
     wsTouchedThreeDayMechanicalTrendSymbols.add(key);
     wsTouchedAxisRulersSymbols.add(key);
     wsClearedSymbols.add(key);

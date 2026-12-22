@@ -9,6 +9,7 @@ import { DataDisplayCoordinator } from "../modules/data-display/DataDisplayCoord
 import { MenuBarController, useMenuLabels } from "../modules/menu-bar";
 import { getTimeframeMinutes, getTimeframeLane } from "../utils/indianInstrumentFilter";
 import { computeMechanicalTrend1D } from "../modules/autoscale-v2/MechanicalTrendEngine";
+import { computeMechanicalTrend2D } from "../modules/autoscale-v2/TwoDayMechanicalTrendEngine";
 import { computeMechanicalTrend3D } from "../modules/autoscale-v2/ThreeDayMechanicalTrendEngine";
 import { getTopRightHudRect } from "../utils/hudGeometry";
 import {
@@ -117,6 +118,7 @@ export const GannCanvas: React.FC = () => {
   const chartMode = useGridState((s) => s.chartMode);
   const showSwingVisualizer = useGridState((s) => s.showSwingVisualizer);
   const showMechanicalTrend1D = useGridState((s) => s.showMechanicalTrend1D);
+  const showMechanicalTrend2D = useGridState((s) => s.showMechanicalTrend2D);
   const showMechanicalTrend3D = useGridState((s) => s.showMechanicalTrend3D);
   const showTopAxis = useGridState((s) => s.showTopAxis);
   const showBottomAxis = useGridState((s) => s.showBottomAxis);
@@ -138,10 +140,14 @@ export const GannCanvas: React.FC = () => {
       ),
     [swingPoints]
   );
-  // Standalone W.D. Gann 1-Day & 3-Day Mechanical Trend Lines strictly derived from active lane's loaded candles
+  // Standalone W.D. Gann 1-Day, 2-Day & 3-Day Mechanical Trend Lines strictly derived from active lane's loaded candles
   const mechanicalTrend1D = useMemo(
     () => (showMechanicalTrend1D ? computeMechanicalTrend1D(candles) : null),
     [showMechanicalTrend1D, candles]
+  );
+  const mechanicalTrend2D = useMemo(
+    () => (showMechanicalTrend2D ? computeMechanicalTrend2D(candles) : null),
+    [showMechanicalTrend2D, candles]
   );
   const mechanicalTrend3D = useMemo(
     () => (showMechanicalTrend3D ? computeMechanicalTrend3D(candles) : null),
@@ -1366,6 +1372,100 @@ export const GannCanvas: React.FC = () => {
         ctx.restore();
       }
 
+      // 3c2. W.D. Gann 2-Day Mechanical Trend Line (Distinct Deep Sapphire Polyline + 1/2 Count Markers inside Q1 & active ruler clip)
+      if (showMechanicalTrend2D && mechanicalTrend2D && mechanicalTrend2D.vertices.length >= 2) {
+        const verts = mechanicalTrend2D.vertices;
+        ctx.save();
+        ctx.strokeStyle = "#1D4ED8";
+        ctx.lineWidth = scaledBase < 3.0 ? 1.6 : 2.2;
+        ctx.lineJoin = "round";
+        ctx.lineCap = "round";
+        ctx.setLineDash([]);
+        ctx.beginPath();
+        let started = false;
+        let lastScreenX = 0;
+        let lastScreenY = 0;
+        for (let i = 0; i < verts.length; i++) {
+          const v = verts[i];
+          const sx = pan.x + v.gridCol * scaledBase;
+          const sy = worldToScreen(v.gridCol * baseUnit, priceToWorldY(v.price)).y;
+          if (!Number.isFinite(sx) || !Number.isFinite(sy)) continue;
+          const prevIn = i > 0 && pan.x + verts[i - 1].gridCol * scaledBase >= q1PlotLeft - 80;
+          const nextIn = i + 1 < verts.length && pan.x + verts[i + 1].gridCol * scaledBase <= q1PlotRight + 80;
+          if (sx < q1PlotLeft - 80 && !nextIn) continue;
+          if (sx > q1PlotRight + 80 && !prevIn) break;
+          if (!started) {
+            ctx.moveTo(sx, sy);
+            started = true;
+          } else {
+            ctx.lineTo(sx, sy);
+          }
+          lastScreenX = sx;
+          lastScreenY = sy;
+        }
+        if (started) {
+          ctx.stroke();
+
+          // Subtle numbered '1', '2' indicators near reversal-counting bars when bars have breathing room
+          if (scaledBase >= 6 && mechanicalTrend2D.countMarkers.length > 0) {
+            ctx.font = "10px sans-serif";
+            ctx.fillStyle = "#4B5563";
+            ctx.textAlign = "center";
+            ctx.textBaseline = "middle";
+            for (let m = 0; m < mechanicalTrend2D.countMarkers.length; m++) {
+              const mk = mechanicalTrend2D.countMarkers[m];
+              const mx = pan.x + mk.gridCol * scaledBase;
+              if (mx < q1PlotLeft + 6 || mx > q1PlotRight - 6) continue;
+              const baseY = worldToScreen(mk.gridCol * baseUnit, priceToWorldY(mk.price)).y;
+              const my = mk.direction === "DOWN_COUNT" ? baseY + 11 : baseY - 11;
+              if (my < q1PlotTop + 8 || my > q1PlotBottom - 8) continue;
+              ctx.fillText(String(mk.count), mx, my);
+            }
+          }
+
+          // Optional right-edge tip badge respecting BaseUnitCornerReadout HUD collision zone & formatInrPrice
+          if (
+            mechanicalTrend2D.lastPrice !== null &&
+            mechanicalTrend2D.currentLeg !== null &&
+            lastScreenX >= q1PlotLeft + 4 &&
+            lastScreenX <= q1PlotRight - 4 &&
+            lastScreenY >= q1PlotTop + 12 &&
+            lastScreenY <= q1PlotBottom - 12
+          ) {
+            const hudRect = getTopRightHudRect(
+              width,
+              showTopAxis,
+              showRightAxis,
+              Boolean(transparentOverlay.enabled || master360Circle.enabled)
+            );
+            const pillText = `2D ${mechanicalTrend2D.currentLeg === "UP" ? "▲" : "▼"} ${formatInrPrice(mechanicalTrend2D.lastPrice)}`;
+            ctx.font = "bold 9px 'Courier New', Courier, monospace";
+            const pillW = Math.ceil(ctx.measureText(pillText).width) + 10;
+            const pillH = 16;
+            const pillX = Math.min(q1PlotRight - pillW - 4, lastScreenX + 6);
+            const offsetY = showMechanicalTrend1D ? 18 : 0;
+            const pillY = Math.max(q1PlotTop + 4, Math.min(q1PlotBottom - pillH - 4, lastScreenY - pillH / 2 + offsetY));
+            const hitsHud =
+              pillX < hudRect.x + hudRect.w + 6 &&
+              pillX + pillW > hudRect.x - 6 &&
+              pillY < hudRect.y + hudRect.h + 6 &&
+              pillY + pillH > hudRect.y - 6;
+            if (!hitsHud && pillX >= q1PlotLeft + 2) {
+              ctx.fillStyle = "rgba(239, 246, 255, 0.94)";
+              ctx.strokeStyle = "#1D4ED8";
+              ctx.lineWidth = 1.1;
+              ctx.fillRect(pillX, pillY, pillW, pillH);
+              ctx.strokeRect(pillX, pillY, pillW, pillH);
+              ctx.fillStyle = "#1D4ED8";
+              ctx.textAlign = "left";
+              ctx.textBaseline = "middle";
+              ctx.fillText(pillText, pillX + 5, pillY + pillH / 2);
+            }
+          }
+        }
+        ctx.restore();
+      }
+
       // 3d. W.D. Gann 3-Day Mechanical Trend Line (Thick Continuous Solid Polyline + 1/2/3 Count Markers inside Q1 & active ruler clip)
       if (showMechanicalTrend3D && mechanicalTrend3D && mechanicalTrend3D.vertices.length >= 2) {
         const verts = mechanicalTrend3D.vertices;
@@ -1437,7 +1537,7 @@ export const GannCanvas: React.FC = () => {
             const pillW = Math.ceil(ctx.measureText(pillText).width) + 10;
             const pillH = 16;
             const pillX = Math.min(q1PlotRight - pillW - 4, lastScreenX + 6);
-            const offsetY = showMechanicalTrend1D ? 18 : 0;
+            const offsetY = (showMechanicalTrend1D ? 18 : 0) + (showMechanicalTrend2D ? 18 : 0);
             const pillY = Math.max(q1PlotTop + 4, Math.min(q1PlotBottom - pillH - 4, lastScreenY - pillH / 2 + offsetY));
             const hitsHud =
               pillX < hudRect.x + hudRect.w + 6 &&
@@ -2195,6 +2295,8 @@ export const GannCanvas: React.FC = () => {
     showSwingVisualizer,
     showMechanicalTrend1D,
     mechanicalTrend1D,
+    showMechanicalTrend2D,
+    mechanicalTrend2D,
     showMechanicalTrend3D,
     mechanicalTrend3D,
     showLeftAxis,
