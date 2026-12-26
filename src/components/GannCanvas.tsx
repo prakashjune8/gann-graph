@@ -1854,13 +1854,13 @@ export const GannCanvas: React.FC = () => {
         ctx.textAlign = "right";
         ctx.textBaseline = "middle";
 
-        // Draw Anchor Baseline (Royal Blue dashed)
+        // Draw Anchor Baseline (Bold Royal Blue dashed)
         const anchorY = worldToScreen(0, priceToWorldY(harmonicResistanceResult.anchorPrice)).y;
         if (anchorY >= q1PlotTop && anchorY <= q1PlotBottom) {
           const ay = Math.round(anchorY) + 0.5;
-          ctx.strokeStyle = "rgba(29, 78, 216, 0.85)";
-          ctx.lineWidth = 1.4;
-          ctx.setLineDash([5, 3]);
+          ctx.strokeStyle = "#1D4ED8";
+          ctx.lineWidth = 2.4;
+          ctx.setLineDash([9, 5]);
           ctx.beginPath();
           ctx.moveTo(q1PlotLeft, ay);
           ctx.lineTo(q1PlotRight, ay);
@@ -1876,10 +1876,10 @@ export const GannCanvas: React.FC = () => {
             if (ax >= q1PlotLeft && ax <= q1PlotRight) {
               ctx.fillStyle = "#1D4ED8";
               ctx.beginPath();
-              ctx.arc(ax, ay, 4, 0, Math.PI * 2);
+              ctx.arc(ax, ay, 4.5, 0, Math.PI * 2);
               ctx.fill();
               ctx.strokeStyle = "#FFFFFF";
-              ctx.lineWidth = 1.2;
+              ctx.lineWidth = 1.4;
               ctx.stroke();
             }
           }
@@ -1893,15 +1893,15 @@ export const GannCanvas: React.FC = () => {
               : "";
           const aLabel = `ANCHOR ${aKindPrefix}${harmonicResistanceResult.anchorFormatted}`;
           const aW = Math.ceil(ctx.measureText(aLabel).width) + 10;
-          const aH = 15;
+          const aH = 16;
           let aRight = q1PlotRight - 4;
           if (ay - aH / 2 < hudRect.y + hudRect.h + 4 && ay + aH / 2 > hudRect.y - 4) {
             aRight = Math.min(aRight, hudRect.x - 6);
           }
           if (aRight - aW >= q1PlotLeft + 4) {
-            ctx.fillStyle = "rgba(239, 246, 255, 0.95)";
+            ctx.fillStyle = "rgba(239, 246, 255, 0.96)";
             ctx.strokeStyle = "#1D4ED8";
-            ctx.lineWidth = 1;
+            ctx.lineWidth = 1.2;
             ctx.fillRect(aRight - aW, ay - aH / 2, aW, aH);
             ctx.strokeRect(aRight - aW, ay - aH / 2, aW, aH);
             ctx.fillStyle = "#1E3A8A";
@@ -1909,7 +1909,7 @@ export const GannCanvas: React.FC = () => {
           }
         }
 
-        // Draw Resistance (ABOVE) and Support (BELOW) levels (lighter/dotted styling for optional SQUARE midpoints)
+        // Draw Resistance (ABOVE) and Support (BELOW) levels as solid thick dashed lines
         for (let i = 0; i < harmonicResistanceResult.levels.length; i++) {
           const lvl = harmonicResistanceResult.levels[i];
           const lyRaw = worldToScreen(0, priceToWorldY(lvl.price)).y;
@@ -1919,30 +1919,30 @@ export const GannCanvas: React.FC = () => {
           const isMid = lvl.isMidpoint === true;
           const lineColor = isRes
             ? isMid
-              ? "rgba(185, 28, 28, 0.42)"
-              : "rgba(185, 28, 28, 0.72)"
-            : isMid
-            ? "rgba(21, 128, 61, 0.42)"
-            : "rgba(21, 128, 61, 0.72)";
-          const pillFill = isRes
-            ? isMid
-              ? "rgba(254, 242, 242, 0.80)"
-              : "rgba(254, 242, 242, 0.94)"
-            : isMid
-            ? "rgba(240, 253, 244, 0.80)"
-            : "rgba(240, 253, 244, 0.94)";
-          const pillBorder = isRes
-            ? isMid
-              ? "rgba(185, 28, 28, 0.52)"
+              ? "rgba(185, 28, 28, 0.62)"
               : "#B91C1C"
             : isMid
-            ? "rgba(21, 128, 61, 0.52)"
+            ? "rgba(21, 128, 61, 0.62)"
+            : "#15803D";
+          const pillFill = isRes
+            ? isMid
+              ? "rgba(254, 242, 242, 0.86)"
+              : "rgba(254, 242, 242, 0.96)"
+            : isMid
+            ? "rgba(240, 253, 244, 0.86)"
+            : "rgba(240, 253, 244, 0.96)";
+          const pillBorder = isRes
+            ? isMid
+              ? "rgba(185, 28, 28, 0.65)"
+              : "#B91C1C"
+            : isMid
+            ? "rgba(21, 128, 61, 0.65)"
             : "#15803D";
           const pillText = isRes ? (isMid ? "#991B1B" : "#7F1D1D") : isMid ? "#166534" : "#14532D";
 
           ctx.strokeStyle = lineColor;
-          ctx.lineWidth = isMid ? 0.85 : 1.1;
-          ctx.setLineDash(isMid ? [2, 3] : [4, 3]);
+          ctx.lineWidth = isMid ? 1.3 : 2.3;
+          ctx.setLineDash(isMid ? [3, 4] : [8, 5]);
           ctx.beginPath();
           ctx.moveTo(q1PlotLeft, ly);
           ctx.lineTo(q1PlotRight, ly);
@@ -1951,7 +1951,7 @@ export const GannCanvas: React.FC = () => {
 
           const lbl = `${lvl.tag} ${lvl.formattedPrice}`;
           const pW = Math.ceil(ctx.measureText(lbl).width) + 10;
-          const pH = isMid ? 14 : 15;
+          const pH = isMid ? 14 : 16;
           let pRight = q1PlotRight - 4;
           if (ly - pH / 2 < hudRect.y + hudRect.h + 4 && ly + pH / 2 > hudRect.y - 4) {
             pRight = Math.min(pRight, hudRect.x - 6);
@@ -1959,7 +1959,7 @@ export const GannCanvas: React.FC = () => {
           if (pRight - pW >= q1PlotLeft + 4) {
             ctx.fillStyle = pillFill;
             ctx.strokeStyle = pillBorder;
-            ctx.lineWidth = isMid ? 0.75 : 0.9;
+            ctx.lineWidth = isMid ? 0.85 : 1.15;
             if (isMid) ctx.setLineDash([2, 2]);
             ctx.fillRect(pRight - pW, ly - pH / 2, pW, pH);
             ctx.strokeRect(pRight - pW, ly - pH / 2, pW, pH);

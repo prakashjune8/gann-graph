@@ -528,10 +528,23 @@ function runAllTests(): void {
   assert.equal(crossLaneRes.valid, false, "HTF MAGNET_PICK anchor must not bleed into INTRADAY lane");
   assert.equal(crossLaneRes.laneMismatch, true);
 
-  // SQUARE mode: separate resistanceCount / supportCount, Quadrant I >= ₹0 root guard, and optional ARITHMETIC / SQRT_HALF midpoints
+  // SQUARE mode: separate resistanceCount / supportCount, NO omitted floor(r)^2 (e.g. 161^2 = 25921 below 26050.2), Quadrant I >= ₹0 root guard, and optional ARITHMETIC / SQRT_HALF midpoints
+  const sqNiftyHigh = computeHarmonicResistanceLevels({
+    ...DEFAULT_HARMONIC_RESISTANCE_CONFIG,
+    anchorPrice: 26050.2, // sqrt = 161.4007 => S1 MUST be 161^2 = 25921 (never omitted!), R1 = 162^2 = 26244
+    mode: "SQUARE",
+    direction: "BOTH",
+    resistanceCount: 2,
+    supportCount: 2,
+    includeSquareMidpoint: false,
+  });
+  assert.equal(sqNiftyHigh.valid, true);
+  assert.deepEqual(sqNiftyHigh.levels.filter((l) => l.side === "ABOVE").map((l) => l.price), [26244, 26569]);
+  assert.deepEqual(sqNiftyHigh.levels.filter((l) => l.side === "BELOW").map((l) => l.price), [25921, 25600]);
+
   const sqBase = computeHarmonicResistanceLevels({
     ...DEFAULT_HARMONIC_RESISTANCE_CONFIG,
-    anchorPrice: 24000, // floor(sqrt(24000)) = 154
+    anchorPrice: 24000, // floor(sqrt(24000)) = 154 => S1 = 154^2 = 23716, S2 = 153^2 = 23409
     mode: "SQUARE",
     direction: "BOTH",
     resistanceCount: 3,
@@ -543,7 +556,7 @@ function runAllTests(): void {
   const sqRes = sqBase.levels.filter((l) => l.side === "ABOVE");
   const sqSup = sqBase.levels.filter((l) => l.side === "BELOW");
   assert.deepEqual(sqRes.map((l) => l.price), [24025, 24336, 24649]);
-  assert.deepEqual(sqSup.map((l) => l.price), [23409, 23104]);
+  assert.deepEqual(sqSup.map((l) => l.price), [23716, 23409]);
 
   // Zero-side count draws 0 lines on that side
   const sqZeroRes = computeHarmonicResistanceLevels({
@@ -558,7 +571,7 @@ function runAllTests(): void {
   assert.equal(sqZeroRes.levels.filter((l) => l.side === "ABOVE").length, 0);
   assert.deepEqual(sqZeroRes.levels.filter((l) => l.side === "BELOW").map((l) => l.price), [81, 64]);
 
-  // Negative root guard in Quadrant I (P = 2 => floor(sqrt(2)) = 1 => only 0^2 = 0 below)
+  // Negative root guard in Quadrant I (P = 2 => floor(sqrt(2)) = 1 => 1^2 = 1 and 0^2 = 0 below; negative roots skipped)
   const sqLowP = computeHarmonicResistanceLevels({
     ...DEFAULT_HARMONIC_RESISTANCE_CONFIG,
     anchorPrice: 2,
@@ -568,7 +581,7 @@ function runAllTests(): void {
     supportCount: 4,
     includeSquareMidpoint: false,
   });
-  assert.deepEqual(sqLowP.levels.map((l) => l.price), [0]);
+  assert.deepEqual(sqLowP.levels.map((l) => l.price), [1, 0]);
 
   // Optional Midpoints: ARITHMETIC vs SQRT_HALF on P = 100 (floor(sqrt(100)) = 10)
   const sqMidArith = computeHarmonicResistanceLevels({

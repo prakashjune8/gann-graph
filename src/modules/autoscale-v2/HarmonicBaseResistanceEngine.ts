@@ -292,38 +292,47 @@ export function computeHarmonicResistanceLevels(
     };
   }
 
-  // SQUARE mode: pure Gann integer square levels (floor(sqrt(P)) ± k)^2 with optional midpoints (zero harmonic/multiple/compound math)
+  // SQUARE mode: pure Gann integer square levels around P (zero harmonic/multiple/compound math)
+  // When P is not an exact square (e.g. 26050.2 => r = 161.40), floor(r)^2 (161^2 = 25921) is S1 below P
+  // and (floor(r)+1)^2 (162^2 = 26244) is R1 above P so NO integer square is ever omitted.
   if (cfg.mode === "SQUARE") {
     const r = Math.sqrt(cfg.anchorPrice);
     const rFloor = Math.floor(r);
+    const rRounded = Math.round(r);
+    const isExactSquare = Math.abs(rRounded * rRounded - cfg.anchorPrice) < 1e-9;
+    const firstAboveRoot = isExactSquare ? rRounded + 1 : rFloor + 1;
+    const firstBelowRoot = isExactSquare ? rRounded - 1 : rFloor;
+
     const levels: HarmonicResistanceLevel[] = [];
+    const emittedMidKeys = new Set<string>();
     const stepMeta = computeHarmonicResistanceStep(cfg.anchorPrice, cfg);
 
     if ((cfg.direction === "ABOVE" || cfg.direction === "BOTH") && cfg.resistanceCount > 0) {
       for (let k = 1; k <= cfg.resistanceCount; k++) {
-        const prevRoot = rFloor + (k - 1);
-        const currRoot = rFloor + k;
+        const currRoot = firstAboveRoot + (k - 1);
+        const prevRoot = currRoot - 1;
         const currPrice = currRoot * currRoot;
         if (!Number.isFinite(currPrice) || currPrice < 0) continue;
 
-        if (cfg.includeSquareMidpoint) {
-          let midPrice: number;
-          if (cfg.squareMidpointKind === "SQRT_HALF") {
-            const midRoot = rFloor + (k - 0.5);
-            midPrice = midRoot >= 0 ? midRoot * midRoot : -1;
-          } else {
-            midPrice = (prevRoot * prevRoot + currPrice) / 2;
-          }
-          if (Number.isFinite(midPrice) && midPrice >= 0) {
-            levels.push({
-              index: k,
-              side: "ABOVE",
-              price: midPrice,
-              deltaFromAnchor: midPrice - cfg.anchorPrice,
-              tag: `R${k}½`,
-              formattedPrice: formatInrPrice(midPrice),
-              isMidpoint: true,
-            });
+        if (cfg.includeSquareMidpoint && prevRoot >= 0) {
+          const midKey = `${prevRoot}_${currRoot}`;
+          if (!emittedMidKeys.has(midKey)) {
+            const midPrice =
+              cfg.squareMidpointKind === "SQRT_HALF"
+                ? (prevRoot + 0.5) * (prevRoot + 0.5)
+                : (prevRoot * prevRoot + currPrice) / 2;
+            if (Number.isFinite(midPrice) && midPrice >= 0 && (isExactSquare || midPrice >= cfg.anchorPrice || k > 1)) {
+              emittedMidKeys.add(midKey);
+              levels.push({
+                index: k,
+                side: "ABOVE",
+                price: midPrice,
+                deltaFromAnchor: midPrice - cfg.anchorPrice,
+                tag: `R${k}½`,
+                formattedPrice: formatInrPrice(midPrice),
+                isMidpoint: true,
+              });
+            }
           }
         }
 
@@ -332,7 +341,7 @@ export function computeHarmonicResistanceLevels(
           side: "ABOVE",
           price: currPrice,
           deltaFromAnchor: currPrice - cfg.anchorPrice,
-          tag: `R${k}`,
+          tag: `R${k} (${currRoot}²)`,
           formattedPrice: formatInrPrice(currPrice),
           isMidpoint: false,
         });
@@ -341,31 +350,32 @@ export function computeHarmonicResistanceLevels(
 
     if ((cfg.direction === "BELOW" || cfg.direction === "BOTH") && cfg.supportCount > 0) {
       for (let k = 1; k <= cfg.supportCount; k++) {
-        const prevRoot = rFloor - (k - 1);
-        const currRoot = rFloor - k;
+        const currRoot = firstBelowRoot - (k - 1);
         // Never square a negative root in Quadrant I
         if (currRoot < 0) continue;
+        const prevRoot = currRoot + 1;
         const currPrice = Math.max(0, currRoot * currRoot);
         if (!Number.isFinite(currPrice)) continue;
 
         if (cfg.includeSquareMidpoint) {
-          let midPrice: number;
-          if (cfg.squareMidpointKind === "SQRT_HALF") {
-            const midRoot = rFloor - (k - 0.5);
-            midPrice = midRoot >= 0 ? midRoot * midRoot : -1;
-          } else {
-            midPrice = (prevRoot * prevRoot + currPrice) / 2;
-          }
-          if (Number.isFinite(midPrice) && midPrice >= 0) {
-            levels.push({
-              index: k,
-              side: "BELOW",
-              price: midPrice,
-              deltaFromAnchor: midPrice - cfg.anchorPrice,
-              tag: `S${k}½`,
-              formattedPrice: formatInrPrice(midPrice),
-              isMidpoint: true,
-            });
+          const midKey = `${currRoot}_${prevRoot}`;
+          if (!emittedMidKeys.has(midKey)) {
+            const midPrice =
+              cfg.squareMidpointKind === "SQRT_HALF"
+                ? (currRoot + 0.5) * (currRoot + 0.5)
+                : (prevRoot * prevRoot + currPrice) / 2;
+            if (Number.isFinite(midPrice) && midPrice >= 0 && (isExactSquare || midPrice <= cfg.anchorPrice || k > 1)) {
+              emittedMidKeys.add(midKey);
+              levels.push({
+                index: k,
+                side: "BELOW",
+                price: midPrice,
+                deltaFromAnchor: midPrice - cfg.anchorPrice,
+                tag: `S${k}½`,
+                formattedPrice: formatInrPrice(midPrice),
+                isMidpoint: true,
+              });
+            }
           }
         }
 
@@ -374,7 +384,7 @@ export function computeHarmonicResistanceLevels(
           side: "BELOW",
           price: currPrice,
           deltaFromAnchor: currPrice - cfg.anchorPrice,
-          tag: `S${k}`,
+          tag: `S${k} (${currRoot}²)`,
           formattedPrice: formatInrPrice(currPrice),
           isMidpoint: false,
         });
