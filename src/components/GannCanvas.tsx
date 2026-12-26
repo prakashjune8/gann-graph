@@ -1854,9 +1854,13 @@ export const GannCanvas: React.FC = () => {
         ctx.textAlign = "right";
         ctx.textBaseline = "middle";
 
-        // Draw Anchor Baseline (Bold Royal Blue dashed)
+        // Draw Anchor Baseline (Bold Royal Blue dashed — omitted in SQUARE mode)
         const anchorY = worldToScreen(0, priceToWorldY(harmonicResistanceResult.anchorPrice)).y;
-        if (anchorY >= q1PlotTop && anchorY <= q1PlotBottom) {
+        if (
+          harmonicResistanceConfig.mode !== "SQUARE" &&
+          anchorY >= q1PlotTop &&
+          anchorY <= q1PlotBottom
+        ) {
           const ay = Math.round(anchorY) + 0.5;
           ctx.strokeStyle = "#1D4ED8";
           ctx.lineWidth = 2.4;
