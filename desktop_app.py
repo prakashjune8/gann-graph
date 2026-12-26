@@ -739,7 +739,7 @@ class VaultJsApi:
         except (TypeError, ValueError):
             base_percent = 1.0
         raw_mode = cfg.get("mode")
-        mode = raw_mode if raw_mode in ("HARMONIC", "MULTIPLE", "COMPOUND") else "HARMONIC"
+        mode = raw_mode if raw_mode in ("HARMONIC", "MULTIPLE", "COMPOUND", "SQUARE") else "HARMONIC"
         harmonic_eighths = 8
         try:
             he_val = float(cfg.get("harmonicEighths", 8))
@@ -763,6 +763,27 @@ class VaultJsApi:
                 level_count = max(1, min(12, int(round(lc_val))))
         except (TypeError, ValueError):
             level_count = 6
+        resistance_count = level_count
+        try:
+            rc_raw = cfg.get("resistanceCount", level_count)
+            if rc_raw is not None and not isinstance(rc_raw, bool):
+                rc_val = float(rc_raw)
+                if math.isfinite(rc_val):
+                    resistance_count = max(0, min(12, int(round(rc_val))))
+        except (TypeError, ValueError):
+            resistance_count = level_count
+        support_count = level_count
+        try:
+            sc_raw = cfg.get("supportCount", level_count)
+            if sc_raw is not None and not isinstance(sc_raw, bool):
+                sc_val = float(sc_raw)
+                if math.isfinite(sc_val):
+                    support_count = max(0, min(12, int(round(sc_val))))
+        except (TypeError, ValueError):
+            support_count = level_count
+        include_sq_mid = cfg.get("includeSquareMidpoint") is True
+        raw_mid_kind = cfg.get("squareMidpointKind")
+        sq_mid_kind = "SQRT_HALF" if raw_mid_kind == "SQRT_HALF" else "ARITHMETIC"
         return {
             "anchorPrice": anchor_price,
             "anchorSource": anchor_source,
@@ -775,6 +796,10 @@ class VaultJsApi:
             "multiple": multiple,
             "direction": direction,
             "levelCount": level_count,
+            "resistanceCount": resistance_count,
+            "supportCount": support_count,
+            "includeSquareMidpoint": include_sq_mid,
+            "squareMidpointKind": sq_mid_kind,
         }
 
     def _sanitize_workspaces_map(self, raw_map):

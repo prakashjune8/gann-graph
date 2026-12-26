@@ -2605,67 +2605,14 @@ export const DraftingToolbar: React.FC<DraftingToolbarProps> = ({
                       </button>
                     </div>
 
-                    {/* Base % & Level Count */}
-                    <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: "4px" }}>
-                      <label style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: "3px" }}>
-                        <span>Base %</span>
-                        <input
-                          type="number"
-                          step="0.25"
-                          min="0.01"
-                          max="100"
-                          value={harmonicResistanceConfig.basePercent}
-                          onChange={(e) => {
-                            const val = Number(e.target.value);
-                            if (Number.isFinite(val) && val > 0) {
-                              setHarmonicResistanceConfig({ basePercent: val });
-                            }
-                          }}
-                          style={{
-                            width: "54px",
-                            height: "20px",
-                            padding: "0 4px",
-                            fontSize: "9px",
-                            fontFamily: "'Courier New', Courier, monospace",
-                            border: "1px solid rgba(74, 120, 102, 0.4)",
-                            borderRadius: "4px",
-                          }}
-                        />
-                      </label>
-                      <label style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: "3px" }}>
-                        <span>Levels</span>
-                        <input
-                          type="number"
-                          step="1"
-                          min="1"
-                          max="12"
-                          value={harmonicResistanceConfig.levelCount}
-                          onChange={(e) => {
-                            const val = Number(e.target.value);
-                            if (Number.isFinite(val) && val >= 1) {
-                              setHarmonicResistanceConfig({ levelCount: Math.round(val) });
-                            }
-                          }}
-                          style={{
-                            width: "46px",
-                            height: "20px",
-                            padding: "0 4px",
-                            fontSize: "9px",
-                            fontFamily: "'Courier New', Courier, monospace",
-                            border: "1px solid rgba(74, 120, 102, 0.4)",
-                            borderRadius: "4px",
-                          }}
-                        />
-                      </label>
-                    </div>
-
                     {/* Mode Selector */}
-                    <div role="group" aria-label="Step Calculation Mode" style={{ display: "grid", gridTemplateColumns: "1fr 1fr 1fr", gap: "3px" }}>
+                    <div role="group" aria-label="Step Calculation Mode" style={{ display: "grid", gridTemplateColumns: "1fr 1fr 1fr 1fr", gap: "3px" }}>
                       {(
                         [
                           ["HARMONIC", "Harmonic"],
                           ["MULTIPLE", "Multiple"],
                           ["COMPOUND", "Compound"],
+                          ["SQUARE", "Square"],
                         ] as const
                       ).map(([mKey, mLabel]) => {
                         const active = harmonicResistanceConfig.mode === mKey;
@@ -2678,8 +2625,8 @@ export const DraftingToolbar: React.FC<DraftingToolbarProps> = ({
                             style={{
                               ...buttonStyle,
                               justifyContent: "center",
-                              padding: "2px 4px",
-                              fontSize: "8.5px",
+                              padding: "2px 3px",
+                              fontSize: "8px",
                               backgroundColor: active ? "#DBEAFE" : "#FFFFFF",
                               borderColor: active ? "#1D4ED8" : "rgba(74, 120, 102, 0.3)",
                               color: active ? "#1E3A8A" : "#475569",
@@ -2692,63 +2639,243 @@ export const DraftingToolbar: React.FC<DraftingToolbarProps> = ({
                       })}
                     </div>
 
-                    {/* Mode Parameters: Eighths & Multiple */}
-                    <div style={{ display: "grid", gridTemplateColumns: harmonicResistanceConfig.mode === "COMPOUND" ? "1fr 1fr" : "1fr", gap: "4px" }}>
-                      {(harmonicResistanceConfig.mode === "HARMONIC" || harmonicResistanceConfig.mode === "COMPOUND") && (
-                        <label style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: "3px" }}>
-                          <span>1/8ths</span>
-                          <select
-                            aria-label="Harmonic eighths"
-                            value={harmonicResistanceConfig.harmonicEighths}
-                            onChange={(e) => setHarmonicResistanceConfig({ harmonicEighths: Number(e.target.value) })}
+                    {harmonicResistanceConfig.mode === "SQUARE" ? (
+                      <>
+                        {/* SQUARE Mode: Separate Resistance & Support Line Counts (0..12) */}
+                        <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: "4px" }}>
+                          <label style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: "3px" }}>
+                            <span>Res (▲)</span>
+                            <input
+                              type="number"
+                              step="1"
+                              min="0"
+                              max="12"
+                              aria-label="Square resistance line count"
+                              value={harmonicResistanceConfig.resistanceCount}
+                              onChange={(e) => {
+                                const val = Number(e.target.value);
+                                if (Number.isFinite(val) && val >= 0) {
+                                  setHarmonicResistanceConfig({ resistanceCount: Math.min(12, Math.round(val)) });
+                                }
+                              }}
+                              style={{
+                                width: "44px",
+                                height: "20px",
+                                padding: "0 4px",
+                                fontSize: "9px",
+                                fontFamily: "'Courier New', Courier, monospace",
+                                border: "1px solid rgba(185, 28, 28, 0.4)",
+                                borderRadius: "4px",
+                              }}
+                            />
+                          </label>
+                          <label style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: "3px" }}>
+                            <span>Sup (▼)</span>
+                            <input
+                              type="number"
+                              step="1"
+                              min="0"
+                              max="12"
+                              aria-label="Square support line count"
+                              value={harmonicResistanceConfig.supportCount}
+                              onChange={(e) => {
+                                const val = Number(e.target.value);
+                                if (Number.isFinite(val) && val >= 0) {
+                                  setHarmonicResistanceConfig({ supportCount: Math.min(12, Math.round(val)) });
+                                }
+                              }}
+                              style={{
+                                width: "44px",
+                                height: "20px",
+                                padding: "0 4px",
+                                fontSize: "9px",
+                                fontFamily: "'Courier New', Courier, monospace",
+                                border: "1px solid rgba(21, 128, 61, 0.4)",
+                                borderRadius: "4px",
+                              }}
+                            />
+                          </label>
+                        </div>
+
+                        {/* Optional Midpoint Toggle & Kind Selector */}
+                        <div style={{ display: "flex", alignItems: "center", gap: "4px" }}>
+                          <button
+                            type="button"
+                            aria-pressed={harmonicResistanceConfig.includeSquareMidpoint}
+                            aria-label="Include Square Midpoint lines"
+                            onClick={() =>
+                              setHarmonicResistanceConfig({
+                                includeSquareMidpoint: !harmonicResistanceConfig.includeSquareMidpoint,
+                              })
+                            }
                             style={{
-                              height: "20px",
-                              fontSize: "9px",
-                              fontFamily: "'Courier New', Courier, monospace",
-                              border: "1px solid rgba(74, 120, 102, 0.4)",
-                              borderRadius: "4px",
-                              backgroundColor: "#FFFFFF",
+                              ...buttonStyle,
+                              flex: 1,
+                              justifyContent: "space-between",
+                              padding: "2px 6px",
+                              fontSize: "8.5px",
+                              backgroundColor: harmonicResistanceConfig.includeSquareMidpoint ? "#EFF6FF" : "#FFFFFF",
+                              borderColor: harmonicResistanceConfig.includeSquareMidpoint ? "#1D4ED8" : "rgba(74, 120, 102, 0.3)",
+                              color: harmonicResistanceConfig.includeSquareMidpoint ? "#1E3A8A" : "#475569",
+                              fontWeight: harmonicResistanceConfig.includeSquareMidpoint ? "bold" : "normal",
                             }}
                           >
-                            {(harmonicResistanceConfig.mode === "COMPOUND"
-                              ? [0, 1, 2, 3, 4, 5, 6, 7, 8]
-                              : [1, 2, 3, 4, 5, 6, 7, 8]
-                            ).map((k) => (
-                              <option key={k} value={k}>
-                                {k}/8
-                              </option>
-                            ))}
-                          </select>
-                        </label>
-                      )}
-                      {(harmonicResistanceConfig.mode === "MULTIPLE" || harmonicResistanceConfig.mode === "COMPOUND") && (
-                        <label style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: "3px" }}>
-                          <span>Mult ×</span>
-                          <input
-                            type="number"
-                            step="0.5"
-                            min={harmonicResistanceConfig.mode === "MULTIPLE" ? "0.1" : "0"}
-                            max="100"
-                            value={harmonicResistanceConfig.multiple}
-                            onChange={(e) => {
-                              const val = Number(e.target.value);
-                              if (Number.isFinite(val) && val >= 0) {
-                                setHarmonicResistanceConfig({ multiple: val });
-                              }
-                            }}
-                            style={{
-                              width: "52px",
-                              height: "20px",
-                              padding: "0 4px",
-                              fontSize: "9px",
-                              fontFamily: "'Courier New', Courier, monospace",
-                              border: "1px solid rgba(74, 120, 102, 0.4)",
-                              borderRadius: "4px",
-                            }}
-                          />
-                        </label>
-                      )}
-                    </div>
+                            <span>½ Midpoints</span>
+                            <span>{harmonicResistanceConfig.includeSquareMidpoint ? "ON" : "OFF"}</span>
+                          </button>
+                          {harmonicResistanceConfig.includeSquareMidpoint && (
+                            <div role="group" aria-label="Square Midpoint Formula" style={{ display: "flex", gap: "2px" }}>
+                              {(
+                                [
+                                  ["ARITHMETIC", "Avg"],
+                                  ["SQRT_HALF", "√±½"],
+                                ] as const
+                              ).map(([kKey, kLabel]) => {
+                                const active = harmonicResistanceConfig.squareMidpointKind === kKey;
+                                return (
+                                  <button
+                                    key={kKey}
+                                    type="button"
+                                    aria-pressed={active}
+                                    onClick={() => setHarmonicResistanceConfig({ squareMidpointKind: kKey })}
+                                    style={{
+                                      ...buttonStyle,
+                                      padding: "2px 5px",
+                                      fontSize: "8px",
+                                      backgroundColor: active ? "#DBEAFE" : "#FFFFFF",
+                                      borderColor: active ? "#1D4ED8" : "rgba(74, 120, 102, 0.3)",
+                                      color: active ? "#1E3A8A" : "#475569",
+                                      fontWeight: active ? "bold" : "normal",
+                                    }}
+                                    title={
+                                      kKey === "ARITHMETIC"
+                                        ? "Arithmetic midpoint: (prev + curr) / 2"
+                                        : "Square-root half: (⌊√P⌋ ± (k - 0.5))²"
+                                    }
+                                  >
+                                    {kLabel}
+                                  </button>
+                                );
+                              })}
+                            </div>
+                          )}
+                        </div>
+                      </>
+                    ) : (
+                      <>
+                        {/* Base % & Level Count */}
+                        <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: "4px" }}>
+                          <label style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: "3px" }}>
+                            <span>Base %</span>
+                            <input
+                              type="number"
+                              step="0.25"
+                              min="0.01"
+                              max="100"
+                              value={harmonicResistanceConfig.basePercent}
+                              onChange={(e) => {
+                                const val = Number(e.target.value);
+                                if (Number.isFinite(val) && val > 0) {
+                                  setHarmonicResistanceConfig({ basePercent: val });
+                                }
+                              }}
+                              style={{
+                                width: "54px",
+                                height: "20px",
+                                padding: "0 4px",
+                                fontSize: "9px",
+                                fontFamily: "'Courier New', Courier, monospace",
+                                border: "1px solid rgba(74, 120, 102, 0.4)",
+                                borderRadius: "4px",
+                              }}
+                            />
+                          </label>
+                          <label style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: "3px" }}>
+                            <span>Levels</span>
+                            <input
+                              type="number"
+                              step="1"
+                              min="1"
+                              max="12"
+                              value={harmonicResistanceConfig.levelCount}
+                              onChange={(e) => {
+                                const val = Number(e.target.value);
+                                if (Number.isFinite(val) && val >= 1) {
+                                  setHarmonicResistanceConfig({ levelCount: Math.round(val) });
+                                }
+                              }}
+                              style={{
+                                width: "46px",
+                                height: "20px",
+                                padding: "0 4px",
+                                fontSize: "9px",
+                                fontFamily: "'Courier New', Courier, monospace",
+                                border: "1px solid rgba(74, 120, 102, 0.4)",
+                                borderRadius: "4px",
+                              }}
+                            />
+                          </label>
+                        </div>
+
+                        {/* Mode Parameters: Eighths & Multiple */}
+                        <div style={{ display: "grid", gridTemplateColumns: harmonicResistanceConfig.mode === "COMPOUND" ? "1fr 1fr" : "1fr", gap: "4px" }}>
+                          {(harmonicResistanceConfig.mode === "HARMONIC" || harmonicResistanceConfig.mode === "COMPOUND") && (
+                            <label style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: "3px" }}>
+                              <span>1/8ths</span>
+                              <select
+                                aria-label="Harmonic eighths"
+                                value={harmonicResistanceConfig.harmonicEighths}
+                                onChange={(e) => setHarmonicResistanceConfig({ harmonicEighths: Number(e.target.value) })}
+                                style={{
+                                  height: "20px",
+                                  fontSize: "9px",
+                                  fontFamily: "'Courier New', Courier, monospace",
+                                  border: "1px solid rgba(74, 120, 102, 0.4)",
+                                  borderRadius: "4px",
+                                  backgroundColor: "#FFFFFF",
+                                }}
+                              >
+                                {(harmonicResistanceConfig.mode === "COMPOUND"
+                                  ? [0, 1, 2, 3, 4, 5, 6, 7, 8]
+                                  : [1, 2, 3, 4, 5, 6, 7, 8]
+                                ).map((k) => (
+                                  <option key={k} value={k}>
+                                    {k}/8
+                                  </option>
+                                ))}
+                              </select>
+                            </label>
+                          )}
+                          {(harmonicResistanceConfig.mode === "MULTIPLE" || harmonicResistanceConfig.mode === "COMPOUND") && (
+                            <label style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: "3px" }}>
+                              <span>Mult ×</span>
+                              <input
+                                type="number"
+                                step="0.5"
+                                min={harmonicResistanceConfig.mode === "MULTIPLE" ? "0.1" : "0"}
+                                max="100"
+                                value={harmonicResistanceConfig.multiple}
+                                onChange={(e) => {
+                                  const val = Number(e.target.value);
+                                  if (Number.isFinite(val) && val >= 0) {
+                                    setHarmonicResistanceConfig({ multiple: val });
+                                  }
+                                }}
+                                style={{
+                                  width: "52px",
+                                  height: "20px",
+                                  padding: "0 4px",
+                                  fontSize: "9px",
+                                  fontFamily: "'Courier New', Courier, monospace",
+                                  border: "1px solid rgba(74, 120, 102, 0.4)",
+                                  borderRadius: "4px",
+                                }}
+                              />
+                            </label>
+                          )}
+                        </div>
+                      </>
+                    )}
 
                     {/* Direction Selector */}
                     <div role="group" aria-label="Level Direction" style={{ display: "grid", gridTemplateColumns: "1fr 1fr 1fr", gap: "3px" }}>

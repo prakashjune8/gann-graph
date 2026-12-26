@@ -528,6 +528,75 @@ function runAllTests(): void {
   assert.equal(crossLaneRes.valid, false, "HTF MAGNET_PICK anchor must not bleed into INTRADAY lane");
   assert.equal(crossLaneRes.laneMismatch, true);
 
+  // SQUARE mode: separate resistanceCount / supportCount, Quadrant I >= ₹0 root guard, and optional ARITHMETIC / SQRT_HALF midpoints
+  const sqBase = computeHarmonicResistanceLevels({
+    ...DEFAULT_HARMONIC_RESISTANCE_CONFIG,
+    anchorPrice: 24000, // floor(sqrt(24000)) = 154
+    mode: "SQUARE",
+    direction: "BOTH",
+    resistanceCount: 3,
+    supportCount: 2,
+    includeSquareMidpoint: false,
+  });
+  assert.equal(sqBase.valid, true);
+  assert.equal(sqBase.baseUnit, 0, "SQUARE mode must not run harmonic/multiple/compound math");
+  const sqRes = sqBase.levels.filter((l) => l.side === "ABOVE");
+  const sqSup = sqBase.levels.filter((l) => l.side === "BELOW");
+  assert.deepEqual(sqRes.map((l) => l.price), [24025, 24336, 24649]);
+  assert.deepEqual(sqSup.map((l) => l.price), [23409, 23104]);
+
+  // Zero-side count draws 0 lines on that side
+  const sqZeroRes = computeHarmonicResistanceLevels({
+    ...DEFAULT_HARMONIC_RESISTANCE_CONFIG,
+    anchorPrice: 100,
+    mode: "SQUARE",
+    direction: "BOTH",
+    resistanceCount: 0,
+    supportCount: 2,
+    includeSquareMidpoint: false,
+  });
+  assert.equal(sqZeroRes.levels.filter((l) => l.side === "ABOVE").length, 0);
+  assert.deepEqual(sqZeroRes.levels.filter((l) => l.side === "BELOW").map((l) => l.price), [81, 64]);
+
+  // Negative root guard in Quadrant I (P = 2 => floor(sqrt(2)) = 1 => only 0^2 = 0 below)
+  const sqLowP = computeHarmonicResistanceLevels({
+    ...DEFAULT_HARMONIC_RESISTANCE_CONFIG,
+    anchorPrice: 2,
+    mode: "SQUARE",
+    direction: "BELOW",
+    resistanceCount: 0,
+    supportCount: 4,
+    includeSquareMidpoint: false,
+  });
+  assert.deepEqual(sqLowP.levels.map((l) => l.price), [0]);
+
+  // Optional Midpoints: ARITHMETIC vs SQRT_HALF on P = 100 (floor(sqrt(100)) = 10)
+  const sqMidArith = computeHarmonicResistanceLevels({
+    ...DEFAULT_HARMONIC_RESISTANCE_CONFIG,
+    anchorPrice: 100,
+    mode: "SQUARE",
+    direction: "BOTH",
+    resistanceCount: 2,
+    supportCount: 2,
+    includeSquareMidpoint: true,
+    squareMidpointKind: "ARITHMETIC",
+  });
+  const arithMids = sqMidArith.levels.filter((l) => l.isMidpoint).map((l) => l.price);
+  assert.deepEqual(arithMids, [110.5, 132.5, 90.5, 72.5]);
+
+  const sqMidSqrt = computeHarmonicResistanceLevels({
+    ...DEFAULT_HARMONIC_RESISTANCE_CONFIG,
+    anchorPrice: 100,
+    mode: "SQUARE",
+    direction: "BOTH",
+    resistanceCount: 2,
+    supportCount: 2,
+    includeSquareMidpoint: true,
+    squareMidpointKind: "SQRT_HALF",
+  });
+  const sqrtMids = sqMidSqrt.levels.filter((l) => l.isMidpoint).map((l) => l.price);
+  assert.deepEqual(sqrtMids, [110.25, 132.25, 90.25, 72.25]);
+
   console.log("ALL FRONTEND INVARIANT TESTS PASSED (13/13 groups).");
 }
 

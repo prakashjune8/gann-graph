@@ -20,9 +20,10 @@ import { formatInrPrice } from "../line-tools/CoordinateReadoutFormatter";
 
 export type HarmonicResistanceAnchorSource = "MANUAL" | "MAGNET_PICK";
 export type HarmonicResistanceAnchorKind = "CUSTOM" | "HIGH" | "LOW";
-export type HarmonicResistanceMode = "HARMONIC" | "MULTIPLE" | "COMPOUND";
+export type HarmonicResistanceMode = "HARMONIC" | "MULTIPLE" | "COMPOUND" | "SQUARE";
 export type HarmonicResistanceDirection = "ABOVE" | "BELOW" | "BOTH";
 export type HarmonicResistanceLane = "HTF" | "INTRADAY";
+export type SquareMidpointKind = "ARITHMETIC" | "SQRT_HALF";
 
 export interface HarmonicResistanceConfig {
   anchorPrice: number | null;
@@ -36,6 +37,10 @@ export interface HarmonicResistanceConfig {
   multiple: number;
   direction: HarmonicResistanceDirection;
   levelCount: number;
+  resistanceCount: number;
+  supportCount: number;
+  includeSquareMidpoint: boolean;
+  squareMidpointKind: SquareMidpointKind;
 }
 
 export interface HarmonicResistanceLevel {
@@ -45,6 +50,7 @@ export interface HarmonicResistanceLevel {
   deltaFromAnchor: number;
   tag: string;
   formattedPrice: string;
+  isMidpoint?: boolean;
 }
 
 export interface HarmonicResistanceResult {
@@ -79,6 +85,10 @@ export const DEFAULT_HARMONIC_RESISTANCE_CONFIG: HarmonicResistanceConfig = {
   multiple: 1,
   direction: "BOTH",
   levelCount: 6,
+  resistanceCount: 6,
+  supportCount: 6,
+  includeSquareMidpoint: false,
+  squareMidpointKind: "ARITHMETIC",
 };
 
 function clampFinite(val: unknown, fallback: number, min: number, max: number): number {
@@ -121,7 +131,9 @@ export function sanitizeHarmonicResistanceConfig(raw: unknown): HarmonicResistan
   const basePercent = clampFinite(obj.basePercent, 1, 0.01, 100);
 
   const mode: HarmonicResistanceMode =
-    obj.mode === "MULTIPLE" || obj.mode === "COMPOUND" ? obj.mode : "HARMONIC";
+    obj.mode === "MULTIPLE" || obj.mode === "COMPOUND" || obj.mode === "SQUARE"
+      ? obj.mode
+      : "HARMONIC";
 
   const harmonicEighths = Math.round(clampFinite(obj.harmonicEighths, 8, 0, 8));
   const multiple = clampFinite(obj.multiple, 1, 0, 100);
@@ -130,6 +142,11 @@ export function sanitizeHarmonicResistanceConfig(raw: unknown): HarmonicResistan
     obj.direction === "ABOVE" || obj.direction === "BELOW" ? obj.direction : "BOTH";
 
   const levelCount = Math.round(clampFinite(obj.levelCount, 6, 1, 12));
+  const resistanceCount = Math.round(clampFinite(obj.resistanceCount, levelCount, 0, 12));
+  const supportCount = Math.round(clampFinite(obj.supportCount, levelCount, 0, 12));
+  const includeSquareMidpoint = obj.includeSquareMidpoint === true;
+  const squareMidpointKind: SquareMidpointKind =
+    obj.squareMidpointKind === "SQRT_HALF" ? "SQRT_HALF" : "ARITHMETIC";
 
   return {
     anchorPrice,
@@ -143,6 +160,10 @@ export function sanitizeHarmonicResistanceConfig(raw: unknown): HarmonicResistan
     multiple,
     direction,
     levelCount,
+    resistanceCount,
+    supportCount,
+    includeSquareMidpoint,
+    squareMidpointKind,
   };
 }
 
@@ -160,7 +181,11 @@ export function isHarmonicResistanceConfigNonDefault(cfg?: HarmonicResistanceCon
     c.harmonicEighths !== DEFAULT_HARMONIC_RESISTANCE_CONFIG.harmonicEighths ||
     c.multiple !== DEFAULT_HARMONIC_RESISTANCE_CONFIG.multiple ||
     c.direction !== DEFAULT_HARMONIC_RESISTANCE_CONFIG.direction ||
-    c.levelCount !== DEFAULT_HARMONIC_RESISTANCE_CONFIG.levelCount
+    c.levelCount !== DEFAULT_HARMONIC_RESISTANCE_CONFIG.levelCount ||
+    c.resistanceCount !== DEFAULT_HARMONIC_RESISTANCE_CONFIG.resistanceCount ||
+    c.supportCount !== DEFAULT_HARMONIC_RESISTANCE_CONFIG.supportCount ||
+    c.includeSquareMidpoint !== DEFAULT_HARMONIC_RESISTANCE_CONFIG.includeSquareMidpoint ||
+    c.squareMidpointKind !== DEFAULT_HARMONIC_RESISTANCE_CONFIG.squareMidpointKind
   );
 }
 
@@ -172,6 +197,20 @@ export function computeHarmonicResistanceStep(
     return { baseUnit: 0, stepSize: 0, valid: false, stepLabel: "Invalid anchor" };
   }
   const clean = sanitizeHarmonicResistanceConfig(config);
+  if (clean.mode === "SQUARE") {
+    const rFloor = Math.floor(Math.sqrt(anchorPrice));
+    const midTag = clean.includeSquareMidpoint
+      ? clean.squareMidpointKind === "SQRT_HALF"
+        ? " · ½√"
+        : " · Mid"
+      : "";
+    return {
+      baseUnit: 0,
+      stepSize: 0,
+      valid: true,
+      stepLabel: `⌊√P⌋=${rFloor} (R:${clean.resistanceCount} / S:${clean.supportCount}${midTag})`,
+    };
+  }
   const baseUnit = anchorPrice * (clean.basePercent / 100);
   if (!Number.isFinite(baseUnit) || baseUnit <= 0) {
     return { baseUnit: 0, stepSize: 0, valid: false, stepLabel: "Invalid base %" };
@@ -250,6 +289,107 @@ export function computeHarmonicResistanceLevels(
       stepSize: 0,
       stepLabel: `Anchor locked in ${cfg.anchorLane} lane`,
       levels: [],
+    };
+  }
+
+  // SQUARE mode: pure Gann integer square levels (floor(sqrt(P)) ± k)^2 with optional midpoints (zero harmonic/multiple/compound math)
+  if (cfg.mode === "SQUARE") {
+    const r = Math.sqrt(cfg.anchorPrice);
+    const rFloor = Math.floor(r);
+    const levels: HarmonicResistanceLevel[] = [];
+    const stepMeta = computeHarmonicResistanceStep(cfg.anchorPrice, cfg);
+
+    if ((cfg.direction === "ABOVE" || cfg.direction === "BOTH") && cfg.resistanceCount > 0) {
+      for (let k = 1; k <= cfg.resistanceCount; k++) {
+        const prevRoot = rFloor + (k - 1);
+        const currRoot = rFloor + k;
+        const currPrice = currRoot * currRoot;
+        if (!Number.isFinite(currPrice) || currPrice < 0) continue;
+
+        if (cfg.includeSquareMidpoint) {
+          let midPrice: number;
+          if (cfg.squareMidpointKind === "SQRT_HALF") {
+            const midRoot = rFloor + (k - 0.5);
+            midPrice = midRoot >= 0 ? midRoot * midRoot : -1;
+          } else {
+            midPrice = (prevRoot * prevRoot + currPrice) / 2;
+          }
+          if (Number.isFinite(midPrice) && midPrice >= 0) {
+            levels.push({
+              index: k,
+              side: "ABOVE",
+              price: midPrice,
+              deltaFromAnchor: midPrice - cfg.anchorPrice,
+              tag: `R${k}½`,
+              formattedPrice: formatInrPrice(midPrice),
+              isMidpoint: true,
+            });
+          }
+        }
+
+        levels.push({
+          index: k,
+          side: "ABOVE",
+          price: currPrice,
+          deltaFromAnchor: currPrice - cfg.anchorPrice,
+          tag: `R${k}`,
+          formattedPrice: formatInrPrice(currPrice),
+          isMidpoint: false,
+        });
+      }
+    }
+
+    if ((cfg.direction === "BELOW" || cfg.direction === "BOTH") && cfg.supportCount > 0) {
+      for (let k = 1; k <= cfg.supportCount; k++) {
+        const prevRoot = rFloor - (k - 1);
+        const currRoot = rFloor - k;
+        // Never square a negative root in Quadrant I
+        if (currRoot < 0) continue;
+        const currPrice = Math.max(0, currRoot * currRoot);
+        if (!Number.isFinite(currPrice)) continue;
+
+        if (cfg.includeSquareMidpoint) {
+          let midPrice: number;
+          if (cfg.squareMidpointKind === "SQRT_HALF") {
+            const midRoot = rFloor - (k - 0.5);
+            midPrice = midRoot >= 0 ? midRoot * midRoot : -1;
+          } else {
+            midPrice = (prevRoot * prevRoot + currPrice) / 2;
+          }
+          if (Number.isFinite(midPrice) && midPrice >= 0) {
+            levels.push({
+              index: k,
+              side: "BELOW",
+              price: midPrice,
+              deltaFromAnchor: midPrice - cfg.anchorPrice,
+              tag: `S${k}½`,
+              formattedPrice: formatInrPrice(midPrice),
+              isMidpoint: true,
+            });
+          }
+        }
+
+        levels.push({
+          index: k,
+          side: "BELOW",
+          price: currPrice,
+          deltaFromAnchor: currPrice - cfg.anchorPrice,
+          tag: `S${k}`,
+          formattedPrice: formatInrPrice(currPrice),
+          isMidpoint: false,
+        });
+      }
+    }
+
+    return {
+      valid: true,
+      laneMismatch: false,
+      anchorPrice: cfg.anchorPrice,
+      anchorFormatted: formatInrPrice(cfg.anchorPrice),
+      baseUnit: 0,
+      stepSize: 0,
+      stepLabel: stepMeta.stepLabel,
+      levels,
     };
   }
 

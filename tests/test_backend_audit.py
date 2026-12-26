@@ -209,6 +209,21 @@ class TestDesktopAtomicJsonPersistence(unittest.TestCase):
                         "multiple": -5,
                         "direction": "SIDEWAYS",
                         "levelCount": 99,
+                        "resistanceCount": 25,
+                        "supportCount": -3,
+                        "includeSquareMidpoint": "yes",
+                        "squareMidpointKind": "BOGUS",
+                    },
+                },
+                "NIFTY_SQ": {
+                    "showHarmonicResistance": True,
+                    "harmonicResistanceConfig": {
+                        "anchorPrice": 24000,
+                        "mode": "SQUARE",
+                        "resistanceCount": 4,
+                        "supportCount": 0,
+                        "includeSquareMidpoint": True,
+                        "squareMidpointKind": "SQRT_HALF",
                     },
                 },
                 "GOLD": {"showMechanicalTrend1D": True, "showSwingBalanceLabels": True, "showHarmonicResistance": True},
@@ -237,6 +252,16 @@ class TestDesktopAtomicJsonPersistence(unittest.TestCase):
         self.assertEqual(hr_cfg["multiple"], 0.0)
         self.assertEqual(hr_cfg["direction"], "BOTH")
         self.assertEqual(hr_cfg["levelCount"], 12)
+        self.assertEqual(hr_cfg["resistanceCount"], 12)
+        self.assertEqual(hr_cfg["supportCount"], 0)
+        self.assertIs(hr_cfg["includeSquareMidpoint"], False)
+        self.assertEqual(hr_cfg["squareMidpointKind"], "ARITHMETIC")
+        sq_cfg = sanitized["NIFTY_SQ"]["harmonicResistanceConfig"]
+        self.assertEqual(sq_cfg["mode"], "SQUARE")
+        self.assertEqual(sq_cfg["resistanceCount"], 4)
+        self.assertEqual(sq_cfg["supportCount"], 0)
+        self.assertIs(sq_cfg["includeSquareMidpoint"], True)
+        self.assertEqual(sq_cfg["squareMidpointKind"], "SQRT_HALF")
         self.assertNotIn("GOLD", sanitized)
 
     def test_process_drop_inbox_ingests_nifty_csv_with_str_archive_paths(self):
