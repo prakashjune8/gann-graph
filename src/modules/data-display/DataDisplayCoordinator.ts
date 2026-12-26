@@ -116,6 +116,8 @@ class DataDisplayCoordinatorEngine {
     this.notify();
   }
 
+  private pendingPollAfterLoad: boolean = false;
+
   /**
    * Strict Per-Script, Per-Lane LRU Cache:
    * - "${SYMBOL}::HTF"      -> stores ONLY higher-timeframe (1M / 1W / 1D) vault bars (max 6)
@@ -435,6 +437,12 @@ class DataDisplayCoordinatorEngine {
       freshGrid.setSwingPoints(swings);
       this.state = { ...this.state, displaySwings: swings };
       this.notify();
+      if (this.pendingPollAfterLoad) {
+        this.pendingPollAfterLoad = false;
+        setTimeout(() => {
+          this.pollVaultUpdates().catch(() => {});
+        }, 0);
+      }
       return { ...dispatched, swingCount: swings.length };
     } catch (err) {
       if (reqId !== this.requestSeq) {
@@ -1024,7 +1032,11 @@ class DataDisplayCoordinatorEngine {
    * for the active series, smoothly updates the chart.
    */
   public async pollVaultUpdates(): Promise<void> {
-    if (this.isSyncing || this.state.isLoading) return;
+    if (this.state.isLoading) {
+      this.pendingPollAfterLoad = true;
+      return;
+    }
+    if (this.isSyncing) return;
     if (!this.state.isVaultActive && this.state.metadata?.source !== "vault") return;
 
     const symbol = this.state.activeSymbol;

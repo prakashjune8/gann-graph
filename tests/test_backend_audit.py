@@ -239,6 +239,32 @@ class TestDesktopAtomicJsonPersistence(unittest.TestCase):
         self.assertEqual(hr_cfg["levelCount"], 12)
         self.assertNotIn("GOLD", sanitized)
 
+    def test_process_drop_inbox_ingests_nifty_csv_with_str_archive_paths(self):
+        """Regression guard: vault_manager passes str paths to zerodha_sync importers (must not fail with str.mkdir)."""
+        with tempfile.TemporaryDirectory() as tmp:
+            vault_root = Path(tmp) / "vault"
+            inbox_nifty = vault_root / "01_DROP_INBOX" / "nifty_index"
+            inbox_nifty.mkdir(parents=True, exist_ok=True)
+            init_res = vault_manager.initialize_fresh_vault(vault_root)
+            self.assertTrue(init_res.get("success"))
+
+            sample_csv = inbox_nifty / "NIFTY 50-10-12-2026-to-11-12-2026.csv"
+            sample_csv.write_text(
+                "Date ,Open ,High ,Low ,Close ,Shares Traded ,Turnover (₹ Cr)\n"
+                "11-DEC-2026,25590.35,25953.9,25549.9,25921.8,295644523,27631.84\n"
+                "10-DEC-2026,25891.15,26008.25,25704.4,25719.45,306414268,28167.27\n",
+                encoding="utf-8",
+            )
+            res = vault_manager.process_drop_inbox(vault_root)
+            self.assertTrue(res.get("success"), msg=f"process_drop_inbox failed: {res}")
+            self.assertEqual(res.get("processed"), 1)
+            self.assertEqual(res.get("rows"), 2)
+            self.assertFalse(sample_csv.exists(), "Processed CSV must be archived out of 01_DROP_INBOX")
+            self.assertTrue(
+                (vault_root / "02_PROCESSED_ARCHIVE" / "nifty_index" / sample_csv.name).exists(),
+                "Processed CSV must be moved to 02_PROCESSED_ARCHIVE/nifty_index",
+            )
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

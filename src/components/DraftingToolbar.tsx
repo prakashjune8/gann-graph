@@ -3404,7 +3404,21 @@ export const DraftingToolbar: React.FC<DraftingToolbarProps> = ({
                 const savedUndo = [...before.undoStack];
                 const savedRedo = [...before.redoStack];
                 DataDisplayCoordinator.saveActiveWorkspaceIfLoaded();
+                let inboxMsg = "";
+                try {
+                  if (typeof window !== "undefined" && typeof window.pywebview?.api?.process_drop_inbox === "function") {
+                    const syncRes = await window.pywebview.api.process_drop_inbox();
+                    if (syncRes?.rows > 0) {
+                      inboxMsg = `⚡ Ingested ${syncRes.rows} new bars from inbox`;
+                    }
+                  }
+                } catch (syncErr) {
+                  console.warn("[Reload Vault] process_drop_inbox warning:", syncErr);
+                }
                 const reloadRes = await DataDisplayCoordinator.initializeStartupData();
+                if (inboxMsg) {
+                  MenuBarController.showToast(inboxMsg);
+                }
                 const after = useGridState.getState();
                 if (
                   reloadRes?.success &&

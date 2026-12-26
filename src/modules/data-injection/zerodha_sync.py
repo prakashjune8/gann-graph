@@ -799,9 +799,9 @@ def import_nifty_dir(
         logger.warning(f"[BLOCKED] Bullion symbol '{symbol}' rejected in import_nifty_dir.")
         return {"processed": 0, "skipped": 0, "rows": 0}
 
-    target_dir = Path(dir_path) if (dir_path and dir_path.strip()) else (DEFAULT_DROP_INBOX / "nifty_index")
-    target_archive = archive_dir if archive_dir else (DEFAULT_ARCHIVE_DIR / "nifty_index")
-    target_failed = failed_dir if failed_dir else DEFAULT_FAILED_DIR
+    target_dir = Path(dir_path) if (dir_path and str(dir_path).strip()) else (DEFAULT_DROP_INBOX / "nifty_index")
+    target_archive = Path(archive_dir) if archive_dir else (DEFAULT_ARCHIVE_DIR / "nifty_index")
+    target_failed = Path(failed_dir) if failed_dir else DEFAULT_FAILED_DIR
 
     target_archive.mkdir(parents=True, exist_ok=True)
     target_failed.mkdir(parents=True, exist_ok=True)
@@ -985,9 +985,9 @@ def import_nse_bhavcopy(
       - Moves successfully ingested files to 02_PROCESSED_ARCHIVE\\nse_bhavcopy\\
       - Unmapped or corrupt files are safely moved to 03_FAILED_OR_SKIPPED\\ with error logs.
     """
-    target_dir = Path(dir_path) if (dir_path and dir_path.strip()) else (DEFAULT_DROP_INBOX / "nse_bhavcopy")
-    target_archive = archive_dir if archive_dir else (DEFAULT_ARCHIVE_DIR / "nse_bhavcopy")
-    target_failed = failed_dir if failed_dir else DEFAULT_FAILED_DIR
+    target_dir = Path(dir_path) if (dir_path and str(dir_path).strip()) else (DEFAULT_DROP_INBOX / "nse_bhavcopy")
+    target_archive = Path(archive_dir) if archive_dir else (DEFAULT_ARCHIVE_DIR / "nse_bhavcopy")
+    target_failed = Path(failed_dir) if failed_dir else DEFAULT_FAILED_DIR
 
     target_archive.mkdir(parents=True, exist_ok=True)
     target_failed.mkdir(parents=True, exist_ok=True)
@@ -1219,9 +1219,9 @@ def import_mcx_bhavcopy(
       - Moves successfully ingested files to 02_PROCESSED_ARCHIVE\\mcx_bhavcopy\\
       - Unmapped or corrupt files are safely moved to 03_FAILED_OR_SKIPPED\\ with error logs.
     """
-    target_dir = Path(dir_path) if (dir_path and dir_path.strip()) else (DEFAULT_DROP_INBOX / "mcx_bhavcopy")
-    target_archive = archive_dir if archive_dir else (DEFAULT_ARCHIVE_DIR / "mcx_bhavcopy")
-    target_failed = failed_dir if failed_dir else DEFAULT_FAILED_DIR
+    target_dir = Path(dir_path) if (dir_path and str(dir_path).strip()) else (DEFAULT_DROP_INBOX / "mcx_bhavcopy")
+    target_archive = Path(archive_dir) if archive_dir else (DEFAULT_ARCHIVE_DIR / "mcx_bhavcopy")
+    target_failed = Path(failed_dir) if failed_dir else DEFAULT_FAILED_DIR
 
     target_archive.mkdir(parents=True, exist_ok=True)
     target_failed.mkdir(parents=True, exist_ok=True)
